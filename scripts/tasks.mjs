@@ -1,9 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import process from "node:process";
+import { computeWorkspaceHash, isStageCached, readCache, recordStagePass } from "./check-cache.mjs";
 
 const task = process.argv[2];
 const summary = process.argv.includes("--summary");
+const useCache = task === "check-diff" && !process.argv.includes("--no-cache");
 const log = `.local/${task}-${process.pid}.log`;
 const windows = process.platform === "win32";
 const commands = {
@@ -16,7 +18,7 @@ const commands = {
   ],
   policy: [
     "node scripts/skills.mjs --check",
-    "node --test scripts/boundaries.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs",
+    "node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs scripts/fixtures/fixtures.test.mjs",
     "node scripts/check-workspace-invariants.mjs",
     "node scripts/bindings.mjs --check",
   ],
@@ -26,7 +28,9 @@ const commands = {
     "cargo test --locked --workspace --all-targets",
   ],
   web: [
-    "corepack pnpm exec biome check --error-on-warnings apps/desktop/src scripts tests",
+    "corepack pnpm exec oxfmt --check apps/desktop/src apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts scripts tests",
+    "corepack pnpm exec oxlint --deny-warnings -c .oxlintrc.json apps/desktop/src apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts scripts tests",
+    "corepack pnpm exec oxlint --deny-warnings -c oxlint.design-system.json apps/desktop/src",
     "corepack pnpm exec tsc -p apps/desktop --noEmit",
   ],
   builds: [
@@ -48,10 +52,13 @@ function changedTasks() {
       path.startsWith("apps/desktop/src-tauri/") ||
       path.startsWith("crates/") ||
       /\.(rs|toml)$/.test(path)
-    )
+    ) {
       groups.add("rust");
-    else if (path.startsWith("apps/desktop/")) groups.add("web");
-    else if (!path.endsWith(".md")) return ["policy", "rust", "web"];
+    } else if (path.startsWith("apps/desktop/")) {
+      groups.add("web");
+    } else if (!path.endsWith(".md")) {
+      return ["policy", "rust", "web"];
+    }
   }
   return [...groups];
 }
@@ -71,9 +78,16 @@ function stages() {
 }
 
 const plan = stages();
+const cache = useCache ? readCache() : {};
 if (summary) mkdirSync(".local", { recursive: true });
 const fd = summary ? openSync(log, "w") : undefined;
 for (const stage of plan) {
+  const digest = useCache ? computeWorkspaceHash(stage) : undefined;
+  if (useCache && digest && isStageCached(cache, stage, digest)) {
+    if (summary) console.log(`${stage} passed (cached)`);
+    else console.log(`> ${stage}: unchanged since last passing check-diff (cached)`);
+    continue;
+  }
   for (const command of commands[stage]) {
     if (!summary) console.log(`> ${command}`);
     const [exe, ...args] = command.split(" ");
@@ -89,11 +103,20 @@ for (const stage of plan) {
     }
   }
   if (process.exitCode) break;
+  if (useCache && digest) {
+    const afterDigest = computeWorkspaceHash(stage);
+    const saved = recordStagePass(cache, stage, digest, afterDigest);
+    if (!saved) {
+      const note = `${stage} passed (workspace changed during run; not cached)`;
+      console.log(summary ? note : `> ${note}`);
+      continue;
+    }
+  }
   if (summary) console.log(`${stage} passed`);
 }
 if (summary) {
   closeSync(fd);
-  if (process.exitCode)
+  if (process.exitCode) {
     console.error(
       readFileSync(log, "utf8")
         .trimEnd()
@@ -102,5 +125,6 @@ if (summary) {
         .map((line) => line.slice(0, 220))
         .join("\n"),
     );
+  }
   console.log(`Full log: ${log}`);
 }

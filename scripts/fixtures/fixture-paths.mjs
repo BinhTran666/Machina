@@ -1,0 +1,164 @@
+import { createHash } from "node:crypto";
+import { existsSync, realpathSync } from "node:fs";
+import path from "node:path";
+
+export const VALID_THEMES = ["dark", "light", "high-contrast"];
+export const DEFAULT_ACTUAL_DIR = path.resolve(".local/fixtures/actual");
+export const DEFAULT_COMPARE_DIR = path.resolve(".local/fixtures/compare");
+export const DEFAULT_RUNS_DIR = path.resolve(".local/fixtures/runs");
+export const DEFAULT_REFS_DIRS = [
+  path.resolve(".local/fixtures/refs"),
+  path.resolve(".local/orca-ref/.cache/fixtures"),
+];
+export const DEFAULT_MCP_ALLOWED_REFS_DIRS = [...DEFAULT_REFS_DIRS, DEFAULT_ACTUAL_DIR];
+
+export function resolveThemes(rawTheme = "dark") {
+  if (rawTheme === "both") return ["dark", "light"];
+  if (rawTheme === "all") return [...VALID_THEMES];
+  if (VALID_THEMES.includes(rawTheme)) return [rawTheme];
+  throw new Error(
+    `Invalid theme "${rawTheme}". Expected dark, light, high-contrast, both, or all.`,
+  );
+}
+
+function legacyFixtureSlug(id) {
+  return id.replaceAll("/", "__").replaceAll(":", "--");
+}
+
+export function safeFixtureSlug(id) {
+  if (typeof id !== "string" || id.length === 0) {
+    throw new Error("Fixture id must be a non-empty string.");
+  }
+  if (id.includes("..") || id.includes("\\") || !/^[A-Za-z0-9._:/-]+$/.test(id)) {
+    throw new Error(`Unsafe fixture id: "${id}".`);
+  }
+  const readable = legacyFixtureSlug(id);
+  const digest = createHash("sha256").update(id).digest("hex").slice(0, 8);
+  return `${readable}.${digest}`;
+}
+
+// Iterative two-pointer glob matcher (linear for normal patterns, zero regex backtracking).
+export function matchGlob(pattern, value) {
+  const collapsed = pattern.replace(/\*+/g, "*");
+  let p = 0;
+  let v = 0;
+  let star = -1;
+  let match = 0;
+  while (v < value.length) {
+    if (p < collapsed.length && collapsed[p] === value[v]) {
+      p += 1;
+      v += 1;
+    } else if (p < collapsed.length && collapsed[p] === "*") {
+      star = p;
+      match = v;
+      p += 1;
+    } else if (star !== -1) {
+      p = star + 1;
+      match += 1;
+      v = match;
+    } else {
+      return false;
+    }
+  }
+  while (p < collapsed.length && collapsed[p] === "*") p += 1;
+  return p === collapsed.length;
+}
+
+export function matchFixtureIds(allIds, patterns) {
+  const matched = new Set();
+  const missing = [];
+  for (const pattern of patterns) {
+    let found = false;
+    if (pattern.includes("*")) {
+      for (const id of allIds) {
+        if (matchGlob(pattern, id)) {
+          matched.add(id);
+          found = true;
+        }
+      }
+    } else if (allIds.includes(pattern)) {
+      matched.add(pattern);
+      found = true;
+    } else {
+      const prefix = `${pattern}:`;
+      for (const id of allIds) {
+        if (id.startsWith(prefix)) {
+          matched.add(id);
+          found = true;
+        }
+      }
+    }
+    if (!found) missing.push(pattern);
+  }
+  return { ids: [...matched].sort(), missing };
+}
+
+export function fixtureShotPath(outDir, id, theme) {
+  const slug = safeFixtureSlug(id);
+  const safeTheme = resolveThemes(theme)[0];
+  return path.join(outDir, `${slug}.${safeTheme}.png`);
+}
+
+export function compareShotPath(outDir, id, theme) {
+  const slug = safeFixtureSlug(id);
+  const safeTheme = resolveThemes(theme)[0];
+  return path.join(outDir, `${slug}.${safeTheme}.compare.png`);
+}
+
+function isInsideAnyRoot(filePath, roots) {
+  const resolvedFile = realpathSync(filePath);
+  for (const root of roots) {
+    if (!existsSync(root)) continue;
+    const resolvedRoot = realpathSync(root);
+    const rel = path.relative(resolvedRoot, resolvedFile);
+    if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) return true;
+  }
+  return false;
+}
+
+export function resolveReferencePng(
+  refArg,
+  theme,
+  refsDirs = DEFAULT_REFS_DIRS,
+  { restrictToRefs = false } = {},
+) {
+  if (typeof refArg !== "string" || refArg.length === 0) {
+    throw new Error("Reference PNG path or fixture id is required.");
+  }
+  const direct = path.resolve(refArg);
+  if (refArg.toLowerCase().endsWith(".png")) {
+    if (!existsSync(direct)) {
+      throw new Error(`Reference PNG not found: ${direct}`);
+    }
+    if (restrictToRefs && !isInsideAnyRoot(direct, refsDirs)) {
+      throw new Error(
+        `Reference PNG must live inside an allowed fixture reference directory: ${refArg}`,
+      );
+    }
+    return direct;
+  }
+  const slug = safeFixtureSlug(refArg);
+  const legacy = legacyFixtureSlug(refArg);
+  const safeTheme = resolveThemes(theme)[0];
+  const candidates = [];
+  for (const dir of refsDirs) {
+    candidates.push(
+      path.join(dir, `${slug}.${safeTheme}.png`),
+      path.join(dir, `${legacy}.${safeTheme}.png`),
+      path.join(dir, `${legacy}-${safeTheme}.png`),
+      path.join(dir, `${legacy}.png`),
+      path.join(dir, refArg.replaceAll(":", "--"), `${safeTheme}.png`),
+      path.join(dir, `${refArg.replaceAll(":", "--")}.png`),
+    );
+  }
+  const hit = candidates.find((candidate) => {
+    if (!existsSync(candidate)) return false;
+    return !restrictToRefs || isInsideAnyRoot(candidate, refsDirs);
+  });
+  if (!hit) {
+    throw new Error(
+      `No reference PNG found for "${refArg}" (${safeTheme}). Checked:\n${candidates.join("\n")}`,
+    );
+  }
+  return hit;
+}

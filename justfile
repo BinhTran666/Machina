@@ -15,6 +15,22 @@ setup:
 dev:
     corepack pnpm dev
 
+# Launch the dev-only component fixture explorer in a browser.
+fixtures-dev:
+    corepack pnpm --filter @machina/desktop exec vite --config vite.fixtures.config.ts
+
+# List all component fixture IDs (*.fixture.tsx).
+fixtures-list:
+    @node scripts/fixtures/fixtures-shot.mjs --list
+
+# Render component fixtures headlessly to .local/fixtures/actual/.
+fixtures-shot $target $theme="dark" $scale="1":
+    @node -e "const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, ['scripts/fixtures/fixtures-shot.mjs', process.env.target, '--theme', process.env.theme, '--scale', process.env.scale], { stdio: 'inherit' }).status ?? 1)"
+
+# Render a fixture and stitch it side-by-side against a local reference PNG or id.
+fixtures-compare $machina_id $reference $theme="dark" $scale="1" $ref_label="Reference":
+    @node -e "const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, ['scripts/fixtures/fixtures-compare.mjs', process.env.machina_id, process.env.reference, '--theme', process.env.theme, '--scale', process.env.scale, '--ref-label', process.env.ref_label], { stdio: 'inherit' }).status ?? 1)"
+
 # Check architecture, lint, tests and generated files.
 check:
     @node scripts/tasks.mjs check

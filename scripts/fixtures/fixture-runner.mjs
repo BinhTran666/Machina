@@ -1,0 +1,309 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
+import { chromium } from "playwright-core";
+import { fixtureShotPath, matchFixtureIds } from "./fixture-paths.mjs";
+
+const DESKTOP_ROOT = path.resolve("apps/desktop");
+const FIXTURE_TIMEOUT_MS = 60_000;
+const CONNECT_TIMEOUT_MS = 30_000;
+
+const DATA_THEME = {
+  dark: "slate-dark",
+  light: "editorial-light",
+  "high-contrast": "high-contrast",
+};
+
+async function loadDesktopVite() {
+  const desktopRequire = createRequire(path.join(DESKTOP_ROOT, "package.json"));
+  const vitePath = desktopRequire.resolve("vite");
+  return import(pathToFileURL(vitePath).href);
+}
+
+// Prefers an explicit binary, Playwright's headless shell, then installed Chrome or Edge.
+// Every candidate runs headless so agent checks never open windows or steal focus.
+async function launchHeadlessBrowser() {
+  const override = process.env.MACHINA_FIXTURES_BROWSER;
+  const attempts = [
+    ...(override ? [{ label: override, options: { executablePath: override } }] : []),
+    { label: "playwright chromium-headless-shell", options: {} },
+    { label: "installed Chrome", options: { channel: "chrome" } },
+    { label: "installed Edge", options: { channel: "msedge" } },
+  ];
+  const failures = [];
+  for (const attempt of attempts) {
+    let server;
+    try {
+      server = await chromium.launchServer({ headless: true, ...attempt.options });
+      const browser = await chromium.connect(server.wsEndpoint(), { timeout: CONNECT_TIMEOUT_MS });
+      return { browser, server };
+    } catch (error) {
+      if (server) await server.close().catch(() => {});
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(`${attempt.label}: ${message.split("\n")[0]}`);
+    }
+  }
+  throw new Error(
+    `No headless Chromium found. Set MACHINA_FIXTURES_BROWSER or install Edge/Chrome.\n${failures.join("\n")}`,
+  );
+}
+
+async function atomicWriteFile(filePath, data) {
+  const tempPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tempPath, data);
+    await rename(tempPath, filePath);
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+export async function createFixtureSession(deps = {}) {
+  const loadVite = deps.loadVite ?? loadDesktopVite;
+  const launchBrowser = deps.launchBrowser ?? launchHeadlessBrowser;
+
+  let vite;
+  let launched;
+  try {
+    const { createServer } = await loadVite();
+    vite = await createServer({
+      configFile: path.join(DESKTOP_ROOT, "vite.fixtures.config.ts"),
+      logLevel: "error",
+      server: {
+        host: "127.0.0.1",
+        port: 0,
+        strictPort: false,
+      },
+    });
+    await vite.listen();
+    const address = vite.httpServer?.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Fixture Vite server did not bind to a TCP port.");
+    }
+    launched = await launchBrowser();
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    return buildSession({ baseUrl, vite, launched });
+  } catch (error) {
+    if (vite) await vite.close().catch(() => {});
+    if (launched?.browser) await launched.browser.close().catch(() => {});
+    if (launched?.server) await launched.server.close().catch(() => {});
+    throw error;
+  }
+}
+
+function buildSession({ baseUrl, vite, launched }) {
+  const pages = new Map();
+
+  async function getPage(scale) {
+    if (!pages.has(scale)) {
+      const context = await launched.browser.newContext({
+        viewport: { width: 1280, height: 900 },
+        deviceScaleFactor: scale,
+      });
+      const page = await context.newPage();
+      const state = { page, context, errors: [], ready: false };
+      page.on("pageerror", (error) => state.errors.push(error.message));
+      page.on("console", (message) => {
+        if (message.type() === "error") state.errors.push(message.text());
+      });
+      pages.set(scale, state);
+    }
+    const state = pages.get(scale);
+    if (!state.ready) {
+      await state.page.goto(`${baseUrl}/fixtures.html?worker=1`);
+      await state.page.waitForFunction(() => Boolean(window.__machinaFixtureHost), undefined, {
+        timeout: FIXTURE_TIMEOUT_MS,
+      });
+      state.ready = true;
+    }
+    return state;
+  }
+
+  async function listFixtures() {
+    const state = await getPage(1);
+    return state.page.evaluate(() => window.__machinaFixtureHost.list());
+  }
+
+  async function screenshotFixtures({ ids, themes, scale = 1, outDir }) {
+    if (!Number.isFinite(scale) || scale <= 0 || scale > 4) {
+      throw new Error(`Invalid device scale: ${scale}`);
+    }
+    await mkdir(outDir, { recursive: true });
+    const known = await listFixtures();
+    const knownIds = known.map((fixture) => fixture.id);
+    const { ids: selected, missing } = matchFixtureIds(knownIds, ids);
+    if (missing.length > 0 || selected.length === 0) {
+      return {
+        error: `No matching fixtures for: ${missing.join(", ") || ids.join(", ")}`,
+        knownIds,
+        results: [],
+      };
+    }
+
+    const results = [];
+    for (const id of selected) {
+      for (const theme of themes) {
+        const startedAt = performance.now();
+        const state = await getPage(scale);
+        await state.page.evaluate(
+          ([fixtureId, fixtureTheme]) =>
+            window.__machinaFixtureHost.render(fixtureId, fixtureTheme),
+          [id, theme],
+        );
+        await state.page.waitForFunction(
+          () => ["ready", "error"].includes(document.documentElement.dataset.fixtureState ?? ""),
+          undefined,
+          { timeout: FIXTURE_TIMEOUT_MS },
+        );
+        const failure = await state.page.evaluate(() =>
+          document.documentElement.dataset.fixtureState === "error"
+            ? (document.documentElement.dataset.fixtureError ?? "Fixture render failed.")
+            : null,
+        );
+        if (failure) {
+          const pageErrors = [...state.errors];
+          state.errors = [];
+          results.push({ id, theme, error: failure, pageErrors });
+          continue;
+        }
+        const outPath = fixtureShotPath(outDir, id, theme);
+        const clip = await state.page.evaluate(() =>
+          JSON.parse(document.documentElement.dataset.fixtureClip ?? "null"),
+        );
+        const buffer = clip
+          ? await state.page.screenshot({ clip, animations: "disabled" })
+          : await state.page
+              .locator("#component-fixture-frame")
+              .screenshot({ animations: "disabled" });
+        await atomicWriteFile(outPath, buffer);
+        // Copy and drain errors after screenshot() so transition/render errors are captured.
+        const pageErrors = [...state.errors];
+        state.errors = [];
+        results.push({
+          id,
+          theme,
+          path: outPath,
+          ms: Math.round(performance.now() - startedAt),
+          pageErrors,
+        });
+      }
+    }
+    return { results };
+  }
+
+  async function stitchSideBySide({
+    refPath,
+    actualPath,
+    outPath,
+    refLabel = "Reference",
+    actualLabel = "Machina",
+    theme = "dark",
+  }) {
+    await mkdir(path.dirname(outPath), { recursive: true });
+    const [refBuf, actualBuf] = await Promise.all([readFile(refPath), readFile(actualPath)]);
+    const context = await launched.browser.newContext({ viewport: { width: 1280, height: 900 } });
+    try {
+      const page = await context.newPage();
+      const result = await page.evaluate(
+        async ({ refDataUrl, actualDataUrl, leftLabel, rightLabel, themeName }) => {
+          const load = (src) =>
+            new Promise((resolve, reject) => {
+              const img = new Image();
+              img.onload = () => resolve(img);
+              img.onerror = () => reject(new Error("Failed to decode PNG for comparison."));
+              img.src = src;
+            });
+          const [left, right] = await Promise.all([load(refDataUrl), load(actualDataUrl)]);
+          const pad = 20;
+          const headerH = 34;
+          const gap = 24;
+          const width = pad * 2 + left.naturalWidth + gap + right.naturalWidth;
+          const height = pad * 2 + headerH + Math.max(left.naturalHeight, right.naturalHeight);
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) throw new Error("Canvas 2D context unavailable.");
+          const isLight = themeName === "editorial-light";
+          ctx.fillStyle = isLight ? "#eceae4" : "#0b1017";
+          ctx.fillRect(0, 0, width, height);
+          ctx.font = "600 13px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.fillStyle = isLight ? "#18181b" : "#dce3ea";
+          ctx.fillText(`${leftLabel} (${left.naturalWidth}x${left.naturalHeight})`, pad, pad + 18);
+          const rightX = pad + left.naturalWidth + gap;
+          ctx.fillText(
+            `${rightLabel} (${right.naturalWidth}x${right.naturalHeight})`,
+            rightX,
+            pad + 18,
+          );
+          ctx.strokeStyle = isLight ? "#a1a1aa" : "#33485e";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(
+            pad - 0.5,
+            pad + headerH - 0.5,
+            left.naturalWidth + 1,
+            left.naturalHeight + 1,
+          );
+          ctx.strokeRect(
+            rightX - 0.5,
+            pad + headerH - 0.5,
+            right.naturalWidth + 1,
+            right.naturalHeight + 1,
+          );
+          ctx.drawImage(left, pad, pad + headerH);
+          ctx.drawImage(right, rightX, pad + headerH);
+          return {
+            dataUrl: canvas.toDataURL("image/png"),
+            width,
+            height,
+            refSize: [left.naturalWidth, left.naturalHeight],
+            actualSize: [right.naturalWidth, right.naturalHeight],
+          };
+        },
+        {
+          refDataUrl: `data:image/png;base64,${refBuf.toString("base64")}`,
+          actualDataUrl: `data:image/png;base64,${actualBuf.toString("base64")}`,
+          leftLabel: refLabel,
+          rightLabel: actualLabel,
+          themeName: DATA_THEME[theme] ?? "slate-dark",
+        },
+      );
+      const base64 = result.dataUrl.replace(/^data:image\/png;base64,/, "");
+      await atomicWriteFile(outPath, Buffer.from(base64, "base64"));
+      return {
+        path: outPath,
+        width: result.width,
+        height: result.height,
+        refSize: result.refSize,
+        actualSize: result.actualSize,
+      };
+    } finally {
+      await context.close().catch(() => {});
+    }
+  }
+
+  async function close() {
+    for (const state of pages.values()) {
+      await state.context.close().catch(() => {});
+    }
+    pages.clear();
+    await vite.close().catch(() => {});
+    await launched.browser.close().catch(() => {});
+    await launched.server.close().catch(() => {});
+  }
+
+  return { listFixtures, screenshotFixtures, stitchSideBySide, close };
+}
+
+export async function withFixtureSession(fn) {
+  const session = await createFixtureSession();
+  try {
+    return await fn(session);
+  } finally {
+    await session.close();
+  }
+}
