@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { computeTrackerSyncPlan, selectExecutableIssues } from "./issues.mjs";
+import { checkAcceptanceCoverage, validateBrief } from "./spec-check.mjs";
+
+const VALID_BRIEF = `
+## Outcome
+An incompatible client cannot execute a daemon operation.
+
+## Grounding
+- Brief revision: 1
+- Base commit: 735e71c
+- Affected hosts: WIN, WSL, MAC, LNX
+- Starting paths: \`crates/machina-ipc-protocol/src/lib.rs\`, \`apps/daemon/src/main.rs\`
+- Unresolved decisions: None
+
+## Boundaries
+- In scope: in-process protocol admission check
+- Excluded: socket listener, authentication, UI rendering
+
+## Acceptance
+- AC1 — Compatible protocol 1 reaches the handler once.
+- AC2 — Unsupported protocol 0 or 2 returns incompatibility and invokes handler zero times.
+- AC3 — Subsequent valid protocol 1 succeeds after rejection.
+
+## Verification
+- Existing command: \`cargo test --locked -p machina-ipc-protocol --test contract\`
+- Proposed new test file: \`crates/machina-ipc-protocol/tests/admission_new.rs\`
+
+## Stop conditions
+- Escalate if compatibility policy changes from exact version matching.
+`;
+
+test("valid brief with grounded repository paths passes spec-check", () => {
+  const result = validateBrief(VALID_BRIEF, {
+    labels: ["state:ready", "area:ipc"],
+    openBlockers: [],
+    verifyCommit: (sha) => sha === "735e71c",
+  });
+  assert.equal(result.ok, true, result.errors.join("; "));
+  assert.deepEqual(result.summary.acceptanceIds, ["AC1", "AC2", "AC3"]);
+  assert.deepEqual(result.summary.groundedPaths, [
+    "crates/machina-ipc-protocol/src/lib.rs",
+    "apps/daemon/src/main.rs",
+  ]);
+});
+
+test("GitHub Issue Form h3 headings validate identically to h2 headings", () => {
+  const formBody = VALID_BRIEF.replaceAll("## ", "### ");
+  const result = validateBrief(formBody, {
+    verifyCommit: () => true,
+  });
+  assert.equal(result.ok, true, result.errors.join("; "));
+});
+
+test("spec-check rejects missing sections, duplicate AC IDs, and missing grounding paths", () => {
+  const broken = `
+## Outcome
+Do something.
+
+## Grounding
+- Brief revision: 1
+- Base commit: 735e71c
+- Starting paths: \`crates/does-not-exist/src/lib.rs\`
+
+## Acceptance
+- AC1 — First check
+- AC1 — Duplicate check
+`;
+  const result = validateBrief(broken, { verifyCommit: () => true });
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => e.includes("## Boundaries")));
+  assert.ok(result.errors.some((e) => e.includes("## Stop conditions")));
+  assert.ok(result.errors.some((e) => e.includes("Duplicate acceptance criterion IDs: AC1")));
+  assert.ok(result.errors.some((e) => e.includes("crates/does-not-exist/src/lib.rs")));
+});
+
+test("state:ready rejects open native blockers, placeholder SHAs, multiple states, and unresolved decisions", () => {
+  const draft = VALID_BRIEF.replace("Base commit: 735e71c", "Base commit: <SHA>").replace(
+    "Unresolved decisions: None",
+    "Unresolved decisions: Need protocol range decision",
+  );
+  const result = validateBrief(draft, {
+    labels: ["state:ready", "state:waiting"],
+    openBlockers: [{ number: 11, title: "Define handshake" }],
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some((e) => e.includes("Multiple workflow state labels")));
+  assert.ok(result.errors.some((e) => e.includes("blocked by open issues: #11")));
+  assert.ok(result.errors.some((e) => e.includes("Base commit SHA")));
+  assert.ok(result.errors.some((e) => e.includes("unresolved decisions")));
+});
+
+test("selectExecutableIssues filters blocked, assigned, and non-ready issues", () => {
+  const issues = [
+    {
+      number: 14,
+      state: "OPEN",
+      labels: [{ name: "state:ready" }],
+      assignees: [],
+      openBlockers: [],
+      milestone: { title: "M1 — Worktrees" },
+    },
+    {
+      number: 12,
+      state: "OPEN",
+      labels: [{ name: "state:ready" }],
+      assignees: [],
+      openBlockers: [{ number: 11 }],
+      milestone: { title: "M0 — Workspace" },
+    },
+    {
+      number: 13,
+      state: "OPEN",
+      labels: [{ name: "state:ready" }],
+      assignees: [{ login: "worker-1" }],
+      openBlockers: [],
+      milestone: { title: "M0 — Workspace" },
+    },
+    {
+      number: 11,
+      state: "OPEN",
+      labels: [{ name: "state:ready" }],
+      assignees: [],
+      openBlockers: [],
+      milestone: { title: "M0 — Workspace" },
+    },
+  ];
+  const ready = selectExecutableIssues(issues);
+  assert.deepEqual(
+    ready.map((i) => i.number),
+    [11, 14],
+  );
+});
+
+test("checkAcceptanceCoverage detects missing AC evidence in PR body", () => {
+  const prMissing = "## Acceptance evidence\n| AC1 | ok |\n| AC3 | ok |";
+  const coverage = checkAcceptanceCoverage(VALID_BRIEF, prMissing);
+  assert.equal(coverage.ok, false);
+  assert.deepEqual(coverage.missing, ["AC2"]);
+
+  const prComplete = `${prMissing}\n| AC2 | ok |`;
+  assert.equal(checkAcceptanceCoverage(VALID_BRIEF, prComplete).ok, true);
+});
+
+test("tracker-config.json is valid and sync plan computes minimal updates without deleting extras", () => {
+  const config = JSON.parse(readFileSync(".github/tracker-config.json", "utf8"));
+  assert.ok(config.labels.length >= 20);
+  assert.equal(config.milestones.length, 6);
+  const plan = computeTrackerSyncPlan(
+    config,
+    [
+      { name: "state:ready", color: "ffffff", description: "old" },
+      { name: "custom:keep", color: "000000", description: "" },
+    ],
+    [
+      {
+        number: 1,
+        title: config.milestones[0].title,
+        description: config.milestones[0].description,
+      },
+    ],
+  );
+  assert.equal(plan.labelsToUpdate.length, 1);
+  assert.equal(plan.labelsToUpdate[0].name, "state:ready");
+  assert.equal(plan.labelsToCreate.length, config.labels.length - 1);
+  assert.equal(plan.milestonesToCreate.length, config.milestones.length - 1);
+  assert.equal(plan.milestonesToUpdate.length, 0);
+});

@@ -1,0 +1,5 @@
+docs/research/
+MACHINA-RESEARCH.md
+**/bindings/bindings.ts
+Cargo.lock
+pnpm-lock.yaml

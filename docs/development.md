@@ -1,0 +1,35 @@
+# Development workflow
+
+## Commands
+
+| Command | What it verifies |
+| --- | --- |
+| `just doctor` | Tool versions on PATH. Follow Tauri's OS guide for native prerequisites. |
+| `just setup` | Frozen pnpm installation |
+| `just check-diff` | Policy and affected workspace checks for changes against HEAD including untracked files |
+| `just check` | Import and capability tests, Cargo metadata, binding drift, Rust format, Clippy, tests, Biome and TypeScript |
+| `just verify` | Full check, production unwrap rejection and native debug builds without installer packaging |
+| `just smoke-windows` | On an interactive Windows desktop with PowerShell 7, open the debug build from verify, inspect its WebView2 accessibility tree for a native response and close the test instance |
+| `just audit` | Rust advisory, source, ban and license checks with cargo-deny |
+| `just agent verify` | Same verification with short output and a local full log. Also accepts check and check-diff. |
+| `just docs README.md "Where to work"` | Read a specific Markdown section |
+| `just codegen` | Regenerate the desktop contract after a reviewed Rust change |
+| `just backlog` | Read-only GitHub milestone and workflow state summary |
+| `just next` | List executable, unblocked `state:ready` GitHub issues |
+| `just issue 42` | Inspect one issue, parent, blockers, checkpoint and untrusted body |
+| `just spec-check <N\|file>` | Validate an implementation brief's sections, paths, AC IDs and blockers |
+| `just decisions` | Show open issues waiting on an owner decision |
+| `just review 42` | Inspect PR checks and acceptance-criterion coverage for an issue |
+| `just tracker-sync` | Dry-run `.github/tracker-config.json` label and milestone sync (pass `--apply` to write) |
+
+Use Node 24 with Corepack or a compatible local Node 20.19+ installation. Use an up-to-date Corepack. On Windows install the MSVC toolchain and WebView2. Install cargo-deny separately with `cargo install cargo-deny --version 0.22.3 --locked` to run the audit locally.
+
+## Project skills
+
+The four [Machina workflows](../AGENTS.md) coordinate planning, implementation, diagnosis and PR review with GitHub Issues as the single tracker (see the [GitHub Issues workflow](github-issues-pilot.md) and [architecture decisions](decisions/README.md)). The [skill catalog](skills.md) adds 22 pinned engineering and technology skills. Use `just skills` to list groups and `just skills-check` to check integrity. Normal verification does not run the optional upstream scripts or contact an issue tracker.
+
+## Review
+
+CodeRabbit is the only configured AI reviewer. Enable the GitHub App for this repository after publication. For small public repos, request a review with `@coderabbitai review` when needed. Follow [CodeRabbit's OSS instructions](https://kb.coderabbit.ai/articles/8856795235-how-do-i-activate-coderabbit-pro-for-my-open-source-project). Local CLI usage and public PR reviews have separate limits. Avoid uploading local artifacts, paying for overages or requiring a bot verdict to merge.
+
+Keep CI and maintainer review authoritative. A PR needs an observed outcome, the commands that passed and the platform tests that remain. Add a focused regression check when a failure keeps recurring.

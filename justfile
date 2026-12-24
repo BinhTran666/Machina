@@ -1,0 +1,89 @@
+set windows-shell := ["powershell.exe", "-NoProfile", "-Command"]
+
+default:
+    @just --list
+
+# Report tool versions and verify native prerequisites manually if a build fails.
+doctor:
+    @node scripts/tasks.mjs doctor
+
+# Install JavaScript packages from the lockfile.
+setup:
+    corepack pnpm install --frozen-lockfile
+
+# Launch the Tauri shell with the Vite development server.
+dev:
+    corepack pnpm dev
+
+# Check architecture, lint, tests and generated files.
+check:
+    @node scripts/tasks.mjs check
+
+# Check the affected workspace areas, including new files.
+check-diff:
+    @node scripts/tasks.mjs check-diff
+
+# Run all checks, the Clippy rejection fixture and native debug build.
+verify:
+    @node scripts/tasks.mjs verify
+
+# Show a concise result and retain the full local log.
+[arg("task", pattern="check|check-diff|verify")]
+agent task="check":
+    @node scripts/tasks.mjs {{task}} --summary
+
+# List Markdown headings or read a named section.
+docs $file="README.md" $heading="":
+    @node scripts/docs.mjs
+
+codegen:
+    @node scripts/bindings.mjs
+
+check-codegen:
+    @node scripts/bindings.mjs --check
+
+# List skill groups or show the entry points for one topic.
+[arg("topic", pattern="[a-z-]+")]
+skills topic="all":
+    @node scripts/skills.mjs {{topic}}
+
+# Check the project skill catalog and pinned dependency hashes.
+skills-check:
+    @node scripts/skills.mjs --check
+
+# Read-only GitHub milestone and workflow state summary.
+backlog:
+    @node scripts/issues.mjs backlog
+
+# List executable, unblocked state:ready GitHub issues.
+next:
+    @node scripts/issues.mjs next
+
+# Fetch a structured dispatch summary for one GitHub issue.
+issue number:
+    @node scripts/issues.mjs issue {{number}}
+
+# Validate an implementation brief from a GitHub issue number or local Markdown file.
+spec-check target *flags:
+    @node scripts/issues.mjs spec-check {{target}} {{flags}}
+
+# List open issues waiting on an owner decision.
+decisions:
+    @node scripts/issues.mjs decisions
+
+# Inspect pull requests, CI checks and AC coverage for an issue.
+review number:
+    @node scripts/issues.mjs review {{number}}
+
+# Preview or apply (.github/tracker-config.json) GitHub labels and milestones (pass --apply to write).
+tracker-sync *flags:
+    @node scripts/issues.mjs sync-config {{flags}}
+
+# Dependency policy and advisory audit. Requires cargo-deny.
+audit:
+    cargo deny check --hide-inclusion-graph
+
+# Exercise the embedded Windows shell after verify in an interactive desktop session.
+[windows]
+smoke-windows:
+    pwsh.exe -NoProfile -File scripts/smoke-windows.ps1

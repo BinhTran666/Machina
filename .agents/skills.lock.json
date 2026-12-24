@@ -1,0 +1,212 @@
+{
+  "agent-client-protocol": {
+    "repo": "ScaleDockHQ/scaledock-skills",
+    "commit": "c19e46b24b84991a3a1100e353a31167d9646d1f",
+    "path": "skills/agent-client-protocol",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "d7e3c8045c84369496373b291b16d9ef055e91037a7c1ea1eb942455b450c8a0"
+  },
+  "codebase-design": {
+    "repo": "mattpocock/skills",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "path": "skills/engineering/codebase-design",
+    "license": "MIT",
+    "modified": [],
+    "sha256": "543f5187fb506a79a0583e723a6d397238df650f001689068388585186c1b8fc"
+  },
+  "diagnosing-bugs": {
+    "repo": "mattpocock/skills",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "path": "skills/engineering/diagnosing-bugs",
+    "license": "MIT",
+    "modified": [],
+    "sha256": "b199d4be982b31dcbab00cefb2b277f5288e190e8ec31c3262f1359199cda7b4"
+  },
+  "diffs": {
+    "repo": "pierrecomputer/pierre",
+    "commit": "7451d26e6909d79d6a4611165d6694d11f9e9d2e",
+    "path": "skills/diffs",
+    "license": "Apache-2.0",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "b6ba8d6f79c304b6cb393bb98c1a04ea952b82f735e371d966fffa4a9224ce02"
+  },
+  "domain-modeling": {
+    "repo": "mattpocock/skills",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "path": "skills/engineering/domain-modeling",
+    "license": "MIT",
+    "modified": [],
+    "sha256": "114feb984d7766d713c381a48284ca93a6f52687db930713c5c45fe85399d4ac"
+  },
+  "frontend-design-review": {
+    "repo": "microsoft/skills",
+    "commit": "a50fc3f32c922763fef923d8ce4623fd5badbf73",
+    "path": ".github/skills/frontend-design-review",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "37aa4f02ec75749be1cf2f7e05a744c7db5917f19dc8974de181ff02a32b9776"
+  },
+  "grill-with-docs": {
+    "repo": "mattpocock/skills",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "path": "skills/engineering/grill-with-docs",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "a7a7474b87786b27cfb45f013b00f9c57d91cdace5a8ab5285bfefa5a12208f2"
+  },
+  "grilling": {
+    "repo": "mattpocock/skills",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "path": "skills/productivity/grilling",
+    "license": "MIT",
+    "modified": [],
+    "sha256": "efa49524c40f01eec2cb6554af6dda6a9b897d0ea8b60033417d826a8b65dcad"
+  },
+  "mcp-builder": {
+    "repo": "microsoft/skills",
+    "commit": "a50fc3f32c922763fef923d8ce4623fd5badbf73",
+    "path": ".github/skills/mcp-builder",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "f3561c1cbff5f9b26dd4d58e64fe9983c06049dc7b450e1197af06ba2dcb5060"
+  },
+  "principle-boundary-discipline": {
+    "repo": "backnotprop/pstack",
+    "commit": "8dc8b6a4d148e04599f0f09ea5043e7a8f87a343",
+    "path": "skills/principle-boundary-discipline",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "97c2202851448d6b0ea078280cddc517942b5ecc999fc6e4d3467528ddf800a2"
+  },
+  "principle-type-system-discipline": {
+    "repo": "backnotprop/pstack",
+    "commit": "8dc8b6a4d148e04599f0f09ea5043e7a8f87a343",
+    "path": "skills/principle-type-system-discipline",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "f07c77d5366d3016d97c98b6e2cba925d3f9cc24fb297bc4facfdcc76d3d8f0f"
+  },
+  "rust-skills": {
+    "repo": "leonardomso/rust-skills",
+    "commit": "0e94a9e517cb2539bfd30694f5d785f610c27374",
+    "path": ".",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "3e6a23d5bf28cf64d69befc494594d8e014a60c3fa3068bf3fe5ba07efcb6734"
+  },
+  "tauri-ipc": {
+    "repo": "full-stack-skills/tauri-skills",
+    "commit": "ec476b097e46d9cc9a41dd0409efb9e2376fa059",
+    "path": "skills/tauri-ipc",
+    "license": "Apache-2.0",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "9b384cb7b637fcca60f77d1f1fdb11ce586072e0c9863cc08c6c27115c4b9c19"
+  },
+  "tauri-security": {
+    "repo": "full-stack-skills/tauri-skills",
+    "commit": "ec476b097e46d9cc9a41dd0409efb9e2376fa059",
+    "path": "skills/tauri-security",
+    "license": "Apache-2.0",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "398bfa8d7bca753706d17fa5db8ed0541610d6a30f9ede80458aa96f468cfdf3"
+  },
+  "tauri-window": {
+    "repo": "full-stack-skills/tauri-skills",
+    "commit": "ec476b097e46d9cc9a41dd0409efb9e2376fa059",
+    "path": "skills/tauri-window",
+    "license": "Apache-2.0",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "7b800923e287791910324df00efa41ade2e90a4f054a37ddd22ba711bf7540f4"
+  },
+  "tdd": {
+    "repo": "mattpocock/skills",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "path": "skills/engineering/tdd",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "ee8f56881679932236f3a2aa16c61d1f78163d52cd6759e128bec07f429f667a"
+  },
+  "to-spec": {
+    "repo": "mattpocock/skills",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "path": "skills/engineering/to-spec",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "1488155d05788f8ee098ec8f6b30ec2bade39d4e5ed8357e79b1f0bd59ab72c3"
+  },
+  "to-tickets": {
+    "repo": "mattpocock/skills",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "path": "skills/engineering/to-tickets",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "351a4694b3c422fb217f437d6250f1c9393779d982486892128bba278a92eac6"
+  },
+  "triage": {
+    "repo": "mattpocock/skills",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
+    "path": "skills/engineering/triage",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "c6ef8ff1f11f71d662334c0494b3e4329d2bb6e1c5ba3f97c9e2654570ab0d69"
+  },
+  "typescript-best-practices": {
+    "repo": "backnotprop/pstack",
+    "commit": "8dc8b6a4d148e04599f0f09ea5043e7a8f87a343",
+    "path": "skills/typescript-best-practices",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "ad9bac527e5af89b7ca65ae5231e8c4f3ba1e3c02bb9c60966336923293ee204"
+  },
+  "vercel-composition-patterns": {
+    "repo": "vercel-labs/agent-skills",
+    "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+    "path": "skills/composition-patterns",
+    "license": "MIT",
+    "modified": [],
+    "sha256": "2e29d015bb7cd44b634b1888a91eecf6288a550372d1cd38e466f8dec5b6562e"
+  },
+  "vercel-react-best-practices": {
+    "repo": "vercel-labs/agent-skills",
+    "commit": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+    "path": "skills/react-best-practices",
+    "license": "MIT",
+    "modified": [
+      "REFERENCE.md"
+    ],
+    "sha256": "4db1bbb8764bca6c3388a5a83a83efcc7ac8776f6620fe2eeb826c0b04618683"
+  }
+}

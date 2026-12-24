@@ -1,0 +1,125 @@
+# GitHub Issues pilot for Machina
+
+Operating workflow for the first ten implementation issues. Stages 1 and 2 are wired into the repository: upgraded `machina-*` skills, [issue/PR templates](../.github/ISSUE_TEMPLATE/brief.yml), [tracker configuration](../.github/tracker-config.json), offline `spec-check` validation and read-only `gh` discovery commands (`just backlog`, `just next`, `just issue`, `just spec-check`, `just decisions`, `just review`). Automated worker claims and issue mutations remain disabled until the read-only queue proves reliable.
+
+**Acceptance test for the workflow** — Give a fresh coding agent the issue number and a clean checkout. Can it identify the required behavior, the first failing test, the limits of its authority and the evidence needed for completion without reading prior chat?
+
+## 1. Give each fact one home
+
+| Fact | Authoritative location |
+| --- | --- |
+| Product outcome, cross-cutting constraints and open decisions | Parent issue for multi-slice work. A standalone bug can skip the parent. |
+| One independently verifiable change | A maintained issue body using the brief below. Preserve an external reporter's original issue and create a linked implementation issue if needed. |
+| Ordering and release scope | Native blocking relationships and a GitHub milestone. Parentage alone says nothing about ordering. |
+| Implementation policy, architecture, test commands | Versioned repository files at the worktree revision. Use GitHub issue numbers instead of a parallel ticket numbering scheme. |
+| Current work | A single workflow label, assignee and linked PR. GitHub Projects shows these facts as views. |
+| Proof | Regression tests and PR evidence tied to a commit, with linked CI runs and native results. |
+
+Keep comments for new evidence, decisions and handoffs. Fold accepted changes back into the maintained brief and increment its revision. If the brief changes during a run, recheck the affected criteria before continuing. Keep previous evidence only where it still applies.
+
+## 2. Use the existing skills as a pipeline
+
+| Step | Lead skill | Exit condition |
+| --- | --- | --- |
+| Intake | `triage` and `machina-diagnose` | Search for duplicates, inspect existing behavior, reproduce safely or name the missing evidence. Route suspected vulnerabilities privately. |
+| Specify | `machina-plan` with `to-spec` and `domain-modeling` | Separate observations, requested outcomes, assumptions and decisions. Give a concrete example and a counterexample for each important rule. |
+| Challenge | A second pass in a fresh context | Try to satisfy the written tests with a broken implementation. Tighten any criterion that allows it. Verify the starting symbols and commands. |
+| Slice | `to-tickets` | One coherent behavior per issue. Link blockers and preserve parent-level integration tests. A blocked ticket stays out of the dispatch queue. |
+| Implement | `machina-implement` with `tdd` | Confirm the revision and scope, demonstrate the failing behavior, implement, run focused checks and then `just agent verify`. |
+| Review | `machina-pr` | Map every acceptance ID to evidence. Reproduce CodeRabbit findings, resolve confirmed problems and state missing host evidence. |
+
+Use the upstream templates for reasoning. For this pilot, the short brief below replaces long lists of user stories. Use paths as revision-specific starting hints and symbols as durable identifiers. Verify before requesting input. Reserve `grill-with-docs` for genuine product decisions or requested interviews.
+
+## 3. The implementation brief
+
+Use this template in a maintainer-controlled issue. Keep intake forms short. An agent can turn a two-sentence bug report into this brief.
+
+```md
+## Outcome
+One observable outcome and why it matters.
+
+## Grounding
+Brief revision | checked commit | parent or origin | affected hosts
+Observed behavior and reproduction | relevant symbols and starting paths
+Confirmed requirements | reversible assumptions | unresolved decisions
+
+## Boundaries
+In scope | excluded | behavior that must survive | trust and data limits
+
+## Acceptance
+AC1 — Given ... when ... then ... | test or independent observation
+AC2 — Given a failure or interruption ... then ... | negative check
+AC3 — Existing behavior preserved | regression check
+
+## Verification
+Existing command and expected signal | proposed new test and how it must fail first
+Required host runs | explicitly separate follow-up integration evidence
+
+## Stop conditions
+Specific condition that changes scope, requires authority or invalidates the design.
+```
+
+The worker receives a small trusted dispatch record containing repository, issue number, brief revision or digest, base commit and allowed actions. Fetch the current issue body, parents and blockers before dispatch. Verify the revision against a trusted record. A public edit cannot grant execution privileges. If a third-party report changes, re-triage the changed evidence.
+
+The readiness check can validate fields, unique AC IDs, real paths at the checked commit, unresolved dependencies and missing evidence mappings. It cannot decide whether an assertion captures the user's intent. That is what the challenge pass tests. Never execute shell text copied from an issue. Use repository-controlled verification entry points after checking the revision and workspace trust.
+
+## 4. Triage and progress
+
+Use one workflow label for each open implementation issue. Treat a missing label as inbox. Keep classification, priority and milestone separate. Add a priority label only if it changes ordering.
+
+| State | Meaning and next action |
+| --- | --- |
+| `state:inbox` | Agent checks the report, current code and existing issues. |
+| `state:waiting` | Name the missing dependency, reporter input or host evidence and the event that resumes work. Prefer the native blocker relationship when another issue owns it. |
+| `state:decision` | One owner choice is required. Give options, recommendation, trade-off and affected issues in one message. |
+| `state:ready` | Brief passes review and all prerequisites are satisfied. |
+| `state:active` | One worker owns the current revision and a branch or worktree. |
+| `state:review` | A PR is available with per-criterion evidence. Route failed checks back to its owner. |
+
+Use GitHub's closed state plus its completion reason. An issue closed as a duplicate or declined does not automatically satisfy dependent work. For partial delivery link the issue without a closing keyword. For a complete change use `Closes #N` on a PR targeting the default branch. Close the parent only after its cross-slice acceptance scenario passes.
+
+Create views for **Decisions**, **Ready**, **Active and review**, **Waiting** and **Milestone outcomes**. Show parent and sub-issue progress in the last view. Keep untriaged reports visible in a separate inbox. Count verified behaviors and unresolved host checks alongside closed issue totals.
+
+Start with one dispatcher. A status label is not a lock. Serialize claims, re-read ownership and blockers, and prevent concurrent claims on the same issue or overlapping write scopes. An expired claim prompts inspection of the branch, commits and PR before reassignment. Keep the latest checkpoint concise and replace it only when the state changes.
+
+```text
+Issue <number> / brief <revision> / base <sha> / worker <id> / branch <name>
+AC1 passed <evidence> | AC2 failing <reproduction> | AC3 pending <reason>
+Last verified commit <sha> | next action <one concrete step> | resume when <event>
+```
+
+An exception digest should contain decisions, stale claims, failing checks without an owner and blocked release evidence. No routine narration. A worker that lacks a host should record the missing run and continue independent work. After two attempts with no new evidence, record the failed hypotheses and route to diagnosis. Escalate to the owner only for a real decision or permission.
+
+## 5. Worked M0 example
+
+**Parent outcome** — A relaunched desktop reconnects to the original authenticated daemon and an incompatible client cannot start a business operation. The parent requires end-to-end evidence on WIN, WSL, MAC and LNX.
+
+**Candidate child issue** — Reject incompatible protocol versions before dispatch.
+
+**Grounding** — Draft revision 1. In the current bootstrap working tree, `cargo run --locked -q -p machina-daemon -- --version` reports protocol 1. The constant `PROTOCOL_VERSION` lives in `crates/machina-ipc-protocol/src/lib.rs`. The existing `first_shell_payload_remains_readable` test exercises shell information only. The daemon does not yet accept connections. Record a real base SHA containing this code before dispatch.
+
+**Proposed rule** — Compare the peer's version against the local supported version at a testable dispatch boundary. Assume exact equality for this draft. Check the parent compatibility decision before promotion. If version ranges are required, settle negotiation semantics first.
+
+**Scope** — In-process admission decision with a recording handler. No socket, credentials, database access, agent invocation or UI changes. Authentication and on-wire enforcement remain distinct parent requirements.
+
+| ID | Condition and expected outcome | Independent evidence |
+| --- | --- | --- |
+| AC1 | Compatible protocol 1 reaches the handler once. | A recording handler counts one invocation. |
+| AC2 | Unsupported values 0 and 2 return an explicit incompatibility result and cause zero calls. | Assert both the result and an empty call record for each input. |
+| AC3 | A rejected attempt leaves a later valid attempt usable. | On one fixture submit 2 then 1. Only the second reaches the handler. |
+| AC4 | The existing shell payload still decodes and round-trips. | Run the existing compatibility test unchanged. |
+
+**Challenge** — A handler that writes first and then returns an error would pass a test that checked only the error. AC2 catches that bug. A handler that rejects everything fails AC1. Neither test proves that a real socket authenticates its peer.
+
+**Verification** — Add and run an admission test in the owning crate. First demonstrate an observable failure with an unchecked dispatch. Record each test name and count. Run `cargo test --locked -p machina-ipc-protocol --test contract` for AC4, then `just agent verify`. Require native Rust test evidence on Windows, macOS and Linux. Keep the real WSL relay and four-host reconnect scenarios on the parent. Never report a filtered run with zero tests as passing evidence.
+
+**Disposition** — Waiting for a committed bootstrap and a confirmed compatibility rule. This example is a draft, not an existing GitHub issue.
+
+## 6. Roll out in stages
+
+1. Establish a reviewed baseline and canonical repository. For the first milestone use native issue relationships and manual dispatch with the same brief, before enabling automated writes.
+2. Pilot a read-only `next` query and a brief checker. Measure incorrect ready classifications, requests for clarification per completed issue, duplicate work and defects missed by green checks.
+3. Once the queue is reliable, authorize only the specific mutations needed for claims, labels and a single progress comment. Keep external reports untrusted, PR CI read-only and signing or publishing isolated. Require owner review for changes to trust, destructive behavior, release scope and irreversible data migrations.
+4. Revisit the automation after ten issues. Remove fields that never affected a decision and add a regression check for repeated misunderstandings.
+
+GitHub references cover [dependencies](https://docs.github.com/en/rest/issues/issue-dependencies), [sub-issues](https://docs.github.com/en/rest/issues/sub-issues), [progress fields](https://docs.github.com/en/issues/planning-and-tracking-with-projects/understanding-fields/about-parent-issue-and-sub-issue-progress-fields), [issue closure](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue) and [untrusted workflow inputs](https://docs.github.com/en/actions/concepts/security/script-injections).

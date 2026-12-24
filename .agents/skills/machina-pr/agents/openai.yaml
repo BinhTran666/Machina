@@ -1,0 +1,3 @@
+interface:
+  display_name: "Machina PR"
+  short_description: "Review Machina changes and verify CodeRabbit findings"

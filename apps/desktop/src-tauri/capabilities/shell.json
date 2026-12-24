@@ -1,0 +1,6 @@
+{
+  "identifier": "shell",
+  "description": "The local desktop shell can read its build information.",
+  "webviews": ["shell"],
+  "permissions": ["allow-shell-info"]
+}

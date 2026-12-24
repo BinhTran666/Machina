@@ -1,0 +1,77 @@
+name: Agent-ready implementation brief
+description: Maintainer/agent specification for one independently verifiable slice.
+labels: ["state:inbox"]
+body:
+  - type: markdown
+    attributes:
+      value: Validate with `just spec-check` and an independent challenge pass before applying `state:ready`. Use GitHub native sub-issues and blocking relationships for ordering.
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: One observable outcome and why it matters.
+      placeholder: An incompatible client cannot execute a daemon operation.
+    validations:
+      required: true
+  - type: textarea
+    id: grounding
+    attributes:
+      label: Grounding
+      description: Brief revision, Base commit, parent/origin, affected hosts, observed behavior, relevant symbols, existing starting paths, confirmed requirements, reversible assumptions and unresolved decisions.
+      value: |
+        - Brief revision: 1
+        - Base commit: <SHA>
+        - Parent: #<number or none>
+        - Affected hosts: WIN, WSL, MAC, LNX
+        - Existing symbols: ``
+        - Starting paths: ``
+        - Observed behavior:
+        - Confirmed requirements:
+        - Reversible assumptions:
+        - Unresolved decisions: None
+    validations:
+      required: true
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: Boundaries
+      description: In scope, excluded, behavior that must survive, and trust/data limits.
+      value: |
+        - In scope:
+        - Excluded:
+        - Behavior that must survive:
+        - Trust and data limits:
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: Unique AC1..ACN criteria covering happy path, failure/denial/recovery, and regression checks paired with independent evidence.
+      value: |
+        - AC1 — Given ... when ... then ... | Evidence:
+        - AC2 — Given a failure or interruption ... then ... | Evidence:
+        - AC3 — Existing behavior preserved | Evidence:
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: Existing command and expected signal, proposed new tests (and how they fail first), and required host runs vs. parent integration runs.
+      value: |
+        - Existing command:
+        - Proposed new tests:
+        - Required host runs: WIN, MAC, LNX (and WSL parent integration if applicable)
+        - Final gate: `just agent verify`
+    validations:
+      required: true
+  - type: textarea
+    id: stop_conditions
+    attributes:
+      label: Stop conditions
+      description: Specific conditions that change scope, require owner authority, or invalidate the design.
+      value: |
+        - Escalate if security boundaries, public IPC compatibility, destructive migrations, or release scope would change.
+    validations:
+      required: true

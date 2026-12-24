@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+language: en-US
+tone_instructions: >-
+  Lead with a reproducible failure, affected host and impact. Suggest the smallest
+  fix and a regression test. Combine duplicates and leave formatting to CI.
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: false
+  path_filters:
+    - "!docs/research/**"
+    - "!MACHINA-RESEARCH.md"
+    - "!apps/desktop/src/bindings/bindings.ts"
+  path_instructions:
+    - path: "**/*.rs"
+      instructions: >-
+        Check cancellation, interrupted writes, process ownership and host-specific paths.
+        Flag implicit approvals, retries with unknown delivery, secret leakage and lost edits.
+        Keep transport and storage out of pure domain rules.
+    - path: "apps/desktop/src-tauri/**"
+      instructions: >-
+        Verify webview identity, local-only permissions and UI-thread safety.
+        Look for capability overlap and privilege granted to an untrusted page.
+    - path: "apps/desktop/src/**"
+      instructions: >-
+        Check stale responses, worktree switches, selection, keyboard focus and untrusted
+        content. Identify assumptions specific to a browser engine.
+    - path: ".github/workflows/**"
+      instructions: >-
+        Check permissions, untrusted inputs, dependency pins and release credential isolation.

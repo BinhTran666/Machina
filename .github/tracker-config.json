@@ -1,0 +1,187 @@
+{
+  "labels": [
+    {
+      "name": "state:inbox",
+      "color": "6e7781",
+      "description": "Awaiting agent triage, duplicate check, and grounding"
+    },
+    {
+      "name": "state:waiting",
+      "color": "d4c5f9",
+      "description": "Blocked on external input, host evidence, or missing prerequisite"
+    },
+    {
+      "name": "state:decision",
+      "color": "d93f0b",
+      "description": "Requires one concise owner decision before work continues"
+    },
+    {
+      "name": "state:ready",
+      "color": "0e8a16",
+      "description": "Challenged implementation brief with satisfied prerequisites"
+    },
+    {
+      "name": "state:active",
+      "color": "1d76db",
+      "description": "Claimed by one worker on an isolated branch or worktree"
+    },
+    {
+      "name": "state:review",
+      "color": "fbca04",
+      "description": "Pull request open with per-criterion evidence awaiting review"
+    },
+    {
+      "name": "type:feature",
+      "color": "0075ca",
+      "description": "New user-facing or engineering capability"
+    },
+    {
+      "name": "type:bug",
+      "color": "b60205",
+      "description": "Reproducible defect or regression"
+    },
+    {
+      "name": "type:refactor",
+      "color": "5319e7",
+      "description": "Internal structure or seam improvement preserving behavior"
+    },
+    {
+      "name": "type:research",
+      "color": "006b75",
+      "description": "Bounded feasibility spike or technical investigation"
+    },
+    {
+      "name": "type:security",
+      "color": "ee0701",
+      "description": "Trust boundary, capability, ACL, or input validation hardening"
+    },
+    {
+      "name": "type:maintenance",
+      "color": "bfdadc",
+      "description": "Dependencies, CI, tooling, or workflow upkeep"
+    },
+    {
+      "name": "area:daemon",
+      "color": "c5def5",
+      "description": "Execution-host daemon lifecycle, supervision, and storage"
+    },
+    {
+      "name": "area:acp",
+      "color": "c5def5",
+      "description": "Agent Client Protocol stdio runtime, adapters, and sessions"
+    },
+    {
+      "name": "area:ipc",
+      "color": "c5def5",
+      "description": "Local IPC protocol, framing, auth, WSL relay, and bindings"
+    },
+    {
+      "name": "area:worktree",
+      "color": "c5def5",
+      "description": "Git worktree management, hooks, and port offsets"
+    },
+    {
+      "name": "area:review",
+      "color": "c5def5",
+      "description": "Shared review queue, diff viewer, markdown review, and anchors"
+    },
+    {
+      "name": "area:desktop",
+      "color": "c5def5",
+      "description": "Tauri v2 desktop shell, React workbench, and chat UI"
+    },
+    {
+      "name": "area:browser",
+      "color": "c5def5",
+      "description": "Child WebView preview, element picker, and capture isolation"
+    },
+    {
+      "name": "area:providers",
+      "color": "c5def5",
+      "description": "Read-only GitHub, Linear, and Azure DevOps context providers"
+    },
+    {
+      "name": "area:design-system",
+      "color": "c5def5",
+      "description": "Design tokens, theming, typography, and keyboard ergonomics"
+    },
+    {
+      "name": "area:engineering",
+      "color": "c5def5",
+      "description": "Guardrails, CI, skills, issue workflow, and developer tooling"
+    },
+    {
+      "name": "risk:low",
+      "color": "c2e0c6",
+      "description": "Localized change with reversible impact"
+    },
+    {
+      "name": "risk:medium",
+      "color": "fef2c0",
+      "description": "Cross-module or multi-host behavior change"
+    },
+    {
+      "name": "risk:high",
+      "color": "f9d0c4",
+      "description": "Trust boundary, protocol compatibility, or durable state impact"
+    }
+  ],
+  "milestones": [
+    {
+      "title": "M0 — Workspace and feasibility",
+      "description": "Workspace guardrails, GitHub Issues engineering workflow, authenticated local transport, WSL relay, preview feasibility, and ACP adapter compatibility."
+    },
+    {
+      "title": "M1 — Worktrees, ACP runtime and persistence",
+      "description": "Git worktrees, supervised ACP sessions, SQLite persistence, and crash recovery."
+    },
+    {
+      "title": "M2 — Chat UI, sessions and MCP toggles",
+      "description": "Rich ACP chat UI, permission approvals, session continuation, and per-session MCP configuration."
+    },
+    {
+      "title": "M3 — Modular workbench, review queue, diff and docs",
+      "description": "Workbench tab registry, shared draft review queue, live Git diff review, and Markdown plan review."
+    },
+    {
+      "title": "M4 — Browser preview, element picker and ACL hardening",
+      "description": "Lazy child WebView preview, Design Mode element picker, screenshot capture, and Tauri v2 capability isolation."
+    },
+    {
+      "title": "M5 — Context providers, customization and packaging",
+      "description": "Read-only GitHub/Linear/Azure DevOps providers, theming/customization, signed releases, and clean-machine upgrades."
+    }
+  ],
+  "projectViews": [
+    {
+      "name": "Owner decisions",
+      "audience": "Owner",
+      "filter": "is:open label:\"state:decision\""
+    },
+    {
+      "name": "Ready queue",
+      "audience": "Coding agents",
+      "filter": "is:open label:\"state:ready\" no:assignee"
+    },
+    {
+      "name": "Active work",
+      "audience": "Agents and owner",
+      "filter": "is:open label:\"state:active\""
+    },
+    {
+      "name": "Review queue",
+      "audience": "Review agents and owner",
+      "filter": "is:open label:\"state:review\""
+    },
+    {
+      "name": "Waiting",
+      "audience": "Planning agents",
+      "filter": "is:open label:\"state:waiting\""
+    },
+    {
+      "name": "Roadmap",
+      "audience": "Everyone",
+      "filter": "is:open"
+    }
+  ]
+}

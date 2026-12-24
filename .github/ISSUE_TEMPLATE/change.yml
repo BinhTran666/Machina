@@ -1,0 +1,20 @@
+name: Feature or engineering proposal
+description: Propose a product outcome or engineering change for triage and specification.
+labels: ["state:inbox", "type:feature"]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Observable outcome and scope
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Acceptance checks, affected hosts and failure cases
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies and relevant modules

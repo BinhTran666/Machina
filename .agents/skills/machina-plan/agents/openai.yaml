@@ -1,0 +1,3 @@
+interface:
+  display_name: "Machina Plan"
+  short_description: "Plan testable changes across execution hosts"

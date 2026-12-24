@@ -1,0 +1,1 @@
+//! Read-only Linear context.

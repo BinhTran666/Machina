@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability (private report)
+    url: https://github.com/BinhTran666/Machina/security/advisories/new
+    about: Report security vulnerabilities privately instead of opening a public issue.

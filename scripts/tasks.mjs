@@ -1,0 +1,106 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import process from "node:process";
+
+const task = process.argv[2];
+const summary = process.argv.includes("--summary");
+const log = `.local/${task}-${process.pid}.log`;
+const windows = process.platform === "win32";
+const commands = {
+  tools: [
+    "node --version",
+    "rustc --version",
+    "cargo --version",
+    "corepack pnpm --version",
+    "just --version",
+  ],
+  policy: [
+    "node scripts/skills.mjs --check",
+    "node --test scripts/boundaries.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs",
+    "node scripts/check-workspace-invariants.mjs",
+    "node scripts/bindings.mjs --check",
+  ],
+  rust: [
+    "cargo fmt --all --check",
+    "cargo clippy --locked --workspace --all-targets -- -D warnings",
+    "cargo test --locked --workspace --all-targets",
+  ],
+  web: [
+    "corepack pnpm exec biome check --error-on-warnings apps/desktop/src scripts tests",
+    "corepack pnpm exec tsc -p apps/desktop --noEmit",
+  ],
+  builds: [
+    "node scripts/test-clippy.mjs",
+    "corepack pnpm --filter @machina/desktop tauri build --debug --no-bundle",
+    "cargo build --locked -p machina-daemon -p machina-wsl-relay",
+  ],
+};
+function changedTasks() {
+  const git = (...args) =>
+    execFileSync("git", args, { encoding: "utf8" }).split("\0").filter(Boolean);
+  const files = [
+    ...git("diff", "--name-only", "-z", "HEAD"),
+    ...git("ls-files", "--others", "--exclude-standard", "-z"),
+  ];
+  const groups = new Set(["policy"]);
+  for (const path of files) {
+    if (
+      path.startsWith("apps/desktop/src-tauri/") ||
+      path.startsWith("crates/") ||
+      /\.(rs|toml)$/.test(path)
+    )
+      groups.add("rust");
+    else if (path.startsWith("apps/desktop/")) groups.add("web");
+    else if (!path.endsWith(".md")) return ["policy", "rust", "web"];
+  }
+  return [...groups];
+}
+function stages() {
+  switch (task) {
+    case "doctor":
+      return ["tools"];
+    case "check-diff":
+      return changedTasks();
+    case "check":
+      return ["policy", "rust", "web"];
+    case "verify":
+      return ["policy", "rust", "web", "builds"];
+    default:
+      throw new Error("Expected doctor, check-diff, check or verify");
+  }
+}
+
+const plan = stages();
+if (summary) mkdirSync(".local", { recursive: true });
+const fd = summary ? openSync(log, "w") : undefined;
+for (const stage of plan) {
+  for (const command of commands[stage]) {
+    if (!summary) console.log(`> ${command}`);
+    const [exe, ...args] = command.split(" ");
+    // Only fixed commands above are passed through cmd.exe for Corepack's .cmd shim.
+    const result = spawnSync(exe, args, {
+      shell: windows && exe === "corepack",
+      stdio: summary ? ["ignore", fd, fd] : "inherit",
+    });
+    if (result.status !== 0) {
+      console.error(`Failed: ${command}`, result.error?.message ?? "");
+      process.exitCode = result.status ?? 1;
+      break;
+    }
+  }
+  if (process.exitCode) break;
+  if (summary) console.log(`${stage} passed`);
+}
+if (summary) {
+  closeSync(fd);
+  if (process.exitCode)
+    console.error(
+      readFileSync(log, "utf8")
+        .trimEnd()
+        .split(/\r?\n/)
+        .slice(-18)
+        .map((line) => line.slice(0, 220))
+        .join("\n"),
+    );
+  console.log(`Full log: ${log}`);
+}

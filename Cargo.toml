@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/machina-domain",
+    "crates/machina-ipc-protocol",
+    "crates/machina-platform",
+    "crates/machina-persistence",
+    "crates/machina-worktree",
+    "crates/machina-acp-runtime",
+    "crates/machina-review-engine",
+    "crates/machina-provider-github",
+    "crates/machina-provider-linear",
+    "crates/machina-provider-azdo",
+    "apps/daemon",
+    "apps/wsl-relay",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+license = "MIT"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+publish = false
+
+[workspace.dependencies]
+machina-ipc-protocol = { path = "crates/machina-ipc-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ts-rs = "12.0.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+let_underscore_must_use = "deny"
+await_holding_lock = "deny"
+too_many_lines = "warn"
+
+[profile.dev]
+debug = 1

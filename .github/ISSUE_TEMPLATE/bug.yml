@@ -1,0 +1,20 @@
+name: Bug report
+description: Report an observable failure with a minimal reproduction.
+labels: ["state:inbox", "type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Use private reporting for security issues. Omit tokens, repository contents and raw logs.
+  - type: input
+    id: host
+    attributes:
+      label: Desktop OS, execution host and revision
+      placeholder: Windows 11 with WSL2 Ubuntu, commit or version
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps, expected result and actual result
+    validations:
+      required: true

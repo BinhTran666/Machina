@@ -1,0 +1,3 @@
+interface:
+  display_name: "Machina Diagnose"
+  short_description: "Isolate host, transport and rendering regressions"
