@@ -39,23 +39,65 @@ export function checkEdge(owner, dependency) {
   if (forbidden) throw new Error(`forbidden dependency: ${owner} -> ${dependency}`);
 }
 
+const VAGUE_SEGMENT = /(?:^|[-_.])(?:helpers|utils?|misc)(?:[-_.]|$)/i;
+const VAGUE_CAMEL_SEGMENT =
+  /(?:^|[A-Za-z0-9])(?:Helpers|Utils?|Misc)(?:[A-Z_.-]|$)|(?:^|[-_.])(?:helpers|utils?|misc)[A-Z]/;
+const FIXTURE_IMPORT = /\.fixture(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/i;
+
+function isFixtureAllowed(file) {
+  return (
+    file.startsWith("component-fixtures/") || /\.(?:fixture|test|spec)\.[cm]?[jt]sx?$/.test(file)
+  );
+}
+
+export function checkModuleName(file) {
+  if (file === "bindings/bindings.ts") return;
+  const segments = file.split("/");
+  for (let i = 0; i < segments.length; i += 1) {
+    const raw = segments[i];
+    const name = i === segments.length - 1 ? raw.replace(/\.[^.]+$/, "") : raw;
+    if (VAGUE_SEGMENT.test(name) || VAGUE_CAMEL_SEGMENT.test(name)) {
+      throw new Error(
+        `Vague module name in ${file}: name files after what they own instead of helpers/utils/misc`,
+      );
+    }
+  }
+}
+
+export function checkFileBudget(file, source) {
+  if (file === "bindings/bindings.ts") return;
+  const lines = source.length === 0 ? 0 : source.split(/\r?\n/).length;
+  const limit = /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)
+    ? 800
+    : file.endsWith(".tsx") || file.endsWith(".jsx")
+      ? 400
+      : 300;
+  if (lines > limit) {
+    throw new Error(`${file} has ${lines} lines (limit ${limit}); split by responsibility`);
+  }
+}
+
 export function checkSources(root) {
-  for (const file of readdirSync(root, { recursive: true })) {
+  for (const entry of readdirSync(root, { recursive: true })) {
+    const file = String(entry).replaceAll("\\", "/");
     if (/\.(?:[jt]sx?|[cm][jt]s)$/.test(file)) {
-      checkSource(file.replaceAll("\\", "/"), readFileSync(posix.join(root, file), "utf8"));
+      const source = readFileSync(posix.join(root, file), "utf8");
+      checkModuleName(file);
+      checkFileBudget(file, source);
+      checkSource(file, source);
     }
   }
 }
 
 function specifier(node) {
   if (node?.type === "Literal" && typeof node.value === "string") return node.value;
-  if (node?.type === "TemplateLiteral" && node.expressions.length === 0)
+  if (node?.type === "TemplateLiteral" && node.expressions.length === 0) {
     return node.quasis[0].value.cooked;
+  }
   return null;
 }
 
 export function checkSource(file, source) {
-  if (!file.startsWith("picker/") && !file.startsWith("features/")) return;
   const { module, errors, program } = parseSync(file, source);
   if (errors.length) throw new Error(`Cannot parse ${file}: ${errors[0].message}`);
   const specs = [
@@ -74,17 +116,22 @@ export function checkSource(file, source) {
       }
     },
   }).visit(program);
+  const inPicker = file.startsWith("picker/");
+  const inFeatures = file.startsWith("features/");
   const feature = file.split("/")[1];
   for (const spec of specs) {
     const relative = spec?.startsWith("./") || spec?.startsWith("../");
     const target = relative ? posix.join(posix.dirname(file), spec) : spec;
-    if (file.startsWith("picker/") && (!relative || !target?.startsWith("picker/"))) {
+    if (inPicker && (!relative || !target?.startsWith("picker/"))) {
       throw new Error(`picker cannot import ${spec ?? "a computed path"} in ${file}`);
     }
+    if (target && FIXTURE_IMPORT.test(target) && !isFixtureAllowed(file)) {
+      throw new Error(`Production file ${file} cannot import dev-only fixture ${spec}`);
+    }
+    if (!inFeatures) continue;
     if (!target) throw new Error(`Cannot check computed import in ${file}`);
     const [root, owner, ...rest] = target.split("/");
     if (
-      file.startsWith("features/") &&
       root === "features" &&
       owner !== feature &&
       rest.length &&

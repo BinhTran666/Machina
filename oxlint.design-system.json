@@ -1,0 +1,66 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [],
+  "categories": {
+    "correctness": "off",
+    "suspicious": "off",
+    "pedantic": "off",
+    "perf": "off",
+    "style": "off",
+    "restriction": "off",
+    "nursery": "off"
+  },
+  "jsPlugins": [
+    { "name": "shadcn", "specifier": "@shadcn/lint" },
+    { "name": "react-doctor", "specifier": "oxlint-plugin-react-doctor" }
+  ],
+  "settings": {
+    "shadcn": {
+      "note": "See docs/styleguide.md for Machina token and primitive roles."
+    }
+  },
+  "rules": {
+    "react-doctor/effect-needs-cleanup": "warn",
+    "react-doctor/no-array-index-as-key": "warn",
+    "react-doctor/no-adjust-state-on-prop-change": "warn",
+    "react-doctor/no-create-store-in-render": "warn",
+    "react-doctor/no-derived-state-effect": "warn",
+    "react-doctor/no-side-effect-in-state-updater-function": "warn",
+    "react-doctor/zustand-no-fresh-selector-result": "warn",
+    "react-doctor/zustand-no-get-during-initialization": "warn",
+    "react-doctor/zustand-no-mutating-state": "warn",
+    "react-doctor/zustand-no-whole-store-destructure": "warn"
+  },
+  "overrides": [
+    {
+      "files": ["apps/desktop/src/**/*.tsx"],
+      "rules": {
+        "shadcn/no-restyle": ["error", { "allow": ["layout"] }],
+        "shadcn/no-raw-colors": ["error", { "allow": ["shadow-floating"] }],
+        "shadcn/require-static-classes": "error"
+      }
+    },
+    {
+      "files": ["**/*.test.tsx", "**/*.spec.tsx"],
+      "rules": {
+        "shadcn/no-restyle": "off",
+        "shadcn/no-raw-colors": "off",
+        "shadcn/require-static-classes": "off"
+      }
+    },
+    {
+      "files": ["**/*.fixture.tsx"],
+      "rules": {
+        "shadcn/no-restyle": "off"
+      }
+    }
+  ],
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/target/**",
+    "**/.local/**",
+    "apps/desktop/src-tauri/gen/**",
+    "apps/desktop/src/bindings/bindings.ts"
+  ]
+}

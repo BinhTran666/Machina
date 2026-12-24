@@ -3,7 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkCapability, checkEdge, checkSource, checkSources } from "./boundaries.mjs";
+import {
+  checkCapability,
+  checkEdge,
+  checkFileBudget,
+  checkModuleName,
+  checkSource,
+  checkSources,
+} from "./boundaries.mjs";
 
 test("a domain dependency on Tauri is rejected", () => {
   const { owner, dependency } = JSON.parse(
@@ -78,4 +85,57 @@ test("scan the actual module behind a local picker import", (t) => {
     writeFileSync(bridge, "const ok = true;");
     checkSources(root);
   }
+});
+
+test("production files cannot import dev-only component fixtures", () => {
+  assert.throws(
+    () =>
+      checkSource(
+        "app/ShellCheck.tsx",
+        'import { variants } from "../design-system/primitives/Button.fixture";',
+      ),
+    /fixture/,
+  );
+  assert.throws(
+    () => checkSource("features/diff/view.ts", 'import("./Diff.fixture.tsx");'),
+    /fixture/,
+  );
+  checkSource(
+    "component-fixtures/fixture-registry.ts",
+    'import "../design-system/primitives/Button.fixture";',
+  );
+  checkSource("design-system/primitives/Button.fixture.tsx", 'import "./Other.fixture";');
+  checkSource("design-system/primitives/Button.test.tsx", 'import "./Button.fixture";');
+});
+
+test("vague module names are rejected", () => {
+  for (const bad of [
+    "features/chat/utils.ts",
+    "features/chat/util.ts",
+    "design-system/tabHelpers.ts",
+    "design-system/StringUtils.ts",
+    "features/diff/misc/format.ts",
+    "features/review/helpers/index.ts",
+  ]) {
+    assert.throws(() => checkModuleName(bad), /Vague module name/);
+  }
+  for (const ok of [
+    "design-system/cn.ts",
+    "features/review/anchor.ts",
+    "component-fixtures/define-fixture.ts",
+    "bindings/bindings.ts",
+  ]) {
+    assert.doesNotThrow(() => checkModuleName(ok));
+  }
+});
+
+test("source file line budgets reject oversized files except generated bindings", () => {
+  const tsTooLong = "const x = 1;\n".repeat(301);
+  const tsxTooLong = "export const X = () => null;\n".repeat(401);
+  assert.throws(() => checkFileBudget("features/chat/state.ts", tsTooLong), /limit 300/);
+  assert.throws(() => checkFileBudget("features/chat/View.tsx", tsxTooLong), /limit 400/);
+  assert.doesNotThrow(() =>
+    checkFileBudget("features/chat/state.test.ts", "const x = 1;\n".repeat(799)),
+  );
+  assert.doesNotThrow(() => checkFileBudget("bindings/bindings.ts", tsTooLong));
 });

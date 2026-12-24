@@ -16,7 +16,7 @@ const commands = {
   ],
   policy: [
     "node scripts/skills.mjs --check",
-    "node --test scripts/boundaries.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs",
+    "node --test scripts/boundaries.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs scripts/fixtures/fixtures.test.mjs",
     "node scripts/check-workspace-invariants.mjs",
     "node scripts/bindings.mjs --check",
   ],
@@ -26,7 +26,9 @@ const commands = {
     "cargo test --locked --workspace --all-targets",
   ],
   web: [
-    "corepack pnpm exec biome check --error-on-warnings apps/desktop/src scripts tests",
+    "corepack pnpm exec oxfmt --check apps/desktop/src apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts scripts tests",
+    "corepack pnpm exec oxlint --deny-warnings -c .oxlintrc.json apps/desktop/src apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts scripts tests",
+    "corepack pnpm exec oxlint --deny-warnings -c oxlint.design-system.json apps/desktop/src",
     "corepack pnpm exec tsc -p apps/desktop --noEmit",
   ],
   builds: [
@@ -48,10 +50,13 @@ function changedTasks() {
       path.startsWith("apps/desktop/src-tauri/") ||
       path.startsWith("crates/") ||
       /\.(rs|toml)$/.test(path)
-    )
+    ) {
       groups.add("rust");
-    else if (path.startsWith("apps/desktop/")) groups.add("web");
-    else if (!path.endsWith(".md")) return ["policy", "rust", "web"];
+    } else if (path.startsWith("apps/desktop/")) {
+      groups.add("web");
+    } else if (!path.endsWith(".md")) {
+      return ["policy", "rust", "web"];
+    }
   }
   return [...groups];
 }
@@ -93,7 +98,7 @@ for (const stage of plan) {
 }
 if (summary) {
   closeSync(fd);
-  if (process.exitCode)
+  if (process.exitCode) {
     console.error(
       readFileSync(log, "utf8")
         .trimEnd()
@@ -102,5 +107,6 @@ if (summary) {
         .map((line) => line.slice(0, 220))
         .join("\n"),
     );
+  }
   console.log(`Full log: ${log}`);
 }

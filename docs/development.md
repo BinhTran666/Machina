@@ -7,8 +7,12 @@
 | `just doctor` | Tool versions on PATH. Follow Tauri's OS guide for native prerequisites. |
 | `just setup` | Frozen pnpm installation |
 | `just check-diff` | Policy and affected workspace checks for changes against HEAD including untracked files |
-| `just check` | Import and capability tests, Cargo metadata, binding drift, Rust format, Clippy, tests, Biome and TypeScript |
+| `just check` | Import and capability tests, Cargo metadata, binding drift, Rust format, Clippy, tests, `oxfmt`, `oxlint` (including `@shadcn/lint` and `react-doctor`) and TypeScript |
 | `just verify` | Full check, production unwrap rejection and native debug builds without installer packaging |
+| `just fixtures-list` | List all `*.fixture.tsx` component fixture IDs |
+| `just fixtures-shot <id|glob> [theme] [scale]` | Capture headless component fixture PNGs into `.local/fixtures/actual/` |
+| `just fixtures-compare <machina-id> <ref> [theme] [scale] [label]` | Render a Machina fixture side-by-side against a local reference PNG into `.local/fixtures/compare/` |
+| `just fixtures-dev` | Serve the dev-only component fixture explorer in a browser |
 | `just smoke-windows` | On an interactive Windows desktop with PowerShell 7, open the debug build from verify, inspect its WebView2 accessibility tree for a native response and close the test instance |
 | `just audit` | Rust advisory, source, ban and license checks with cargo-deny |
 | `just agent verify` | Same verification with short output and a local full log. Also accepts check and check-diff. |
