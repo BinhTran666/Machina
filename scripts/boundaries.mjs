@@ -43,11 +43,55 @@ const VAGUE_SEGMENT = /(?:^|[-_.])(?:helpers|utils?|misc)(?:[-_.]|$)/i;
 const VAGUE_CAMEL_SEGMENT =
   /(?:^|[A-Za-z0-9])(?:Helpers|Utils?|Misc)(?:[A-Z_.-]|$)|(?:^|[-_.])(?:helpers|utils?|misc)[A-Z]/;
 const FIXTURE_IMPORT = /\.fixture(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/i;
+const ARBITRARY_FONT_SIZE =
+  /(?:^|\s)!?(?:(?:\[[^\]\s]*\]|[^\s:[\]])+:)*!?text-\[(?:length:)?[\d.]+(?:px|rem|em)\]!?(?:\s|$)/;
+const SOFTENED_FOREGROUND =
+  /(?:^|\s)!?(?:(?:\[[^\]\s]*\]|[^\s:[\]])+:)*!?text-(?:fg|foreground)\/\d+!?(?:\s|$)/;
+const WEAKENED_FOCUS_RING =
+  /(?:^|\s)!?(?:(?:\[[^\]\s]*\]|[^\s:[\]])+:)*!?ring-(?:focus-ring|ring)\/\d+!?(?:\s|$)/;
 
 function isFixtureAllowed(file) {
   return (
     file.startsWith("component-fixtures/") || /\.(?:fixture|test|spec)\.[cm]?[jt]sx?$/.test(file)
   );
+}
+
+export function checkStyleTokens(file, source) {
+  if (
+    file === "bindings/bindings.ts" ||
+    file.startsWith("component-fixtures/") ||
+    /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)
+  ) {
+    return;
+  }
+  const { errors, program } = parseSync(file, source);
+  if (errors.length) throw new Error(`Cannot parse ${file}: ${errors[0].message}`);
+  const checkText = (value) => {
+    if (typeof value !== "string") return;
+    if (ARBITRARY_FONT_SIZE.test(value)) {
+      throw new Error(
+        `Arbitrary font size in ${file}: use Tailwind scale tokens (text-xs, text-sm, ...) per docs/styleguide.md`,
+      );
+    }
+    if (SOFTENED_FOREGROUND.test(value)) {
+      throw new Error(
+        `Softened foreground in ${file}: use text-fg-muted instead of text-fg/N per docs/styleguide.md`,
+      );
+    }
+    if (WEAKENED_FOCUS_RING.test(value)) {
+      throw new Error(
+        `Weakened focus ring in ${file}: keep ring-focus-ring opaque for 3:1 contrast per docs/styleguide.md`,
+      );
+    }
+  };
+  new Visitor({
+    Literal(node) {
+      checkText(node.value);
+    },
+    TemplateElement(node) {
+      checkText(node.value?.cooked);
+    },
+  }).visit(program);
 }
 
 export function checkModuleName(file) {
@@ -84,6 +128,7 @@ export function checkSources(root) {
       const source = readFileSync(posix.join(root, file), "utf8");
       checkModuleName(file);
       checkFileBudget(file, source);
+      checkStyleTokens(file, source);
       checkSource(file, source);
     }
   }

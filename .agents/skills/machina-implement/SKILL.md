@@ -19,9 +19,10 @@ Execute one independently verifiable implementation brief at a time in an isolat
 Follow `tdd`, `principle-boundary-discipline` and `principle-type-system-discipline`:
 
 - Locate the owner in `README.md` and `docs/architecture.md`, and check any local `AGENTS.md`.
-- Write one behavioral test at an observable boundary that fails for the intended reason before changing production code. Prefer crate tests for domain rules, checked-in compatibility fixtures for wire payloads and UI interaction tests for focus or selection. Never use generated output as its own oracle or report a filtered zero-test run as passing.
+- Write one behavioral test at an observable boundary that fails for the intended reason before changing production code. Prefer crate tests for domain rules, checked-in compatibility fixtures for wire payloads and UI interaction tests for focus or selection. Never use generated output as its own oracle or report a filtered zero-test run as passing. Avoid the anti-patterns in `docs/testing.md`.
 - Make the smallest vertical change that passes. Validate external data at boundaries, use typed IDs and exhaustive variants inside, and keep OS/process/storage effects in owning adapters.
 - Document any new workspace dependency edge in `scripts/boundaries.mjs` with a negative test case. Include a denial test whenever a behavior touches a security or permission boundary.
+- For UI changes, follow `docs/styleguide.md` and `apps/desktop/AGENTS.md`: add or update a sibling `*.fixture.tsx`, run `just fixtures-shot` (or `just fixtures-compare` against `.local/` refs) headlessly, open the PNG(s) with an image viewer tool, and ask a fresh read-only reviewer subagent to check the rubric for non-trivial changes.
 
 ## Verification and checkpoints
 

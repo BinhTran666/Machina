@@ -10,6 +10,7 @@ import {
   checkModuleName,
   checkSource,
   checkSources,
+  checkStyleTokens,
 } from "./boundaries.mjs";
 
 test("a domain dependency on Tauri is rejected", () => {
@@ -138,4 +139,48 @@ test("source file line budgets reject oversized files except generated bindings"
     checkFileBudget("features/chat/state.test.ts", "const x = 1;\n".repeat(799)),
   );
   assert.doesNotThrow(() => checkFileBudget("bindings/bindings.ts", tsTooLong));
+});
+
+test("style token guard rejects arbitrary font sizes, softened foregrounds, and weakened focus rings", () => {
+  assert.throws(
+    () =>
+      checkStyleTokens(
+        "features/chat/Row.tsx",
+        'export const A = () => <p className="text-[13px]" />;',
+      ),
+    /Arbitrary font size/,
+  );
+  assert.throws(
+    () =>
+      checkStyleTokens(
+        "features/chat/Row.tsx",
+        'export const A = () => <p className="hover:text-[0.8rem]" />;',
+      ),
+    /Arbitrary font size/,
+  );
+  assert.throws(
+    () =>
+      checkStyleTokens(
+        "features/chat/Row.tsx",
+        'export const A = () => <p className="text-fg/80" />;',
+      ),
+    /Softened foreground/,
+  );
+  assert.throws(
+    () =>
+      checkStyleTokens(
+        "features/chat/Row.tsx",
+        'export const A = () => <p className="focus-visible:ring-focus-ring/50" />;',
+      ),
+    /Weakened focus ring/,
+  );
+  assert.doesNotThrow(() =>
+    checkStyleTokens(
+      "app/ShellCheck.tsx",
+      'export const A = () => <h1 className="text-[clamp(1.4rem,4vw,2rem)] text-fg-muted focus-visible:ring-focus-ring" />;',
+    ),
+  );
+  assert.doesNotThrow(() =>
+    checkStyleTokens("features/chat/Row.test.tsx", 'export const bad = "text-[13px] text-fg/50";'),
+  );
 });

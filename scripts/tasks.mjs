@@ -1,9 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import process from "node:process";
+import { computeWorkspaceHash, isStageCached, readCache, writeCache } from "./check-cache.mjs";
 
 const task = process.argv[2];
 const summary = process.argv.includes("--summary");
+const useCache = task === "check-diff" && !process.argv.includes("--no-cache");
 const log = `.local/${task}-${process.pid}.log`;
 const windows = process.platform === "win32";
 const commands = {
@@ -16,7 +18,7 @@ const commands = {
   ],
   policy: [
     "node scripts/skills.mjs --check",
-    "node --test scripts/boundaries.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs scripts/fixtures/fixtures.test.mjs",
+    "node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs scripts/fixtures/fixtures.test.mjs",
     "node scripts/check-workspace-invariants.mjs",
     "node scripts/bindings.mjs --check",
   ],
@@ -76,9 +78,16 @@ function stages() {
 }
 
 const plan = stages();
+const cache = useCache ? readCache() : {};
 if (summary) mkdirSync(".local", { recursive: true });
 const fd = summary ? openSync(log, "w") : undefined;
 for (const stage of plan) {
+  const digest = useCache ? computeWorkspaceHash(stage) : undefined;
+  if (useCache && digest && isStageCached(cache, stage, digest)) {
+    if (summary) console.log(`${stage} passed (cached)`);
+    else console.log(`> ${stage}: unchanged since last passing check-diff (cached)`);
+    continue;
+  }
   for (const command of commands[stage]) {
     if (!summary) console.log(`> ${command}`);
     const [exe, ...args] = command.split(" ");
@@ -94,6 +103,10 @@ for (const stage of plan) {
     }
   }
   if (process.exitCode) break;
+  if (useCache && digest) {
+    cache[stage] = digest;
+    writeCache(cache);
+  }
   if (summary) console.log(`${stage} passed`);
 }
 if (summary) {
