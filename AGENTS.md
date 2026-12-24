@@ -22,4 +22,5 @@ Use `just doctor` and `just setup` for a new checkout. Use `just agent check-dif
 - For UI work, check [apps/desktop/AGENTS.md](apps/desktop/AGENTS.md) and [styleguide.md](docs/styleguide.md).
 - Generate frontend bindings with `just codegen`. Review the compatibility fixture independently.
 - Preserve worktree and session identity. Never infer an approval or automatically replay an ambiguous write.
+- Never run `git rebase` or trigger `@dependabot rebase`. Integrate updates with `git merge` or a fresh branch from the base commit.
 - Keep credentials, unreviewed research and personal logs outside Git and external reviews. Publishing and deployment require authorization.
