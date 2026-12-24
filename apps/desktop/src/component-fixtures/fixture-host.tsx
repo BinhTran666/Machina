@@ -86,6 +86,19 @@ function computePortalClip(frame: HTMLElement): string | null {
   return JSON.stringify({ x, y, width, height });
 }
 
+function FixtureContent({ render }: { render: () => ReactNode }) {
+  return <>{render()}</>;
+}
+
+function runFixtureSetup(entry: FixtureEntry): string | null {
+  try {
+    entry.fixture.setup?.();
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
 function FixtureStage({
   entry,
   theme,
@@ -139,19 +152,32 @@ function FixtureStage({
           key={`${entry.id}:${runId}`}
           onError={(error) => setOutcome("error", error.message)}
         >
-          {entry.fixture.render()}
+          <FixtureContent render={entry.fixture.render} />
         </FixtureErrorBoundary>
       </div>
     </div>
   );
 }
 
-function Explorer() {
-  const [selectedTheme, setSelectedTheme] = useState<FixtureTheme>("dark");
-  const initialId = new URLSearchParams(window.location.search).get("id");
-  const active = initialId ? findFixture(initialId) : undefined;
+function Explorer({
+  active,
+  setupError,
+}: {
+  active: FixtureEntry | undefined;
+  setupError: string | null;
+}) {
+  const [selectedTheme, setSelectedTheme] = useState<FixtureTheme>(
+    () => readThemeParam() ?? "dark",
+  );
 
   if (active) {
+    if (setupError) {
+      return (
+        <main className="p-6 font-mono text-xs text-error" role="alert">
+          Fixture setup failed ({active.id}): {setupError}
+        </main>
+      );
+    }
     return <FixtureStage entry={active} theme={readThemeParam() ?? selectedTheme} runId={0} />;
   }
 
@@ -217,10 +243,9 @@ if (params.get("worker") === "1") {
         return;
       }
       setDocumentTheme(theme);
-      try {
-        entry.fixture.setup?.();
-      } catch (error) {
-        setOutcome("error", error instanceof Error ? error.message : String(error));
+      const setupError = runFixtureSetup(entry);
+      if (setupError) {
+        setOutcome("error", setupError);
         return;
       }
       root.render(<FixtureStage key={runId} entry={entry} theme={theme} runId={runId} />);
@@ -228,5 +253,9 @@ if (params.get("worker") === "1") {
   };
 } else {
   setDocumentTheme(readThemeParam() ?? "dark");
-  root.render(<Explorer />);
+  const initialId = params.get("id");
+  const active = initialId ? findFixture(initialId) : undefined;
+  const setupError = active ? runFixtureSetup(active) : null;
+  if (setupError) setOutcome("error", setupError);
+  root.render(<Explorer active={active} setupError={setupError} />);
 }

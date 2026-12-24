@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import process from "node:process";
-import { computeWorkspaceHash, isStageCached, readCache, writeCache } from "./check-cache.mjs";
+import { computeWorkspaceHash, isStageCached, readCache, recordStagePass } from "./check-cache.mjs";
 
 const task = process.argv[2];
 const summary = process.argv.includes("--summary");
@@ -104,8 +104,13 @@ for (const stage of plan) {
   }
   if (process.exitCode) break;
   if (useCache && digest) {
-    cache[stage] = digest;
-    writeCache(cache);
+    const afterDigest = computeWorkspaceHash(stage);
+    const saved = recordStagePass(cache, stage, digest, afterDigest);
+    if (!saved) {
+      const note = `${stage} passed (workspace changed during run; not cached)`;
+      console.log(summary ? note : `> ${note}`);
+      continue;
+    }
   }
   if (summary) console.log(`${stage} passed`);
 }

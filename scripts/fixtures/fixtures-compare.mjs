@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Usage: node scripts/fixtures/fixtures-compare.mjs <machina-id> <ref-png-or-id> [--theme dark|light|both] [--scale 1] [--ref-label Orca] [--out dir] [--json]
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import {
   compareShotPath,
-  DEFAULT_ACTUAL_DIR,
   DEFAULT_COMPARE_DIR,
+  DEFAULT_RUNS_DIR,
   resolveReferencePng,
   resolveThemes,
 } from "./fixture-paths.mjs";
@@ -35,7 +36,9 @@ async function main() {
 
   const themes = resolveThemes(values.theme);
   const scale = Number(values.scale);
-  const outDir = values.out ? path.resolve(values.out) : DEFAULT_COMPARE_DIR;
+  const runId = randomUUID();
+  const runDir = path.join(DEFAULT_RUNS_DIR, runId);
+  const outDir = values.out ? path.resolve(values.out) : path.join(DEFAULT_COMPARE_DIR, runId);
   const comparisons = [];
 
   await withFixtureSession(async (session) => {
@@ -43,7 +46,7 @@ async function main() {
       ids: [machinaId],
       themes,
       scale,
-      outDir: DEFAULT_ACTUAL_DIR,
+      outDir: runDir,
     });
     if (payload.error) {
       throw new Error(payload.error);
@@ -66,10 +69,11 @@ async function main() {
         actualPath: shot.path,
         outPath,
         refLabel: values["ref-label"],
-        actualLabel: `Machina (${shot.theme})`,
+        actualLabel: `Machina (${shot.theme}, ${scale}x)`,
         theme: shot.theme,
       });
       comparisons.push({
+        runId,
         id: shot.id,
         theme: shot.theme,
         refPath,
@@ -84,7 +88,7 @@ async function main() {
   });
 
   if (values.json) {
-    console.log(JSON.stringify({ comparisons }));
+    console.log(JSON.stringify({ runId, comparisons }));
     return;
   }
   for (const item of comparisons) {
@@ -95,7 +99,7 @@ async function main() {
       }
     } else {
       console.log(
-        `${path.relative(process.cwd(), item.comparePath)} (${item.width}x${item.height}, ${item.capturedAt})`,
+        `${path.relative(process.cwd(), item.comparePath)} (run=${item.runId}, ${item.width}x${item.height}, ${item.capturedAt})`,
       );
     }
   }

@@ -1,13 +1,16 @@
 #!/usr/bin/env node
 // Stdio MCP server exposing Machina component fixture listing, screenshots, and side-by-side compares.
 // Newline-delimited JSON-RPC 2.0; stdout carries protocol frames only.
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import {
   compareShotPath,
-  DEFAULT_ACTUAL_DIR,
   DEFAULT_COMPARE_DIR,
+  DEFAULT_MCP_ALLOWED_REFS_DIRS,
+  DEFAULT_RUNS_DIR,
   resolveReferencePng,
   resolveThemes,
 } from "./fixture-paths.mjs";
@@ -31,7 +34,7 @@ export const TOOLS = [
   {
     name: "screenshot_fixture",
     description:
-      "Render Machina component fixtures headlessly and return PNG screenshots with paths and any page errors.",
+      "Render Machina component fixtures headlessly into a unique run directory and return PNG screenshots with paths and any page errors.",
     inputSchema: {
       type: "object",
       properties: {
@@ -52,14 +55,14 @@ export const TOOLS = [
   {
     name: "compare_fixture",
     description:
-      "Render a Machina fixture and stitch it side-by-side against a local reference PNG (for example from .local/orca-ref/ or .local/fixtures/refs/).",
+      "Render a Machina fixture into a unique run directory and stitch it side-by-side against a reference PNG inside .local/fixtures/refs, .local/orca-ref/.cache/fixtures, or .local/fixtures/actual.",
     inputSchema: {
       type: "object",
       properties: {
         machinaId: { type: "string", description: "Exact Machina fixture id." },
         reference: {
           type: "string",
-          description: "Path to a reference PNG or fixture slug under .local/fixtures/refs/.",
+          description: "Path or fixture slug inside an allowed fixture reference directory.",
         },
         referenceLabel: { type: "string", default: "Reference" },
         theme: {
@@ -78,7 +81,36 @@ function textResult(text, isError = false) {
   return { content: [{ type: "text", text }], isError };
 }
 
-export function createMcpHandler(getSession) {
+export function createSessionCache(factory = createFixtureSession) {
+  let sessionPromise = null;
+  return {
+    getSession() {
+      if (!sessionPromise) {
+        const pending = Promise.resolve()
+          .then(() => factory())
+          .catch((error) => {
+            if (sessionPromise === pending) sessionPromise = null;
+            throw error;
+          });
+        sessionPromise = pending;
+      }
+      return sessionPromise;
+    },
+    async closeSession() {
+      const pending = sessionPromise;
+      if (!pending) return;
+      sessionPromise = null;
+      const session = await pending.catch(() => null);
+      if (session) await session.close().catch(() => {});
+    },
+  };
+}
+
+export function createMcpHandler(getSession, options = {}) {
+  const allowedRefsDirs = options.allowedRefsDirs ?? DEFAULT_MCP_ALLOWED_REFS_DIRS;
+  const runsDir = options.runsDir ?? DEFAULT_RUNS_DIR;
+  const compareDir = options.compareDir ?? DEFAULT_COMPARE_DIR;
+
   async function callListFixtures(args) {
     const session = await getSession();
     const fixtures = await session.listFixtures();
@@ -95,12 +127,14 @@ export function createMcpHandler(getSession) {
     }
     const themes = resolveThemes(typeof args.theme === "string" ? args.theme : "dark");
     const scale = typeof args.scale === "number" ? args.scale : 1;
+    const runId = randomUUID();
+    const outDir = path.join(runsDir, runId);
     const session = await getSession();
     const payload = await session.screenshotFixtures({
       ids: [args.id],
       themes,
       scale,
-      outDir: DEFAULT_ACTUAL_DIR,
+      outDir,
     });
     if (payload.error) {
       return textResult(`${payload.error}\nKnown fixtures: ${payload.knownIds?.join(", ")}`, true);
@@ -114,13 +148,13 @@ export function createMcpHandler(getSession) {
       if (result.error) {
         content.push({
           type: "text",
-          text: `FAIL ${result.id} [${result.theme}]: ${result.error}${errors}`,
+          text: `FAIL ${result.id} [${result.theme}] run=${runId}: ${result.error}${errors}`,
         });
         continue;
       }
       content.push({
         type: "text",
-        text: `${result.id} [${result.theme}] ${result.path} (${result.ms}ms)${errors}`,
+        text: `${result.id} [${result.theme}] run=${runId} ${result.path} (${result.ms}ms)${errors}`,
       });
       if (inlined < MAX_INLINE_IMAGES) {
         inlined += 1;
@@ -146,12 +180,15 @@ export function createMcpHandler(getSession) {
     const themes = resolveThemes(typeof args.theme === "string" ? args.theme : "dark");
     const scale = typeof args.scale === "number" ? args.scale : 1;
     const refLabel = typeof args.referenceLabel === "string" ? args.referenceLabel : "Reference";
+    const runId = randomUUID();
+    const runDir = path.join(runsDir, runId);
+    const runCompareDir = path.join(compareDir, runId);
     const session = await getSession();
     const payload = await session.screenshotFixtures({
       ids: [args.machinaId],
       themes,
       scale,
-      outDir: DEFAULT_ACTUAL_DIR,
+      outDir: runDir,
     });
     if (payload.error) {
       return textResult(payload.error, true);
@@ -164,23 +201,25 @@ export function createMcpHandler(getSession) {
         isError = true;
         content.push({
           type: "text",
-          text: `FAIL ${shot.id} [${shot.theme}]: ${shot.error ?? "page errors"}\n${shot.pageErrors.join("\n")}`,
+          text: `FAIL ${shot.id} [${shot.theme}] run=${runId}: ${shot.error ?? "page errors"}\n${shot.pageErrors.join("\n")}`,
         });
         continue;
       }
-      const refPath = resolveReferencePng(args.reference, shot.theme);
-      const outPath = compareShotPath(DEFAULT_COMPARE_DIR, shot.id, shot.theme);
+      const refPath = resolveReferencePng(args.reference, shot.theme, allowedRefsDirs, {
+        restrictToRefs: true,
+      });
+      const outPath = compareShotPath(runCompareDir, shot.id, shot.theme);
       const stitched = await session.stitchSideBySide({
         refPath,
         actualPath: shot.path,
         outPath,
         refLabel,
-        actualLabel: `Machina (${shot.theme})`,
+        actualLabel: `Machina (${shot.theme}, ${scale}x)`,
         theme: shot.theme,
       });
       content.push({
         type: "text",
-        text: `${shot.id} [${shot.theme}] compare=${stitched.path} (${stitched.width}x${stitched.height}) ref=${refPath} actual=${shot.path}`,
+        text: `${shot.id} [${shot.theme}] run=${runId} compare=${stitched.path} (${stitched.width}x${stitched.height}) ref=${refPath} actual=${shot.path}`,
       });
       if (inlined < MAX_INLINE_IMAGES) {
         inlined += 1;
@@ -208,7 +247,10 @@ export function createMcpHandler(getSession) {
       case "tools/list":
         return { tools: TOOLS };
       case "tools/call": {
-        const args = message.params?.arguments ?? {};
+        const args =
+          message.params?.arguments && typeof message.params.arguments === "object"
+            ? message.params.arguments
+            : {};
         try {
           if (message.params?.name === "list_fixtures") return await callListFixtures(args);
           if (message.params?.name === "screenshot_fixture") {
@@ -229,23 +271,42 @@ export function createMcpHandler(getSession) {
   };
 }
 
+export function processJsonRpcLine(line, handleRequest, send) {
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
+    return Promise.resolve();
+  }
+  if (typeof message !== "object" || message === null || Array.isArray(message)) {
+    send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+    return Promise.resolve();
+  }
+  if (message.id === undefined || message.id === null) return Promise.resolve();
+  return Promise.resolve()
+    .then(() => handleRequest(message))
+    .then(
+      (result) => send({ jsonrpc: "2.0", id: message.id, result }),
+      (error) =>
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: typeof error?.code === "number" ? error.code : -32603,
+            message: error instanceof Error ? error.message : String(error),
+          },
+        }),
+    );
+}
+
 function send(frame) {
   process.stdout.write(`${JSON.stringify(frame)}\n`);
 }
 
 if (import.meta.main || process.argv[1]?.endsWith("fixtures-mcp-server.mjs")) {
-  let sessionPromise = null;
-  const getSession = () => {
-    if (!sessionPromise) sessionPromise = createFixtureSession();
-    return sessionPromise;
-  };
+  const { getSession, closeSession } = createSessionCache();
   const handleRequest = createMcpHandler(getSession);
-  const closeSession = async () => {
-    if (!sessionPromise) return;
-    const session = await sessionPromise.catch(() => null);
-    sessionPromise = null;
-    if (session) await session.close().catch(() => {});
-  };
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => {
       void closeSession().finally(() => process.exit(0));
@@ -255,29 +316,7 @@ if (import.meta.main || process.argv[1]?.endsWith("fixtures-mcp-server.mjs")) {
   let queue = Promise.resolve();
   rl.on("line", (line) => {
     if (!line.trim()) return;
-    queue = queue.then(async () => {
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch {
-        send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
-        return;
-      }
-      if (message.id === undefined || message.id === null) return;
-      try {
-        const result = await handleRequest(message);
-        send({ jsonrpc: "2.0", id: message.id, result });
-      } catch (error) {
-        send({
-          jsonrpc: "2.0",
-          id: message.id,
-          error: {
-            code: typeof error?.code === "number" ? error.code : -32603,
-            message: error instanceof Error ? error.message : String(error),
-          },
-        });
-      }
-    });
+    queue = queue.then(() => processJsonRpcLine(line, handleRequest, send));
   });
   rl.on("close", () => {
     void queue.finally(() => closeSession());

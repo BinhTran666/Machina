@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
@@ -50,29 +51,51 @@ async function launchHeadlessBrowser() {
   );
 }
 
-export async function createFixtureSession() {
-  const [{ createServer }, launched] = await Promise.all([
-    loadDesktopVite(),
-    launchHeadlessBrowser(),
-  ]);
-  const vite = await createServer({
-    configFile: path.join(DESKTOP_ROOT, "vite.fixtures.config.ts"),
-    logLevel: "error",
-    server: {
-      host: "127.0.0.1",
-      port: 0,
-      strictPort: false,
-    },
-  });
-  await vite.listen();
-  const address = vite.httpServer?.address();
-  if (!address || typeof address === "string") {
-    await vite.close();
-    await launched.browser.close().catch(() => {});
-    await launched.server.close().catch(() => {});
-    throw new Error("Fixture Vite server did not bind to a TCP port.");
+async function atomicWriteFile(filePath, data) {
+  const tempPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tempPath, data);
+    await rename(tempPath, filePath);
+  } catch (error) {
+    await rm(tempPath, { force: true }).catch(() => {});
+    throw error;
   }
-  const baseUrl = `http://127.0.0.1:${address.port}`;
+}
+
+export async function createFixtureSession(deps = {}) {
+  const loadVite = deps.loadVite ?? loadDesktopVite;
+  const launchBrowser = deps.launchBrowser ?? launchHeadlessBrowser;
+
+  let vite;
+  let launched;
+  try {
+    const { createServer } = await loadVite();
+    vite = await createServer({
+      configFile: path.join(DESKTOP_ROOT, "vite.fixtures.config.ts"),
+      logLevel: "error",
+      server: {
+        host: "127.0.0.1",
+        port: 0,
+        strictPort: false,
+      },
+    });
+    await vite.listen();
+    const address = vite.httpServer?.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Fixture Vite server did not bind to a TCP port.");
+    }
+    launched = await launchBrowser();
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    return buildSession({ baseUrl, vite, launched });
+  } catch (error) {
+    if (vite) await vite.close().catch(() => {});
+    if (launched?.browser) await launched.browser.close().catch(() => {});
+    if (launched?.server) await launched.server.close().catch(() => {});
+    throw error;
+  }
+}
+
+function buildSession({ baseUrl, vite, launched }) {
   const pages = new Map();
 
   async function getPage(scale) {
@@ -90,7 +113,6 @@ export async function createFixtureSession() {
       pages.set(scale, state);
     }
     const state = pages.get(scale);
-    state.errors = [];
     if (!state.ready) {
       await state.page.goto(`${baseUrl}/fixtures.html?worker=1`);
       await state.page.waitForFunction(() => Boolean(window.__machinaFixtureHost), undefined, {
@@ -142,8 +164,9 @@ export async function createFixtureSession() {
             ? (document.documentElement.dataset.fixtureError ?? "Fixture render failed.")
             : null,
         );
-        const pageErrors = [...state.errors];
         if (failure) {
+          const pageErrors = [...state.errors];
+          state.errors = [];
           results.push({ id, theme, error: failure, pageErrors });
           continue;
         }
@@ -151,13 +174,15 @@ export async function createFixtureSession() {
         const clip = await state.page.evaluate(() =>
           JSON.parse(document.documentElement.dataset.fixtureClip ?? "null"),
         );
-        if (clip) {
-          await state.page.screenshot({ path: outPath, clip, animations: "disabled" });
-        } else {
-          await state.page
-            .locator("#component-fixture-frame")
-            .screenshot({ path: outPath, animations: "disabled" });
-        }
+        const buffer = clip
+          ? await state.page.screenshot({ clip, animations: "disabled" })
+          : await state.page
+              .locator("#component-fixture-frame")
+              .screenshot({ animations: "disabled" });
+        await atomicWriteFile(outPath, buffer);
+        // Copy and drain errors after screenshot() so transition/render errors are captured.
+        const pageErrors = [...state.errors];
+        state.errors = [];
         results.push({
           id,
           theme,
@@ -248,7 +273,7 @@ export async function createFixtureSession() {
         },
       );
       const base64 = result.dataUrl.replace(/^data:image\/png;base64,/, "");
-      await writeFile(outPath, Buffer.from(base64, "base64"));
+      await atomicWriteFile(outPath, Buffer.from(base64, "base64"));
       return {
         path: outPath,
         width: result.width,

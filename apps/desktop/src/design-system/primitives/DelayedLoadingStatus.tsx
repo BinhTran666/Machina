@@ -26,7 +26,7 @@ function DelayedGate({
     return () => clearTimeout(timer);
   }, [delayMs]);
 
-  if (!visible) return null;
+  if (delayMs > 0 && !visible) return null;
   return (
     <div
       data-slot="delayed-loading-status"

@@ -1,21 +1,28 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
   matchFixtureIds,
+  matchGlob,
   resolveReferencePng,
   resolveThemes,
   safeFixtureSlug,
 } from "./fixture-paths.mjs";
-import { createMcpHandler } from "./fixtures-mcp-server.mjs";
+import { createFixtureSession } from "./fixture-runner.mjs";
+import {
+  createMcpHandler,
+  createSessionCache,
+  processJsonRpcLine,
+} from "./fixtures-mcp-server.mjs";
 
-test("safeFixtureSlug rejects traversal and normalizes valid ids", () => {
-  assert.equal(
-    safeFixtureSlug("design-system/primitives/Button:variants"),
-    "design-system__primitives__Button--variants",
-  );
+test("safeFixtureSlug rejects traversal and preserves distinct fixture identity", () => {
+  const slashId = safeFixtureSlug("a/b:example");
+  const underscoreId = safeFixtureSlug("a__b:example");
+  assert.notEqual(slashId, underscoreId);
+  assert.match(slashId, /^a__b--example\.[0-9a-f]{8}$/);
   for (const bad of ["", "../escape", "a\\b", "id with spaces", "a;rm -rf /"]) {
     assert.throws(() => safeFixtureSlug(bad), /Unsafe|non-empty/);
   }
@@ -28,7 +35,14 @@ test("resolveThemes expands presets and rejects invalid values", () => {
   assert.throws(() => resolveThemes("neon"), /Invalid theme/);
 });
 
-test("matchFixtureIds supports exact ids, component prefixes, and globs", () => {
+test("matchGlob handles repeated stars without backtracking and matches normal globs", () => {
+  const longId = `${"a".repeat(80)}b`;
+  assert.equal(matchGlob(`${"a*".repeat(20)}c`, longId), false);
+  assert.equal(
+    matchGlob("design-system/*:variants", "design-system/primitives/Button:variants"),
+    true,
+  );
+  assert.equal(matchGlob("a***b", "axxxb"), true);
   const known = [
     "design-system/primitives/Button:variants",
     "design-system/primitives/Button:sizes",
@@ -44,39 +58,130 @@ test("matchFixtureIds supports exact ids, component prefixes, and globs", () => 
   assert.deepEqual(matchFixtureIds(known, ["missing/Item"]).missing, ["missing/Item"]);
 });
 
-test("resolveReferencePng resolves explicit paths and slug lookups", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "machina-refs-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(dir, { recursive: true });
+test("resolveReferencePng resolves paths, enforces restrictToRefs, and supports slugs", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "machina-refs-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const allowed = join(root, "refs");
+  const outside = join(root, "outside");
+  mkdirSync(allowed, { recursive: true });
+  mkdirSync(outside, { recursive: true });
   const slug = safeFixtureSlug("ui/button:variants");
-  const refFile = join(dir, `${slug}.dark.png`);
-  writeFileSync(refFile, "fake-png");
-  assert.equal(resolveReferencePng(refFile, "dark", [dir]), refFile);
-  assert.equal(resolveReferencePng("ui/button:variants", "dark", [dir]), refFile);
-  assert.throws(() => resolveReferencePng("ui/missing:variants", "dark", [dir]), /No reference/);
+  const insideFile = join(allowed, `${slug}.dark.png`);
+  const outsideFile = join(outside, "secret.png");
+  writeFileSync(insideFile, "fake-png");
+  writeFileSync(outsideFile, "secret-png");
+
+  assert.equal(
+    resolveReferencePng(insideFile, "dark", [allowed], { restrictToRefs: true }),
+    insideFile,
+  );
+  assert.equal(resolveReferencePng("ui/button:variants", "dark", [allowed]), insideFile);
+  assert.throws(
+    () => resolveReferencePng(outsideFile, "dark", [allowed], { restrictToRefs: true }),
+    /allowed fixture reference/,
+  );
+  assert.equal(resolveReferencePng(outsideFile, "dark", [allowed]), outsideFile);
+  assert.throws(
+    () => resolveReferencePng("ui/missing:variants", "dark", [allowed]),
+    /No reference/,
+  );
 });
 
-test("MCP handler advertises all three fixture tools and validates required arguments", async () => {
+test("createFixtureSession closes acquired resources on startup failure", async () => {
+  let closed = [];
+  await assert.rejects(
+    () =>
+      createFixtureSession({
+        loadVite: async () => ({
+          createServer: async () => ({
+            listen: async () => {
+              throw new Error("listen failed");
+            },
+            close: async () => {
+              closed.push("vite");
+            },
+          }),
+        }),
+        launchBrowser: async () => {
+          closed.push("browser-should-not-start");
+          throw new Error("unexpected");
+        },
+      }),
+    /listen failed/,
+  );
+  assert.deepEqual(closed, ["vite"]);
+
+  closed = [];
+  await assert.rejects(
+    () =>
+      createFixtureSession({
+        loadVite: async () => ({
+          createServer: async () => ({
+            listen: async () => {},
+            httpServer: { address: () => ({ port: 12345 }) },
+            close: async () => {
+              closed.push("vite");
+            },
+          }),
+        }),
+        launchBrowser: async () => {
+          throw new Error("browser launch failed");
+        },
+      }),
+    /browser launch failed/,
+  );
+  assert.deepEqual(closed, ["vite"]);
+});
+
+test("createSessionCache clears rejected session promise and retries", async () => {
+  let calls = 0;
+  const cache = createSessionCache(async () => {
+    calls += 1;
+    if (calls === 1) throw new Error("transient boot failure");
+    return { id: calls, close: async () => {} };
+  });
+  await assert.rejects(() => cache.getSession(), /transient boot failure/);
+  const second = await cache.getSession();
+  const third = await cache.getSession();
+  assert.equal(second.id, 2);
+  assert.equal(second, third);
+  await cache.closeSession();
+});
+
+test("processJsonRpcLine rejects non-object frames without breaking later requests", async () => {
+  const frames = [];
   const handler = createMcpHandler(async () => ({
-    listFixtures: async () => [{ id: "design-system/primitives/Button:variants", file: "a.tsx" }],
+    listFixtures: async () => [],
     screenshotFixtures: async () => ({ results: [] }),
     stitchSideBySide: async () => ({ path: "out.png", width: 100, height: 50 }),
   }));
-  const init = await handler({ method: "initialize", params: { protocolVersion: "2025-06-18" } });
-  assert.equal(init.serverInfo.name, "machina-component-fixtures");
-  const tools = await handler({ method: "tools/list" });
-  assert.deepEqual(
-    tools.tools.map((tool) => tool.name),
-    ["list_fixtures", "screenshot_fixture", "compare_fixture"],
+  await processJsonRpcLine("null", handler, (frame) => frames.push(frame));
+  await processJsonRpcLine("[1,2]", handler, (frame) => frames.push(frame));
+  await processJsonRpcLine('{"jsonrpc":"2.0","id":7,"method":"ping"}', handler, (frame) =>
+    frames.push(frame),
   );
-  const badShot = await handler({
-    method: "tools/call",
-    params: { name: "screenshot_fixture", arguments: {} },
-  });
-  assert.equal(badShot.isError, true);
-  const list = await handler({
-    method: "tools/call",
-    params: { name: "list_fixtures", arguments: { filter: "Button" } },
-  });
-  assert.match(list.content[0].text, /Button:variants/);
+  assert.equal(frames[0].error.code, -32600);
+  assert.equal(frames[1].error.code, -32600);
+  assert.deepEqual(frames[2], { jsonrpc: "2.0", id: 7, result: {} });
+});
+
+test("justfile keeps workflow recipes and desktop AGENTS uses positional theme args", () => {
+  const summary = execFileSync("just", ["--summary"], { encoding: "utf8" }).trim().split(/\s+/);
+  for (const recipe of [
+    "backlog",
+    "next",
+    "issue",
+    "spec-check",
+    "decisions",
+    "review",
+    "tracker-sync",
+    "fixtures-shot",
+    "fixtures-compare",
+  ]) {
+    assert.ok(summary.includes(recipe), `Missing just recipe: ${recipe}`);
+  }
+  const desktopAgents = readFileSync("apps/desktop/AGENTS.md", "utf8");
+  assert.match(desktopAgents, /just fixtures-shot <id\|glob> both/);
+  assert.match(desktopAgents, /just fixtures-compare <machina-id> <ref-png-or-id> both/);
+  assert.doesNotMatch(desktopAgents, /--theme both/);
 });

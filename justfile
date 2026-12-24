@@ -24,12 +24,12 @@ fixtures-list:
     @node scripts/fixtures/fixtures-shot.mjs --list
 
 # Render component fixtures headlessly to .local/fixtures/actual/.
-fixtures-shot target theme="dark" scale="1":
-    @node scripts/fixtures/fixtures-shot.mjs {{target}} --theme {{theme}} --scale {{scale}}
+fixtures-shot $target $theme="dark" $scale="1":
+    @node -e "const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, ['scripts/fixtures/fixtures-shot.mjs', process.env.target, '--theme', process.env.theme, '--scale', process.env.scale], { stdio: 'inherit' }).status ?? 1)"
 
 # Render a fixture and stitch it side-by-side against a local reference PNG or id.
-fixtures-compare machina_id reference theme="dark" scale="1" ref_label="Reference":
-    @node scripts/fixtures/fixtures-compare.mjs {{machina_id}} {{reference}} --theme {{theme}} --scale {{scale}} --ref-label {{ref_label}}
+fixtures-compare $machina_id $reference $theme="dark" $scale="1" $ref_label="Reference":
+    @node -e "const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, ['scripts/fixtures/fixtures-compare.mjs', process.env.machina_id, process.env.reference, '--theme', process.env.theme, '--scale', process.env.scale, '--ref-label', process.env.ref_label], { stdio: 'inherit' }).status ?? 1)"
 
 # Check architecture, lint, tests and generated files.
 check:
@@ -66,6 +66,34 @@ skills topic="all":
 # Check the project skill catalog and pinned dependency hashes.
 skills-check:
     @node scripts/skills.mjs --check
+
+# Read-only GitHub milestone and workflow state summary.
+backlog:
+    @node scripts/issues.mjs backlog
+
+# List executable, unblocked state:ready GitHub issues.
+next:
+    @node scripts/issues.mjs next
+
+# Fetch a structured dispatch summary for one GitHub issue.
+issue number:
+    @node scripts/issues.mjs issue {{number}}
+
+# Validate an implementation brief from a GitHub issue number or local Markdown file.
+spec-check target *flags:
+    @node scripts/issues.mjs spec-check {{target}} {{flags}}
+
+# List open issues waiting on an owner decision.
+decisions:
+    @node scripts/issues.mjs decisions
+
+# Inspect pull requests, CI checks and AC coverage for an issue.
+review number:
+    @node scripts/issues.mjs review {{number}}
+
+# Preview or apply (.github/tracker-config.json) GitHub labels and milestones (pass --apply to write).
+tracker-sync *flags:
+    @node scripts/issues.mjs sync-config {{flags}}
 
 # Dependency policy and advisory audit. Requires cargo-deny.
 audit:

@@ -10,7 +10,7 @@ Every presentational component gets a sibling `*.fixture.tsx` built with `define
 
 After changing a UI component or token:
 
-1. Run `just fixtures-shot <id|glob> --theme both` (or `just fixtures-compare <machina-id> <ref-png-or-id> --theme both` against a local reference under `.local/fixtures/refs/` or `.local/orca-ref/`). All captures run headless—never open windows or steal desktop focus.
+1. Run `just fixtures-shot <id|glob> both` (or `just fixtures-compare <machina-id> <ref-png-or-id> both` against a local reference under `.local/fixtures/refs/` or `.local/orca-ref/`). All captures run headless—never open windows or steal desktop focus.
 2. Open the resulting PNG(s) with your image viewer tool (or use the `machina-component-fixtures` stdio MCP server defined in `.mcp.json`).
 3. For non-trivial UI work, ask a fresh read-only reviewer subagent to inspect the screenshot against the Visual Review Rubric in [docs/styleguide.md](../../docs/styleguide.md#visual-review-rubric-for-screenshots--reviewer-subagents) and return `MATCH` / `INTENTIONAL DIFF` / `FIX` rows.
 4. Fix any `FIX` item, re-capture, and re-view until clean.

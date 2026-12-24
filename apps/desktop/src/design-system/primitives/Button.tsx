@@ -13,7 +13,7 @@ export const buttonVariants = cva(
         outline: "border border-line bg-transparent text-fg hover:bg-elevated",
         ghost: "bg-transparent text-fg hover:bg-elevated",
         destructive: "bg-error text-error-fg hover:opacity-90",
-        link: "bg-transparent text-accent underline-offset-4 hover:underline h-auto px-0",
+        link: "bg-transparent text-accent underline-offset-4 hover:underline",
       },
       size: {
         xs: "h-6 px-2 text-xs [&_svg:not([class*='size-'])]:size-3",
@@ -25,6 +25,7 @@ export const buttonVariants = cva(
         icon: "size-8 p-0",
       },
     },
+    compoundVariants: [{ variant: "link", className: "h-auto px-0" }],
     defaultVariants: {
       variant: "default",
       size: "default",
@@ -42,12 +43,19 @@ export function Button({
   variant = "default",
   size = "default",
   asChild = false,
-  type = "button",
+  type,
   ...props
 }: ButtonProps) {
   const classes = cn(buttonVariants({ variant, size }), className);
   if (asChild) {
-    return <SlotRoot data-slot="button" className={classes} {...props} />;
+    return (
+      <SlotRoot
+        data-slot="button"
+        {...(type !== undefined ? { type } : {})}
+        className={classes}
+        {...props}
+      />
+    );
   }
-  return <button data-slot="button" type={type} className={classes} {...props} />;
+  return <button data-slot="button" type={type ?? "button"} className={classes} {...props} />;
 }

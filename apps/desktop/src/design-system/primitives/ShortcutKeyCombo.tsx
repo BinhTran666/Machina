@@ -13,7 +13,7 @@ function keyedTokens(keys: readonly [string, ...string[]]): { id: string; label:
   return keys.map((label) => {
     const count = (counts.get(label) ?? 0) + 1;
     counts.set(label, count);
-    return { id: count === 1 ? label : `${label}#${count}`, label };
+    return { id: JSON.stringify([label, count]), label };
   });
 }
 

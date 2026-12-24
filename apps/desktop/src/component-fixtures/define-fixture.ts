@@ -17,10 +17,20 @@ export function defineFixture(fixture: ComponentFixture): ComponentFixture {
 }
 
 export function isComponentFixture(value: unknown): value is ComponentFixture {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "render" in value &&
-    typeof value.render === "function"
-  );
+  if (typeof value !== "object" || value === null || !("render" in value)) return false;
+  if (typeof value.render !== "function") return false;
+  if ("setup" in value && value.setup !== undefined && typeof value.setup !== "function") {
+    return false;
+  }
+  if ("interact" in value && value.interact !== undefined && typeof value.interact !== "function") {
+    return false;
+  }
+  if (
+    "width" in value &&
+    value.width !== undefined &&
+    (typeof value.width !== "number" || !Number.isFinite(value.width) || value.width <= 0)
+  ) {
+    return false;
+  }
+  return true;
 }
