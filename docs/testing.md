@@ -2,6 +2,43 @@
 
 Machina uses test-first development for security boundaries, wire contracts and compatibility fixtures, persistence and migrations, review-anchor and delivery state machines, cross-platform paths, and core UI interaction states. Every test should fail when its behavior is reverted, hardcode expected values, run at the cheapest owning layer, and match the size of the change.
 
+## Desktop TypeScript tests
+
+Run the full desktop suite (typecheck, unit tests and headless browser specs) with one command:
+
+```sh
+just test-desktop
+```
+
+Focused commands:
+
+| Scope | Command | Notes |
+| --- | --- | --- |
+| Test typecheck | `corepack pnpm --filter @machina/desktop run test:types` | Runs `tsc -p tsconfig.test.json --noEmit` with strict flags intact. |
+| Unit tests (Vitest) | `just test-desktop-unit` | Runs `src/**/*.test.{ts,tsx}`. Filter with `corepack pnpm --filter @machina/desktop run test:unit <path>`. |
+| Browser specs (Playwright) | `just test-desktop-e2e` | Runs `src/**/*.spec.{ts,tsx}` headless. Filter with `corepack pnpm --filter @machina/desktop run test:e2e <path>`. |
+| Local Chromium install | `just test-desktop-browsers` | Downloads the pinned Playwright Chromium binary on demand. |
+
+### Browser setup and resolution
+
+- `just setup` and `package.json` scripts never download browsers automatically. Run `just test-desktop-browsers` explicitly when setting up a machine for Playwright E2E runs.
+- Every Playwright run executes headless so agent checks never open windows or steal desktop focus. Artifacts go under `.local/playwright/`.
+- Set `MACHINA_FIXTURES_BROWSER=<path>` to override the browser binary. Missing override paths fail immediately with an actionable error instead of falling back silently.
+- When `MACHINA_FIXTURES_BROWSER` is unset, Playwright prefers its managed Chromium binary. Outside CI it falls back to installed Chrome or Edge with a concise notice if managed Chromium is absent; in CI, missing managed Chromium fails with instructions to run `corepack pnpm --filter @machina/desktop exec playwright install chromium`.
+- `playwright-core` stays in the root manifest for headless component fixture captures (`just fixtures-list`, `just fixtures-shot`).
+
+### Verification, CI and platform boundaries
+
+- `just check`, `just verify` and `just check-diff` (for desktop or shared workspace edits) run test type-checking in the `web` stage and Vitest + Playwright in the `desktop-tests` stage. Pure `crates/`, `apps/desktop/src-tauri/` and Markdown-only edits skip `desktop-tests`.
+- `just check-diff` caches `web` and `desktop-tests` against `apps/desktop/src`, desktop test/build configs, manifests, `scripts/fixtures/`, Node version and browser/CI environment variables (`MACHINA_FIXTURES_BROWSER`, `PLAYWRIGHT_BROWSERS_PATH`, `CI`), including gitignored files.
+- CI runs `just setup` and `just verify` on Node 24 (`ubuntu-24.04`, `windows-2025`, `macos-26`). The CI workflow must install Playwright's Chromium (`just test-desktop-browsers`, plus Linux browser libraries if required) before `just verify` executes `test:e2e`.
+- Native CI runs on Windows, macOS and Linux do not prove the WSL execution path, native WebView2/WebKit rendering, DPI scaling, IME or focus transfer. Verify those behaviors in the native shell (`just smoke-windows` or native Tauri runs).
+
+### Production bundle isolation
+
+- `apps/desktop/tsconfig.json` excludes test/spec files, `*.spec-support.ts` and `src/test-support/**` so Vitest, Playwright and Node types stay out of production compilation. `apps/desktop/tsconfig.test.json` extends it with strict flags intact for test and config type-checking.
+- `apps/desktop/vite.config.ts` bundles only the app entry; component fixtures load only through `apps/desktop/vite.fixtures.config.ts`, and `oxlint` plus [boundaries.mjs](../scripts/boundaries.mjs) reject production imports of `*.fixture.*`.
+
 ## Anti-patterns to avoid
 
 - **Production code as oracle:** `expect(out).toBe(helper(input))` or reimplementing the formula under test.

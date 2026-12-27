@@ -6,7 +6,8 @@
   "scripts": {
     "check": "node scripts/tasks.mjs check",
     "verify": "node scripts/tasks.mjs verify",
-    "dev": "corepack pnpm --filter @machina/desktop tauri dev"
+    "dev": "corepack pnpm --filter @machina/desktop tauri dev",
+    "test:desktop": "corepack pnpm --filter @machina/desktop test"
   },
   "devDependencies": {
     "@shadcn/lint": "0.2.5",

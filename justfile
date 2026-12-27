@@ -31,6 +31,22 @@ fixtures-shot $target $theme="dark" $scale="1":
 fixtures-compare $machina_id $reference $theme="dark" $scale="1" $ref_label="Reference":
     @node -e "const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, ['scripts/fixtures/fixtures-compare.mjs', process.env.machina_id, process.env.reference, '--theme', process.env.theme, '--scale', process.env.scale, '--ref-label', process.env.ref_label], { stdio: 'inherit' }).status ?? 1)"
 
+# Run desktop typecheck, Vitest unit tests and Playwright headless browser specs.
+test-desktop:
+    corepack pnpm --filter @machina/desktop test
+
+# Run desktop Vitest unit tests (use pnpm --filter @machina/desktop run test:unit <path> for focused runs).
+test-desktop-unit:
+    corepack pnpm --filter @machina/desktop run test:unit
+
+# Run desktop Playwright headless browser specs (use pnpm --filter @machina/desktop run test:e2e <path> for focused runs).
+test-desktop-e2e:
+    corepack pnpm --filter @machina/desktop run test:e2e
+
+# Install the pinned Playwright Chromium browser for local desktop E2E runs.
+test-desktop-browsers:
+    corepack pnpm --filter @machina/desktop exec playwright install chromium
+
 # Check architecture, lint, tests and generated files.
 check:
     @node scripts/tasks.mjs check

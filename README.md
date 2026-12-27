@@ -22,6 +22,7 @@ Expect **Native shell connected** and the host OS. Use **Check again** to repeat
 | --- | --- | --- |
 | Desktop diagnostics | [React entry](apps/desktop/src/app/ShellCheck.tsx) and [theme tokens](apps/desktop/src/design-system/tokens.css) | `corepack pnpm --filter @machina/desktop build` |
 | UI primitives & fixtures | [Primitives](apps/desktop/src/design-system/primitives/index.ts), [style guide](docs/styleguide.md) and [desktop rules](apps/desktop/AGENTS.md) | `just fixtures-shot "*" both` |
+| Desktop tests | [Testing guide](docs/testing.md) and [desktop rules](apps/desktop/AGENTS.md) | `just test-desktop` |
 | Native commands and permissions | [Tauri entry](apps/desktop/src-tauri/src/main.rs) and [capability](apps/desktop/src-tauri/capabilities/shell.json) | `just dev` |
 | Shared contract | [Rust definitions](crates/machina-ipc-protocol/src/lib.rs) | `cargo test -p machina-ipc-protocol` and `just check-codegen` |
 | Daemon and WSL | [Daemon](apps/daemon/src/main.rs) and [relay](apps/wsl-relay/src/main.rs) | `cargo run -p machina-daemon -- --version` |

@@ -28,10 +28,15 @@ const commands = {
     "cargo test --locked --workspace --all-targets",
   ],
   web: [
-    "corepack pnpm exec oxfmt --check apps/desktop/src apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts scripts tests",
-    "corepack pnpm exec oxlint --deny-warnings -c .oxlintrc.json apps/desktop/src apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts scripts tests",
+    "corepack pnpm exec oxfmt --check apps/desktop/src apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts apps/desktop/vitest.config.ts apps/desktop/playwright.config.ts scripts tests",
+    "corepack pnpm exec oxlint --deny-warnings -c .oxlintrc.json apps/desktop/src apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts apps/desktop/vitest.config.ts apps/desktop/playwright.config.ts scripts tests",
     "corepack pnpm exec oxlint --deny-warnings -c oxlint.design-system.json apps/desktop/src",
     "corepack pnpm exec tsc -p apps/desktop --noEmit",
+    "corepack pnpm --filter @machina/desktop run test:types",
+  ],
+  "desktop-tests": [
+    "corepack pnpm --filter @machina/desktop run test:unit",
+    "corepack pnpm --filter @machina/desktop run test:e2e",
   ],
   builds: [
     "node scripts/test-clippy.mjs",
@@ -46,6 +51,7 @@ function changedTasks() {
     ...git("diff", "--name-only", "-z", "HEAD"),
     ...git("ls-files", "--others", "--exclude-standard", "-z"),
   ];
+  const orderedStages = ["policy", "rust", "web", "desktop-tests"];
   const groups = new Set(["policy"]);
   for (const path of files) {
     if (
@@ -54,13 +60,14 @@ function changedTasks() {
       /\.(rs|toml)$/.test(path)
     ) {
       groups.add("rust");
-    } else if (path.startsWith("apps/desktop/")) {
+    } else if (path.startsWith("apps/desktop/") && !path.endsWith(".md")) {
       groups.add("web");
+      groups.add("desktop-tests");
     } else if (!path.endsWith(".md")) {
-      return ["policy", "rust", "web"];
+      return orderedStages;
     }
   }
-  return [...groups];
+  return orderedStages.filter((stage) => groups.has(stage));
 }
 function stages() {
   switch (task) {
@@ -69,9 +76,9 @@ function stages() {
     case "check-diff":
       return changedTasks();
     case "check":
-      return ["policy", "rust", "web"];
+      return ["policy", "rust", "web", "desktop-tests"];
     case "verify":
-      return ["policy", "rust", "web", "builds"];
+      return ["policy", "rust", "web", "desktop-tests", "builds"];
     default:
       throw new Error("Expected doctor, check-diff, check or verify");
   }
