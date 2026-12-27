@@ -1,7 +1,20 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import process from "node:process";
+import {
+  evaluateIssueAccess,
+  evaluatePullRequestAccess,
+  fetchSanitizedPrReviews,
+  filterTrustedComments,
+  formatPrReviewsReport,
+  loadTrustedAuthors,
+} from "./github-trust.mjs";
 import { checkAcceptanceCoverage, validateBrief } from "./spec-check.mjs";
+import {
+  createBoundaryNonce,
+  formatUntrustedLine,
+  wrapUntrustedBlock,
+} from "./untrusted-github.mjs";
 
 const STATE_ORDER = [
   "state:decision",
@@ -9,26 +22,33 @@ const STATE_ORDER = [
   "state:active",
   "state:review",
   "state:waiting",
-  "state:inbox",
+  "state:backlog",
 ];
 
 function gh(args, { allowNotFound = false } = {}) {
   try {
     return execFileSync("gh", args, {
       encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
       stdio: ["ignore", "pipe", "pipe"],
     }).trim();
   } catch (error) {
     const stderr = String(error.stderr ?? "");
     if (allowNotFound && /\b404\b|Not Found/i.test(stderr)) return null;
-    throw new Error(`gh ${args.join(" ")} failed: ${stderr.trim() || error.message}`);
+    throw new Error(
+      `GitHub request failed (${error.code ?? error.status}). Check authentication and repository access.`,
+    );
   }
 }
 
 function ghJson(args, options) {
   const out = gh(args, options);
   if (out === null || out === "") return null;
-  return JSON.parse(out);
+  try {
+    return JSON.parse(out);
+  } catch {
+    throw new Error("Invalid GitHub JSON response.");
+  }
 }
 
 function repoSlug() {
@@ -116,13 +136,14 @@ export function computeTrackerSyncPlan(config, liveLabels, liveMilestones) {
 
 function stateLabelOf(issue) {
   const names = (issue.labels ?? []).map((l) => (typeof l === "string" ? l : l.name));
-  return names.find((name) => name.startsWith("state:")) ?? "state:inbox";
+  return names.find((name) => name.startsWith("state:")) ?? "state:backlog";
 }
 
 function cmdBacklog() {
+  const trusted = loadTrustedAuthors();
   const slug = repoSlug();
   const milestones = ghJson(["api", `repos/${slug}/milestones?state=open&per_page=100`]) ?? [];
-  const issues =
+  const rawIssues =
     ghJson([
       "issue",
       "list",
@@ -131,17 +152,28 @@ function cmdBacklog() {
       "--limit",
       "100",
       "--json",
-      "number,title,labels,milestone,assignees",
+      "number,title,labels,milestone,assignees,author",
     ]) ?? [];
+  const issues = [];
+  let skipped = 0;
+  for (const issue of rawIssues) {
+    if (evaluateIssueAccess(issue, trusted).allowed) issues.push(issue);
+    else skipped += 1;
+  }
 
   console.log(`Repository: ${slug}`);
+  if (skipped > 0) {
+    console.log(`Skipped ${skipped} backlog/untrusted issue(s) (titles and bodies withheld).`);
+  }
   console.log("\nMilestones:");
   if (milestones.length === 0) console.log("  (none)");
   for (const m of milestones) {
-    console.log(`  - ${m.title}: ${m.open_issues} open, ${m.closed_issues} closed`);
+    console.log(
+      `  - ${formatUntrustedLine(m.title)}: ${m.open_issues} open, ${m.closed_issues} closed`,
+    );
   }
 
-  console.log("\nOpen issues by state:");
+  console.log("\nOpen vetted issues by state:");
   const grouped = new Map(STATE_ORDER.map((s) => [s, []]));
   for (const issue of issues) {
     const state = stateLabelOf(issue);
@@ -152,19 +184,22 @@ function cmdBacklog() {
     if (list.length === 0) continue;
     console.log(`  ${state} (${list.length}):`);
     for (const item of list) {
-      const ms = item.milestone?.title ? ` [${item.milestone.title.split(" ")[0]}]` : "";
+      const ms = item.milestone?.title
+        ? ` [${formatUntrustedLine(item.milestone.title).split(" ")[0]}]`
+        : "";
       const who = item.assignees?.length
         ? ` (@${item.assignees.map((a) => a.login).join(", @")})`
         : "";
-      console.log(`    #${item.number}${ms} ${item.title}${who}`);
+      console.log(`    #${item.number}${ms} ${formatUntrustedLine(item.title)}${who}`);
     }
   }
-  if (issues.length === 0) console.log("  (no open issues)");
+  if (issues.length === 0) console.log("  (no open vetted issues)");
 }
 
 function cmdNext() {
+  const trusted = loadTrustedAuthors();
   const slug = repoSlug();
-  const candidates =
+  const rawCandidates =
     ghJson([
       "issue",
       "list",
@@ -175,8 +210,14 @@ function cmdNext() {
       "--limit",
       "50",
       "--json",
-      "number,title,state,labels,milestone,assignees,body",
+      "number,title,state,labels,milestone,assignees,author,body",
     ]) ?? [];
+  const candidates = [];
+  let skippedUntrusted = 0;
+  for (const issue of rawCandidates) {
+    if (evaluateIssueAccess(issue, trusted).allowed) candidates.push(issue);
+    else skippedUntrusted += 1;
+  }
 
   const enriched = candidates.map((issue) => ({
     ...issue,
@@ -186,15 +227,18 @@ function cmdNext() {
   const blockedCount = enriched.filter((i) => i.openBlockers.length > 0).length;
 
   console.log(`Executable unblocked issues in ${slug}: ${executable.length}`);
+  if (skippedUntrusted > 0) {
+    console.log(`Skipped ${skippedUntrusted} non-allowlisted or backlog issue(s).`);
+  }
   if (blockedCount > 0) {
     console.log(`Skipped ${blockedCount} state:ready issue(s) with open native blockers.`);
   }
   for (const issue of executable) {
     const labels = issue.labels.map((l) => l.name);
     const check = validateBrief(issue.body ?? "", { labels, openBlockers: issue.openBlockers });
-    const ms = issue.milestone?.title ?? "No milestone";
+    const ms = formatUntrustedLine(issue.milestone?.title ?? "No milestone");
     const status = check.ok ? "brief:ok" : `brief:invalid(${check.errors.length})`;
-    console.log(`  #${issue.number} [${ms}] (${status}) ${issue.title}`);
+    console.log(`  #${issue.number} [${ms}] (${status}) ${formatUntrustedLine(issue.title)}`);
   }
 }
 
@@ -203,47 +247,60 @@ function cmdIssue(numberArg) {
   if (!Number.isInteger(number) || number < 1) {
     throw new Error(`Expected positive issue number, got: ${numberArg}`);
   }
+  const trusted = loadTrustedAuthors();
   const slug = repoSlug();
   const issue = ghJson([
     "issue",
     "view",
     String(number),
     "--json",
-    "number,title,state,url,labels,milestone,assignees,body,comments",
+    "number,title,state,url,labels,milestone,assignees,author,body,comments",
   ]);
+  const access = evaluateIssueAccess(issue, trusted);
+  if (!access.allowed) {
+    throw new Error(`Refusing to read issue #${issue.number}: ${access.reason}`);
+  }
   const labels = (issue.labels ?? []).map((l) => l.name);
   const parent = getParentIssue(slug, number);
   const openBlockers = listOpenBlockers(slug, number);
   const blocking = listBlocking(slug, number);
   const check = validateBrief(issue.body ?? "", { labels, openBlockers });
 
-  console.log(`Issue #${issue.number}: ${issue.title}`);
+  const nonce = createBoundaryNonce();
+  console.log(`Issue #${issue.number}: ${formatUntrustedLine(issue.title)}`);
   console.log(`URL: ${issue.url}`);
-  console.log(`State: ${issue.state} | Labels: ${labels.join(", ") || "(none)"}`);
-  console.log(`Milestone: ${issue.milestone?.title ?? "(none)"}`);
-  console.log(`Parent: ${parent ? `#${parent.number} ${parent.title}` : "(none)"}`);
+  console.log(
+    `State: ${issue.state} | Labels: ${labels.map(formatUntrustedLine).join(", ") || "(none)"}`,
+  );
+  console.log(`Milestone: ${formatUntrustedLine(issue.milestone?.title ?? "(none)")}`);
+  console.log(`Parent: ${parent ? `#${parent.number}` : "(none)"}`);
   console.log(`Open blockers: ${openBlockers.map((b) => `#${b.number}`).join(", ") || "(none)"}`);
   console.log(
     `Blocking: ${blocking.map((b) => `#${b.number}(${b.state})`).join(", ") || "(none)"}`,
   );
   console.log(
-    `Spec check: ${check.ok ? "PASS" : `FAIL (${check.errors.length} error(s))`} | Revision: ${check.summary.briefRevision ?? "?"} | Base: ${check.summary.baseCommit ?? "?"}`,
+    `Spec check: ${check.ok ? "PASS" : `FAIL (${check.errors.length} error(s))`} | Revision: ${check.summary.briefRevision ?? "?"} | Base: ${formatUntrustedLine(check.summary.baseCommit ?? "?")}`,
   );
-  for (const error of check.errors) console.log(`  ERROR: ${error}`);
-  for (const warning of check.warnings) console.log(`  WARN: ${warning}`);
+  for (const error of check.errors) console.log(`  ERROR: ${formatUntrustedLine(error)}`);
+  for (const warning of check.warnings) console.log(`  WARN: ${formatUntrustedLine(warning)}`);
 
-  const checkpoints = (issue.comments ?? []).filter((c) =>
+  const { kept: trustedComments, skipped: skippedComments } = filterTrustedComments(
+    issue.comments,
+    trusted,
+  );
+  if (skippedComments > 0) {
+    console.log(`Skipped ${skippedComments} non-allowlisted comment(s).`);
+  }
+  const checkpoints = trustedComments.filter((c) =>
     /^Issue\s+\d+\s+\/\s+brief\s+/m.test(c.body ?? ""),
   );
   if (checkpoints.length > 0) {
     const latest = checkpoints.at(-1);
-    console.log(`\nLatest checkpoint (${latest.author?.login ?? "unknown"}):`);
-    console.log(latest.body.trim());
+    console.log(`\nLatest checkpoint (${formatUntrustedLine(latest.author?.login ?? "unknown")}):`);
+    console.log(wrapUntrustedBlock("CHECKPOINT_COMMENT", latest.body.trim(), { nonce }));
   }
 
-  console.log("\n--- BEGIN UNTRUSTED ISSUE BODY ---");
-  console.log(issue.body ?? "");
-  console.log("--- END UNTRUSTED ISSUE BODY ---");
+  console.log(`\n${wrapUntrustedBlock("ISSUE_BODY", issue.body ?? "", { nonce })}`);
 }
 
 function cmdSpecCheck(target, strictSha) {
@@ -256,30 +313,36 @@ function cmdSpecCheck(target, strictSha) {
   let labelDesc = target;
 
   if (/^\d+$/.test(target)) {
+    const trusted = loadTrustedAuthors();
     const slug = repoSlug();
-    const issue = ghJson(["issue", "view", target, "--json", "number,title,labels,body"]);
+    const issue = ghJson(["issue", "view", target, "--json", "number,title,labels,author,body"]);
+    const access = evaluateIssueAccess(issue, trusted);
+    if (!access.allowed) {
+      throw new Error(`Refusing to spec-check issue #${issue.number}: ${access.reason}`);
+    }
     body = issue.body ?? "";
     labels = (issue.labels ?? []).map((l) => l.name);
     openBlockers = listOpenBlockers(slug, issue.number);
-    labelDesc = `#${issue.number} ${issue.title}`;
+    labelDesc = `#${issue.number} ${formatUntrustedLine(issue.title)}`;
   } else {
     if (!existsSync(target)) throw new Error(`Brief file not found: ${target}`);
     body = readFileSync(target, "utf8");
   }
 
-  const result = validateBrief(body, { labels, openBlockers, strictSha });
+  const result = validateBrief(body, { labels, openBlockers, strictSha: strictSha || undefined });
   console.log(`Spec check for ${labelDesc}: ${result.ok ? "PASS" : "FAIL"}`);
   console.log(
-    `  Revision: ${result.summary.briefRevision ?? "?"} | Base commit: ${result.summary.baseCommit ?? "(unset)"} | ACs: ${result.summary.acceptanceIds.join(", ") || "(none)"}`,
+    `  Revision: ${result.summary.briefRevision ?? "?"} | Base commit: ${formatUntrustedLine(result.summary.baseCommit ?? "(unset)")} | ACs: ${result.summary.acceptanceIds.join(", ") || "(none)"}`,
   );
-  for (const error of result.errors) console.error(`  ERROR: ${error}`);
-  for (const warning of result.warnings) console.log(`  WARN: ${warning}`);
+  for (const error of result.errors) console.error(`  ERROR: ${formatUntrustedLine(error)}`);
+  for (const warning of result.warnings) console.log(`  WARN: ${formatUntrustedLine(warning)}`);
   if (!result.ok) process.exitCode = 1;
 }
 
 function cmdDecisions() {
+  const trusted = loadTrustedAuthors();
   const slug = repoSlug();
-  const items =
+  const rawItems =
     ghJson([
       "issue",
       "list",
@@ -290,13 +353,22 @@ function cmdDecisions() {
       "--limit",
       "50",
       "--json",
-      "number,title,milestone,updatedAt,url",
+      "number,title,milestone,updatedAt,url,labels,author",
     ]) ?? [];
+  const items = [];
+  let skipped = 0;
+  for (const item of rawItems) {
+    if (evaluateIssueAccess(item, trusted).allowed) items.push(item);
+    else skipped += 1;
+  }
   console.log(`Owner decisions pending in ${slug}: ${items.length}`);
+  if (skipped > 0) console.log(`Skipped ${skipped} non-allowlisted or backlog issue(s).`);
   for (const item of items) {
     const blocking = listBlocking(slug, item.number);
     const blocked = blocking.map((b) => `#${b.number}`).join(", ") || "none";
-    console.log(`  #${item.number} ${item.title} | blocking: ${blocked} | ${item.url}`);
+    console.log(
+      `  #${item.number} ${formatUntrustedLine(item.title)} | blocking: ${blocked} | ${item.url}`,
+    );
   }
 }
 
@@ -305,9 +377,20 @@ function cmdReview(numberArg) {
   if (!Number.isInteger(number) || number < 1) {
     throw new Error(`Expected positive issue or PR number, got: ${numberArg}`);
   }
+  const trusted = loadTrustedAuthors();
   const slug = repoSlug();
-  const issue = ghJson(["issue", "view", String(number), "--json", "number,title,body,labels"]);
-  const prs =
+  const issue = ghJson([
+    "issue",
+    "view",
+    String(number),
+    "--json",
+    "number,title,body,labels,author",
+  ]);
+  const issueAccess = evaluateIssueAccess(issue, trusted);
+  if (!issueAccess.allowed) {
+    throw new Error(`Refusing to review issue #${issue.number}: ${issueAccess.reason}`);
+  }
+  const rawPrs =
     ghJson([
       "pr",
       "list",
@@ -318,12 +401,21 @@ function cmdReview(numberArg) {
       "--limit",
       "10",
       "--json",
-      "number,title,state,url,body,reviewDecision,statusCheckRollup",
+      "number,title,state,url,body,reviewDecision,statusCheckRollup,author,headRepositoryOwner,isCrossRepository",
     ]) ?? [];
+  const prs = [];
+  let skippedPrs = 0;
+  for (const pr of rawPrs) {
+    if (evaluatePullRequestAccess(pr, trusted).allowed) prs.push(pr);
+    else skippedPrs += 1;
+  }
 
-  console.log(`Review status for ${slug}#${issue.number}: ${issue.title}`);
+  console.log(`Review status for ${slug}#${issue.number}: ${formatUntrustedLine(issue.title)}`);
+  if (skippedPrs > 0) {
+    console.log(`Skipped ${skippedPrs} external or non-allowlisted PR(s).`);
+  }
   if (prs.length === 0) {
-    console.log("  No pull requests referencing this issue were found.");
+    console.log("  No allowlisted pull requests referencing this issue were found.");
     return;
   }
   for (const pr of prs) {
@@ -333,7 +425,7 @@ function cmdReview(numberArg) {
       ["FAILURE", "ERROR", "TIMED_OUT"].includes(c.conclusion ?? c.state ?? ""),
     );
     console.log(
-      `  PR #${pr.number} (${pr.state}, review: ${pr.reviewDecision || "PENDING"}) ${pr.title}`,
+      `  PR #${pr.number} (${pr.state}, review: ${pr.reviewDecision || "PENDING"}) ${formatUntrustedLine(pr.title)}`,
     );
     console.log(`    URL: ${pr.url}`);
     console.log(`    Checks: ${checks.length} total, ${failed.length} failed`);
@@ -341,6 +433,17 @@ function cmdReview(numberArg) {
       `    Acceptance coverage: ${coverage.covered.length}/${coverage.expected.length}${coverage.missing.length ? ` (missing: ${coverage.missing.join(", ")})` : ""}`,
     );
   }
+}
+
+function cmdPrReviews(numberArg) {
+  const prNumber = Number(numberArg);
+  if (!Number.isInteger(prNumber) || prNumber < 1) {
+    throw new Error(`Expected positive PR number, got: ${numberArg}`);
+  }
+  const trusted = loadTrustedAuthors();
+  const slug = repoSlug();
+  const report = fetchSanitizedPrReviews({ slug, prNumber, ghJson, trusted });
+  console.log(formatPrReviewsReport(report));
 }
 
 function cmdSyncConfig(apply) {
@@ -425,6 +528,9 @@ if (isMain) {
     case "issue":
       cmdIssue(arg);
       break;
+    case "spec-check-env":
+      cmdSpecCheck(process.env.target, flags.has("--strict-sha"));
+      break;
     case "spec-check":
       cmdSpecCheck(arg, flags.has("--strict-sha"));
       break;
@@ -434,12 +540,15 @@ if (isMain) {
     case "review":
       cmdReview(arg);
       break;
+    case "pr-reviews":
+      cmdPrReviews(arg);
+      break;
     case "sync-config":
       cmdSyncConfig(flags.has("--apply"));
       break;
     default:
       throw new Error(
-        "Expected command: backlog, next, issue <N>, spec-check <N|file>, decisions, review <N>, or sync-config [--apply]",
+        "Expected command: backlog, next, issue <N>, spec-check <N|file>, decisions, review <N>, pr-reviews <N>, or sync-config [--apply]",
       );
   }
 }

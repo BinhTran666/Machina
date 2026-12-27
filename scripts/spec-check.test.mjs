@@ -46,6 +46,21 @@ test("valid brief with grounded repository paths passes spec-check", () => {
   ]);
 });
 
+test("brief grounding cannot probe parent paths or Windows streams", () => {
+  for (const path of ["docs/../../outside", "apps/..\\outside", "scripts/task:stream"]) {
+    const checked = [];
+    const result = validateBrief(VALID_BRIEF.replace("apps/daemon/src/main.rs", path), {
+      verifyCommit: () => true,
+      checkPathExists: (candidate) => {
+        checked.push(candidate);
+        return true;
+      },
+    });
+    assert.equal(result.ok, false);
+    assert.deepEqual(checked, ["crates/machina-ipc-protocol/src/lib.rs"]);
+  }
+});
+
 test("GitHub Issue Form h3 headings validate identically to h2 headings", () => {
   const formBody = VALID_BRIEF.replaceAll("## ", "### ");
   const result = validateBrief(formBody, {

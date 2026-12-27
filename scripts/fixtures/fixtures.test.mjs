@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  assertSafeLocalReferencePath,
   matchFixtureIds,
   matchGlob,
   resolveReferencePng,
@@ -84,6 +85,25 @@ test("resolveReferencePng resolves paths, enforces restrictToRefs, and supports 
   assert.throws(
     () => resolveReferencePng("ui/missing:variants", "dark", [allowed]),
     /No reference/,
+  );
+});
+
+test("assertSafeLocalReferencePath rejects UNC, device namespaces, and ADS colons before fs access", () => {
+  for (const bad of [
+    "\\\\attacker.example\\share\\shot.png",
+    "//attacker.example/share/shot.png",
+    "/\\attacker.example/share/shot.png",
+    "\\/attacker.example/share/shot.png",
+    "\\\\.\\pipe\\foo.png",
+    "\\\\?\\C:\\temp\\shot.png",
+    "C:\\temp\\shot.png:hidden",
+    "shot.png:stream",
+  ]) {
+    assert.throws(() => assertSafeLocalReferencePath(bad), /UNC|alternate data stream/);
+  }
+  assert.doesNotThrow(() => assertSafeLocalReferencePath("C:\\temp\\shot.png"));
+  assert.doesNotThrow(() =>
+    assertSafeLocalReferencePath("ui/button:variants", { checkAds: false }),
   );
 });
 
@@ -174,6 +194,7 @@ test("justfile keeps workflow recipes and desktop AGENTS uses positional theme a
     "spec-check",
     "decisions",
     "review",
+    "pr-reviews",
     "tracker-sync",
     "fixtures-shot",
     "fixtures-compare",

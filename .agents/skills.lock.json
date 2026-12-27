@@ -17,6 +17,17 @@
     "modified": [],
     "sha256": "543f5187fb506a79a0583e723a6d397238df650f001689068388585186c1b8fc"
   },
+  "coderabbit-autofix": {
+    "repo": "coderabbitai/skills",
+    "commit": "16ce59ebc3fb0c2115f3dab8f6f564073f7df675",
+    "path": "skills/coderabbit-autofix",
+    "license": "MIT",
+    "modified": [
+      "SKILL.md",
+      "references/pr-feedback.md"
+    ],
+    "sha256": "5b1705148e86a3f01c65fa60248f0ae14bf8d930514bd6cf0d9b5223a2226b91"
+  },
   "diagnosing-bugs": {
     "repo": "mattpocock/skills",
     "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",

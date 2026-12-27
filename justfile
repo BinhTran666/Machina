@@ -76,22 +76,31 @@ next:
     @node scripts/issues.mjs next
 
 # Fetch a structured dispatch summary for one GitHub issue.
+[arg("number", pattern="[1-9][0-9]*")]
 issue number:
     @node scripts/issues.mjs issue {{number}}
 
 # Validate an implementation brief from a GitHub issue number or local Markdown file.
-spec-check target *flags:
-    @node scripts/issues.mjs spec-check {{target}} {{flags}}
+[arg("flags", pattern="--strict-sha")]
+spec-check $target *flags:
+    @node scripts/issues.mjs spec-check-env {{flags}}
 
 # List open issues waiting on an owner decision.
 decisions:
     @node scripts/issues.mjs decisions
 
 # Inspect pull requests, CI checks and AC coverage for an issue.
+[arg("number", pattern="[1-9][0-9]*")]
 review number:
     @node scripts/issues.mjs review {{number}}
 
+# Fetch sanitized, unresolved CodeRabbit review threads for an allowlisted PR.
+[arg("number", pattern="[1-9][0-9]*")]
+pr-reviews number:
+    @node scripts/issues.mjs pr-reviews {{number}}
+
 # Preview or apply (.github/tracker-config.json) GitHub labels and milestones (pass --apply to write).
+[arg("flags", pattern="--apply")]
 tracker-sync *flags:
     @node scripts/issues.mjs sync-config {{flags}}
 

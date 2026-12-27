@@ -35,6 +35,7 @@ const groups = new Map([
     ],
   ],
   ["mcp", ["mcp-builder"]],
+  ["review", ["coderabbit-autofix"]],
 ]);
 
 // Include the relative path and normalized text hash of every file, even scripts.

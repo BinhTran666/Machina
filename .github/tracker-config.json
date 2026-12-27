@@ -1,9 +1,9 @@
 {
   "labels": [
     {
-      "name": "state:inbox",
+      "name": "state:backlog",
       "color": "6e7781",
-      "description": "Awaiting agent triage, duplicate check, and grounding"
+      "description": "Untriaged backlog; blocked from agent reads until moved by a maintainer"
     },
     {
       "name": "state:waiting",

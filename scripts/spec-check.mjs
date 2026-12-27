@@ -187,7 +187,9 @@ export function validateBrief(markdown, options = {}) {
 
   const groundedPaths = extractGroundedPaths(grounding);
   for (const path of groundedPaths) {
-    if (!checkPathExists(path)) {
+    if (path.includes("\\") || path.includes(":") || path.split("/").includes("..")) {
+      errors.push("Grounding paths must stay within the checkout and use forward slashes.");
+    } else if (!checkPathExists(path)) {
       errors.push(`Grounding references a path that does not exist in checkout: ${path}`);
     }
   }

@@ -13,10 +13,11 @@ These skills live in the checkout under [`.agents/skills`](../.agents/skills/). 
 | security | `tauri-security` and `principle-boundary-discipline` cover permissions and input validation. |
 | frontend | `typescript-best-practices`, `vercel-react-best-practices`, `vercel-composition-patterns`, `frontend-design-review` and `diffs`. Use client-side React rules for this Vite app. Pierre documentation does not install the diff library. |
 | mcp | `mcp-builder` applies when building an MCP server. For passing server configuration to an agent, start with ACP. |
+| review | `coderabbit-autofix` triages existing CodeRabbit PR threads with Machina's overrides (see `machina-pr` and [GitHub untrusted-input rules](github-untrusted-input.md)). |
 
 ## Trust and maintenance
 
-The [manifest](../.agents/skills.lock.json) pins 22 imports. The four local workflows are editable. `just skills-check` checks entry names, descriptions and imported directory hashes offline. The same check runs during normal verification.
+The [manifest](../.agents/skills.lock.json) pins 23 imports. The four local workflows are editable. `just skills-check` checks entry names, descriptions and imported directory hashes offline. The same check runs during normal verification.
 
 The tracker skills use local drafts by default. Keep external actions within the user's authorization. The optional bug reproduction script is a shell template. Microsoft's optional Python evaluator can launch processes, use network endpoints and call a model service. Installation does not provision these dependencies, start servers or enable hooks.
 
