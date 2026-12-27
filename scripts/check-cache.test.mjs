@@ -81,3 +81,80 @@ test("computeWorkspaceHash distinguishes dangling symlink from deleted file", (t
   const symlinkHash = computeWorkspaceHash("web", dir);
   assert.notEqual(deletedHash, symlinkHash);
 });
+
+test("computeWorkspaceHash invalidates web and desktop-tests for ignored test files and configs", (t) => {
+  const dir = initTempRepo(t);
+  writeFileSync(
+    join(dir, ".gitignore"),
+    `${[
+      "apps/desktop/src/ignored.ts",
+      "apps/desktop/src/ignored.test.ts",
+      "apps/desktop/src/ignored.spec.ts",
+      "apps/desktop/vitest.config.ts",
+      "apps/desktop/playwright.config.ts",
+      "apps/desktop/tsconfig.test.json",
+    ].join("\n")}\n`,
+  );
+  execFileSync("git", ["add", ".gitignore"], { cwd: dir });
+  execFileSync("git", ["commit", "-q", "-m", "ignore desktop test inputs"], { cwd: dir });
+
+  for (const stage of ["web", "desktop-tests"]) {
+    let prev = computeWorkspaceHash(stage, dir);
+    for (const rel of [
+      "apps/desktop/src/ignored.test.ts",
+      "apps/desktop/src/ignored.spec.ts",
+      "apps/desktop/vitest.config.ts",
+      "apps/desktop/playwright.config.ts",
+      "apps/desktop/tsconfig.test.json",
+    ]) {
+      writeFileSync(join(dir, rel), `// ${stage}\n`);
+      const created = computeWorkspaceHash(stage, dir);
+      assert.notEqual(prev, created, `${stage} cache must miss when ${rel} is created`);
+      writeFileSync(join(dir, rel), `// ${stage} updated\n`);
+      const updated = computeWorkspaceHash(stage, dir);
+      assert.notEqual(created, updated, `${stage} cache must miss when ${rel} is modified`);
+      prev = updated;
+      unlinkSync(join(dir, rel));
+    }
+  }
+});
+
+test("computeWorkspaceHash invalidates desktop-tests when browser or CI env changes", (t) => {
+  const dir = initTempRepo(t);
+  const baseDesktop = computeWorkspaceHash("desktop-tests", dir, {});
+  const overrideDesktop = computeWorkspaceHash("desktop-tests", dir, {
+    MACHINA_FIXTURES_BROWSER: "/custom/chromium",
+  });
+  const browsersPathDesktop = computeWorkspaceHash("desktop-tests", dir, {
+    PLAYWRIGHT_BROWSERS_PATH: "/custom/ms-playwright",
+  });
+  const localAppDataDesktop = computeWorkspaceHash("desktop-tests", dir, {
+    LOCALAPPDATA: "C:\\Users\\alt\\AppData\\Local",
+  });
+  const programFilesDesktop = computeWorkspaceHash("desktop-tests", dir, {
+    PROGRAMFILES: "D:\\Programs",
+  });
+  const programFilesX86Desktop = computeWorkspaceHash("desktop-tests", dir, {
+    "PROGRAMFILES(X86)": "D:\\Programs (x86)",
+  });
+  const ciDesktop = computeWorkspaceHash("desktop-tests", dir, { CI: "true" });
+
+  assert.notEqual(baseDesktop, overrideDesktop);
+  assert.notEqual(baseDesktop, browsersPathDesktop);
+  assert.notEqual(baseDesktop, localAppDataDesktop);
+  assert.notEqual(baseDesktop, programFilesDesktop);
+  assert.notEqual(baseDesktop, programFilesX86Desktop);
+  assert.notEqual(baseDesktop, ciDesktop);
+
+  assert.equal(
+    computeWorkspaceHash("rust", dir, {}),
+    computeWorkspaceHash("rust", dir, {
+      MACHINA_FIXTURES_BROWSER: "/custom/chromium",
+      PLAYWRIGHT_BROWSERS_PATH: "/custom/ms-playwright",
+      LOCALAPPDATA: "C:\\Users\\alt\\AppData\\Local",
+      PROGRAMFILES: "D:\\Programs",
+      "PROGRAMFILES(X86)": "D:\\Programs (x86)",
+      CI: "true",
+    }),
+  );
+});

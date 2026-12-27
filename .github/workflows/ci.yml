@@ -37,6 +37,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - run: just setup
+      - name: Install Playwright Chromium dependencies
+        if: runner.os == 'Linux'
+        run: corepack pnpm --filter @machina/desktop exec playwright install-deps chromium
+      - name: Install Playwright Chromium
+        run: just test-desktop-browsers
       - run: just verify
 
   dependencies:
