@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "machina-component-fixtures": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["scripts/fixtures/fixtures-mcp-server.mjs"]
+    }
+  }
+}

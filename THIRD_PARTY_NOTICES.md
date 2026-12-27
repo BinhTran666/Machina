@@ -1,8 +1,8 @@
 # Third-party notices
 
-Machina's original code is available under [MIT](LICENSE). Dependencies retain their respective licenses. The Rust and JavaScript lockfiles identify the resolved packages. The development shell uses Tauri, React and Vite. The icon is generated from the repository's [SVG](apps/desktop/mark.svg) using the Tauri CLI.
+Machina's original code is available under [MIT](LICENSE). Dependencies retain their respective licenses. The Rust and JavaScript lockfiles identify the resolved packages (including Tauri, React, Vite, Tailwind CSS, `radix-ui`, `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react`, `oxlint`, `oxfmt`, `@shadcn/lint`, `oxlint-plugin-react-doctor`, and `playwright-core`). The icon is generated from the repository's [SVG](apps/desktop/mark.svg) using the Tauri CLI.
 
-Before distributing a binary, collect the license texts and required notices for the shipped dependency graph, bundled assets and runtime helpers. Record the source revision, files and applicable notice for any copied upstream code. The current bootstrap contains no copied Orca components.
+Before distributing a binary, collect the license texts and required notices for the shipped dependency graph, bundled assets and runtime helpers. Record the source revision, files and applicable notice for any copied upstream code. The repository contains no copied Orca source code, assets, or brand marks.
 
 ## Contributor skills
 

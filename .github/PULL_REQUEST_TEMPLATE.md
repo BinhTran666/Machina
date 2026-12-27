@@ -6,12 +6,18 @@ Refs #
 
 What changed for the user or contributor, and why?
 
+## Visual proof
+
+<!-- Required for UI / interaction changes. Attach before/after screenshots from seeded fixtures only (never real data or credentials, and never commit scratch PNGs to Git). Otherwise write `N/A` with a brief reason. -->
+
 ## Acceptance evidence
 
 | Criterion | Test / command | Observed result |
 | --- | --- | --- |
 | AC1 | | |
 | AC2 | | |
+
+- [ ] New tests fail without the change and avoid the [test anti-patterns](../docs/testing.md).
 
 ## Platform coverage
 

@@ -1,0 +1,15 @@
+{
+  "semi": true,
+  "singleQuote": false,
+  "printWidth": 100,
+  "trailingComma": "all",
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/target/**",
+    "**/.local/**",
+    "apps/desktop/src-tauri/gen/**",
+    "apps/desktop/src/bindings/bindings.ts",
+    "pnpm-lock.yaml"
+  ]
+}

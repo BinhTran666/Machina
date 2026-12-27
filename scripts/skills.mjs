@@ -44,12 +44,13 @@ function digest(dir) {
   const paths = [];
   for (const entry of files) {
     if (entry.isSymbolicLink()) throw new Error(`Unexpected symlink in ${dir}`);
-    if (entry.isFile())
+    if (entry.isFile()) {
       paths.push(
         join(entry.parentPath, entry.name)
           .replaceAll("\\", "/")
           .slice(dir.length + 1),
       );
+    }
   }
   for (const path of paths.sort()) {
     const data = readFileSync(join(dir, path), "utf8").replaceAll("\r\n", "\n");
@@ -67,8 +68,9 @@ function check() {
     const dir = `${root}/${name}`;
     const file = readFileSync(`${dir}/SKILL.md`, "utf8").replaceAll("\r\n", "\n");
     const header = /^---\n([\s\S]+?)\n---\n/.exec(file)?.[1];
-    if (!header?.split("\n").includes(`name: ${name}`) || !/^description:\s*\S/m.test(header))
+    if (!header?.split("\n").includes(`name: ${name}`) || !/^description:\s*\S/m.test(header)) {
       throw new Error(`Invalid skill header: ${name}`);
+    }
     if (groups.get("workflow").includes(name)) continue;
     const pin = pinned[name];
     if (
@@ -77,10 +79,11 @@ function check() {
       !pin.license ||
       !/^[0-9a-f]{40}$/.test(pin.commit) ||
       digest(dir) !== pin.sha256
-    )
+    ) {
       throw new Error(
         `Check provenance and local edits for ${name} against .agents/skills.lock.json`,
       );
+    }
   }
   console.log(
     `Verified ${names.size} skills including ${Object.keys(pinned).length} pinned imports`,
