@@ -128,10 +128,22 @@ test("computeWorkspaceHash invalidates desktop-tests when browser or CI env chan
   const browsersPathDesktop = computeWorkspaceHash("desktop-tests", dir, {
     PLAYWRIGHT_BROWSERS_PATH: "/custom/ms-playwright",
   });
+  const localAppDataDesktop = computeWorkspaceHash("desktop-tests", dir, {
+    LOCALAPPDATA: "C:\\Users\\alt\\AppData\\Local",
+  });
+  const programFilesDesktop = computeWorkspaceHash("desktop-tests", dir, {
+    PROGRAMFILES: "D:\\Programs",
+  });
+  const programFilesX86Desktop = computeWorkspaceHash("desktop-tests", dir, {
+    "PROGRAMFILES(X86)": "D:\\Programs (x86)",
+  });
   const ciDesktop = computeWorkspaceHash("desktop-tests", dir, { CI: "true" });
 
   assert.notEqual(baseDesktop, overrideDesktop);
   assert.notEqual(baseDesktop, browsersPathDesktop);
+  assert.notEqual(baseDesktop, localAppDataDesktop);
+  assert.notEqual(baseDesktop, programFilesDesktop);
+  assert.notEqual(baseDesktop, programFilesX86Desktop);
   assert.notEqual(baseDesktop, ciDesktop);
 
   assert.equal(
@@ -139,6 +151,9 @@ test("computeWorkspaceHash invalidates desktop-tests when browser or CI env chan
     computeWorkspaceHash("rust", dir, {
       MACHINA_FIXTURES_BROWSER: "/custom/chromium",
       PLAYWRIGHT_BROWSERS_PATH: "/custom/ms-playwright",
+      LOCALAPPDATA: "C:\\Users\\alt\\AppData\\Local",
+      PROGRAMFILES: "D:\\Programs",
+      "PROGRAMFILES(X86)": "D:\\Programs (x86)",
       CI: "true",
     }),
   );

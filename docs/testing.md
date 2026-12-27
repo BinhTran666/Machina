@@ -30,8 +30,8 @@ Focused commands:
 ### Verification, CI and platform boundaries
 
 - `just check`, `just verify` and `just check-diff` (for desktop or shared workspace edits) run test type-checking in the `web` stage and Vitest + Playwright in the `desktop-tests` stage. Pure `crates/`, `apps/desktop/src-tauri/` and Markdown-only edits skip `desktop-tests`.
-- `just check-diff` caches `web` and `desktop-tests` against `apps/desktop/src`, desktop test/build configs, manifests, `scripts/fixtures/`, Node version and browser/CI environment variables (`MACHINA_FIXTURES_BROWSER`, `PLAYWRIGHT_BROWSERS_PATH`, `CI`), including gitignored files.
-- CI runs `just setup` and `just verify` on Node 24 (`ubuntu-24.04`, `windows-2025`, `macos-26`). The CI workflow must install Playwright's Chromium (`just test-desktop-browsers`, plus Linux browser libraries if required) before `just verify` executes `test:e2e`.
+- `just check-diff` caches `web` and `desktop-tests` against `apps/desktop/src`, desktop test/build configs, manifests, `scripts/fixtures/`, Node version and browser/CI environment variables (`MACHINA_FIXTURES_BROWSER`, `PLAYWRIGHT_BROWSERS_PATH`, `LOCALAPPDATA`, `PROGRAMFILES`, `PROGRAMFILES(X86)`, `CI`), including gitignored files.
+- CI runs `just setup`, installs Playwright's Chromium (`playwright install-deps chromium` on Linux, then `just test-desktop-browsers` on all OSes), and runs `just verify` on Node 24 (`ubuntu-24.04`, `windows-2025`, `macos-26`).
 - Native CI runs on Windows, macOS and Linux do not prove the WSL execution path, native WebView2/WebKit rendering, DPI scaling, IME or focus transfer. Verify those behaviors in the native shell (`just smoke-windows` or native Tauri runs).
 
 ### Production bundle isolation

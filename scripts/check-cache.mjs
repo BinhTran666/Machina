@@ -107,6 +107,9 @@ export function computeWorkspaceHash(stage, root = process.cwd(), env = process.
   if (stage === "desktop-tests") {
     hash.update(`env:MACHINA_FIXTURES_BROWSER:${env.MACHINA_FIXTURES_BROWSER ?? ""}\0`);
     hash.update(`env:PLAYWRIGHT_BROWSERS_PATH:${env.PLAYWRIGHT_BROWSERS_PATH ?? ""}\0`);
+    hash.update(`env:LOCALAPPDATA:${env.LOCALAPPDATA ?? ""}\0`);
+    hash.update(`env:PROGRAMFILES:${env.PROGRAMFILES ?? ""}\0`);
+    hash.update(`env:PROGRAMFILES(X86):${env["PROGRAMFILES(X86)"] ?? ""}\0`);
     hash.update(`env:CI:${env.CI ?? ""}\0`);
   }
   const head = execFileSync("git", ["rev-parse", "HEAD"], {
