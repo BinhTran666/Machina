@@ -230,3 +230,52 @@ test("resolveEffectivePaneWidths maintains CENTER_MIN_WIDTH across shrink, resto
   assert.equal(narrow.inspectorWidth, 0);
   assert.equal(narrow.centerWidth, 390);
 });
+
+test("resizing compressed panes normalizes the opposing effective width without backward jumps", async () => {
+  const mod = await loadLayoutModel();
+  const initial = mod.createInitialLayoutState();
+  const navMax = mod.resizeNavigatorBy(initial, 400, 1166);
+  const bothMax = mod.resizeInspectorBy(navMax, 400, 1166);
+
+  const compressed = mod.resolveEffectivePaneWidths(bothMax, 970, 42);
+  assert.equal(compressed.navigatorWidth, 306);
+  assert.equal(compressed.inspectorWidth, 321);
+
+  const navWidened = mod.resizeNavigatorBy(bothMax, 16, 970, 42);
+  assert.equal(navWidened.navigatorWidth, 307);
+  assert.equal(navWidened.inspectorWidth, 321);
+  assert.equal(
+    mod.resolveEffectivePaneWidths(navWidened, 970, 42).navigatorWidth,
+    navWidened.navigatorWidth,
+  );
+  assert.ok(
+    mod.resolveEffectivePaneWidths(navWidened, 970, 42).centerWidth >= mod.CENTER_MIN_WIDTH,
+  );
+
+  const navNarrowed = mod.resizeNavigatorBy(bothMax, -16, 970, 42);
+  assert.equal(navNarrowed.navigatorWidth, 290);
+  assert.equal(navNarrowed.inspectorWidth, 321);
+  assert.equal(
+    mod.resolveEffectivePaneWidths(navNarrowed, 970, 42).navigatorWidth,
+    navNarrowed.navigatorWidth,
+  );
+
+  const inspWidened = mod.resizeInspectorBy(bothMax, 16, 970, 42);
+  assert.equal(inspWidened.navigatorWidth, 306);
+  assert.equal(inspWidened.inspectorWidth, 322);
+  assert.equal(
+    mod.resolveEffectivePaneWidths(inspWidened, 970, 42).inspectorWidth,
+    inspWidened.inspectorWidth,
+  );
+  assert.ok(
+    mod.resolveEffectivePaneWidths(inspWidened, 970, 42).centerWidth >= mod.CENTER_MIN_WIDTH,
+  );
+
+  const inspNarrowed = mod.resizeInspectorBy(bothMax, -16, 970, 42);
+  assert.equal(inspNarrowed.navigatorWidth, 306);
+  assert.equal(inspNarrowed.inspectorWidth, 305);
+  assert.equal(
+    mod.resolveEffectivePaneWidths(inspNarrowed, 970, 42).inspectorWidth,
+    inspNarrowed.inspectorWidth,
+  );
+});

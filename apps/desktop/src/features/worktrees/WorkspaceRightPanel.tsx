@@ -1,5 +1,5 @@
 import { FileText, GitBranch, LayoutGrid, ListChecks, PanelRight, X } from "lucide-react";
-import type { KeyboardEvent } from "react";
+import { type KeyboardEvent, useId } from "react";
 import { cn } from "../../design-system/cn";
 import { modKeyLabel } from "../../design-system/platform-keys";
 import { Button } from "../../design-system/primitives";
@@ -39,6 +39,7 @@ export function WorkspaceRightPanel({
   onClose,
   className,
 }: WorkspaceRightPanelProps) {
+  const baseId = useId();
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, current: RightPanelView) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     event.preventDefault();
@@ -68,10 +69,12 @@ export function WorkspaceRightPanel({
             return (
               <button
                 key={id}
+                id={view ? `${baseId}-tab-${view}` : undefined}
                 type="button"
                 role="tab"
                 data-panel-view={view ?? undefined}
                 aria-selected={isSelected}
+                aria-controls={view ? `${baseId}-panel-${view}` : undefined}
                 aria-label={label}
                 title={label}
                 disabled={view === null}
@@ -119,11 +122,18 @@ export function WorkspaceRightPanel({
         </div>
       </div>
 
-      {activeView === "source-control" ? (
-        <SourceControlPanel {...shared} />
-      ) : (
-        <WorkspaceInspector {...shared} density={density} hideHeader />
-      )}
+      <div
+        role="tabpanel"
+        id={`${baseId}-panel-${activeView}`}
+        aria-labelledby={`${baseId}-tab-${activeView}`}
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        {activeView === "source-control" ? (
+          <SourceControlPanel {...shared} />
+        ) : (
+          <WorkspaceInspector {...shared} density={density} hideHeader />
+        )}
+      </div>
     </div>
   );
 }

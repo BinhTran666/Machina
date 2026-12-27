@@ -73,6 +73,18 @@ export function WorktreeNavigator({
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [focusedToken, setFocusedToken] = useState<string | null>(null);
+  const [collapsedWorktreeIds, setCollapsedWorktreeIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const handleToggleWorktreeAgents = (worktreeId: string) => {
+    setCollapsedWorktreeIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(worktreeId)) next.delete(worktreeId);
+      else next.add(worktreeId);
+      return next;
+    });
+  };
 
   const assignFilterInputRef = (node: HTMLInputElement | null) => {
     localInputRef.current = node;
@@ -88,7 +100,29 @@ export function WorktreeNavigator({
 
   const runningSessionCount = useMemo(() => countRunningSessions(catalog), [catalog]);
 
-  const visibleKeys = filterResult?.visibleKeys ?? [];
+  const activeWorktreeId = useMemo(() => {
+    if (catalog.kind !== "ready" || selection === null) return null;
+    for (const repo of catalog.repositories) {
+      for (const worktree of repo.worktrees) {
+        if (
+          worktree.sessions.some((session) =>
+            sessionKeyEquals(selection, { worktreeId: worktree.id, sessionId: session.id }),
+          )
+        ) {
+          return worktree.id;
+        }
+      }
+    }
+    return null;
+  }, [catalog, selection]);
+
+  const visibleKeys = useMemo(() => {
+    if (!filterResult) return [];
+    if (filterResult.isFiltered) return filterResult.visibleKeys;
+    return filterResult.visibleKeys.filter(
+      (key) => !(key.worktreeId === activeWorktreeId && collapsedWorktreeIds.has(key.worktreeId)),
+    );
+  }, [filterResult, activeWorktreeId, collapsedWorktreeIds]);
   const firstVisibleKey = visibleKeys[0] ?? null;
   const focusedKeyInVisible =
     focusedToken !== null
@@ -301,11 +335,13 @@ export function WorktreeNavigator({
                 hosts={catalog.hosts}
                 selection={selection}
                 isCollapsed={collapsedRepoIds.has(repository.id)}
+                collapsedWorktreeIds={collapsedWorktreeIds}
                 isCompact={isCompact}
                 isFiltered={filterResult.isFiltered}
                 tabStopToken={tabStopToken}
                 rowRefs={rowRefs}
                 onToggleRepo={onToggleRepo}
+                onToggleWorktreeAgents={handleToggleWorktreeAgents}
                 onSelectSession={onSelectSession}
                 onFocusToken={setFocusedToken}
                 onRowKeyDown={handleRowKeyDown}

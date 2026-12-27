@@ -349,25 +349,34 @@ test("workbench interactive browser suite", async (t) => {
               );
               assert.match(truncation.title ?? "", /exponential-backoff/);
 
+              // Force short viewport height so both center and navigator genuinely overflow.
+              await page.evaluate(() => {
+                const frame = document.getElementById("component-fixture-frame");
+                const stage = frame?.firstElementChild;
+                if (stage instanceof HTMLElement) {
+                  stage.classList.remove("h-[640px]");
+                  stage.style.height = "360px";
+                }
+              });
+
               // Independent scrolling between center and navigator
               const scrollResult = await page.evaluate(() => {
                 const center = document.querySelector('[data-slot="workbench-center-scroll"]');
                 const nav = document.querySelector(
                   '[data-slot="workbench-navigator-pane"] [data-slot="worktree-navigator-list"]',
                 );
-                const navAny =
-                  nav ??
-                  document.querySelector('[data-slot="workbench-navigator-pane"] .overflow-y-auto');
-                if (!center || !navAny) return null;
-                center.scrollTop = 180;
+                if (!center || !nav) return null;
+                const centerMax = center.scrollHeight - center.clientHeight;
+                const navMax = nav.scrollHeight - nav.clientHeight;
+                center.scrollTop = 120;
                 const centerAfter = center.scrollTop;
-                const navAfterCenter = navAny.scrollTop;
-                navAny.scrollTop = 80;
-                const navAfter = navAny.scrollTop;
+                const navAfterCenter = nav.scrollTop;
+                nav.scrollTop = 80;
+                const navAfter = nav.scrollTop;
                 const centerAfterNav = center.scrollTop;
                 return {
-                  centerMax: center.scrollHeight - center.clientHeight,
-                  navMax: navAny.scrollHeight - navAny.clientHeight,
+                  centerMax,
+                  navMax,
                   centerAfter,
                   navAfterCenter,
                   navAfter,
@@ -375,7 +384,16 @@ test("workbench interactive browser suite", async (t) => {
                 };
               });
               assert.ok(scrollResult, "Expected scrollable center and navigator regions");
-              assert.ok(scrollResult.centerMax > 0, "Expected center pane to be scrollable");
+              assert.ok(scrollResult.centerMax > 0, "Expected center pane to overflow vertically");
+              assert.ok(scrollResult.navMax > 0, "Expected navigator pane to overflow vertically");
+              assert.ok(
+                scrollResult.centerAfter > 0,
+                `Expected center pane to scroll, got scrollTop=${scrollResult.centerAfter}`,
+              );
+              assert.ok(
+                scrollResult.navAfter > 0,
+                `Expected navigator pane to scroll, got scrollTop=${scrollResult.navAfter}`,
+              );
               assert.equal(scrollResult.navAfterCenter, 0);
               assert.equal(scrollResult.centerAfterNav, scrollResult.centerAfter);
             }

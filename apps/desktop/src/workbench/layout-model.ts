@@ -220,7 +220,6 @@ export function resolveEffectivePaneWidths(
   };
 }
 
-/** Adjusts navigator width by `deltaPx` from its effective visible width. */
 export function resizeNavigatorBy(
   state: WorkbenchLayoutState,
   deltaPx: number,
@@ -231,16 +230,19 @@ export function resizeNavigatorBy(
   const tier = resolveViewportTier(safeContainer);
   const available = computeAvailable(safeContainer, chromeWidth);
   const effective = resolveEffectivePaneWidths(state, safeContainer, chromeWidth);
+  const inspDocked = tier === "wide" && !state.inspectorCollapsed;
   const base =
     tier !== "narrow" && !state.navigatorCollapsed
       ? effective.navigatorWidth
       : state.navigatorWidth;
-  const opposing = tier === "wide" && !state.inspectorCollapsed ? effective.inspectorWidth : 0;
+  const opposing = inspDocked ? effective.inspectorWidth : 0;
   const navigatorWidth = clampNavigatorWidth(base + deltaPx, available, opposing);
-  return navigatorWidth === state.navigatorWidth ? state : { ...state, navigatorWidth };
+  const inspectorWidth = inspDocked ? effective.inspectorWidth : state.inspectorWidth;
+  return navigatorWidth === state.navigatorWidth && inspectorWidth === state.inspectorWidth
+    ? state
+    : { ...state, navigatorWidth, inspectorWidth };
 }
 
-/** Adjusts inspector width by `deltaPx` (dragging left passes positive delta). */
 export function resizeInspectorBy(
   state: WorkbenchLayoutState,
   deltaPx: number,
@@ -251,11 +253,15 @@ export function resizeInspectorBy(
   const tier = resolveViewportTier(safeContainer);
   const available = computeAvailable(safeContainer, chromeWidth);
   const effective = resolveEffectivePaneWidths(state, safeContainer, chromeWidth);
+  const navDocked = tier !== "narrow" && !state.navigatorCollapsed;
   const base =
     tier === "wide" && !state.inspectorCollapsed ? effective.inspectorWidth : state.inspectorWidth;
-  const opposing = tier !== "narrow" && !state.navigatorCollapsed ? effective.navigatorWidth : 0;
+  const opposing = navDocked ? effective.navigatorWidth : 0;
   const inspectorWidth = clampInspectorWidth(base + deltaPx, available, opposing);
-  return inspectorWidth === state.inspectorWidth ? state : { ...state, inspectorWidth };
+  const navigatorWidth = navDocked ? effective.navigatorWidth : state.navigatorWidth;
+  return inspectorWidth === state.inspectorWidth && navigatorWidth === state.navigatorWidth
+    ? state
+    : { ...state, navigatorWidth, inspectorWidth };
 }
 
 export function toggleNavigatorPane(

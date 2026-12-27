@@ -63,6 +63,7 @@ export function useWorkbenchShortcuts({
         (isModKeyPressed(event) && event.key.toLowerCase() === "f") ||
         (event.key === "/" && !isEditableElement(target))
       ) {
+        if (layout.overlayInspectorOpen) return;
         event.preventDefault();
         if (isNarrow && !layout.narrowNavigatorOpen) {
           pendingFilterFocusRef.current = true;

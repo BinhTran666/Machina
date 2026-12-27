@@ -131,7 +131,7 @@ export function OverlayDrawer({
     const dialog = dialogRef.current;
     if (!dialog) return;
     const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-      (el) => el.getClientRects().length > 0,
+      (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
     );
     if (focusable.length === 0) {
       event.preventDefault();

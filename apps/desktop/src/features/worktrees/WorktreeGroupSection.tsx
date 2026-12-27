@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, GitBranch, GitPullRequest, Home } from "lucide-react";
-import { type KeyboardEvent, type RefObject, useState } from "react";
+import type { KeyboardEvent, RefObject } from "react";
 import { cn } from "../../design-system/cn";
 import { TruncatedLabel } from "../../design-system/primitives";
 import {
@@ -44,8 +44,10 @@ type WorktreeCardProps = {
   selection: SessionKey | null;
   isCompact: boolean;
   isFiltered: boolean;
+  isAgentsCollapsed: boolean;
   tabStopToken: string | null;
   rowRefs: RefObject<Map<string, HTMLButtonElement>>;
+  onToggleWorktreeAgents: (worktreeId: string) => void;
   onSelectSession: (key: SessionKey) => void;
   onFocusToken: (token: string) => void;
   onRowKeyDown: (event: KeyboardEvent<HTMLButtonElement>, currentKey: SessionKey) => void;
@@ -57,13 +59,14 @@ function WorktreeCard({
   selection,
   isCompact,
   isFiltered,
+  isAgentsCollapsed,
   tabStopToken,
   rowRefs,
+  onToggleWorktreeAgents,
   onSelectSession,
   onFocusToken,
   onRowKeyDown,
 }: WorktreeCardProps) {
-  const [agentsExpanded, setAgentsExpanded] = useState(true);
   const hasDivergence = worktree.ahead > 0 || worktree.behind > 0;
   const isHostIssue = !host || host.connection.kind !== "connected";
   const showBranchSubtitle = worktree.branch !== worktree.name;
@@ -73,7 +76,7 @@ function WorktreeCard({
     worktree.sessions.some((session) =>
       sessionKeyEquals(selection, { worktreeId: worktree.id, sessionId: session.id }),
     );
-  const showSessions = !isCardActive || isFiltered || agentsExpanded;
+  const showSessions = !isCardActive || isFiltered || !isAgentsCollapsed;
 
   return (
     <div
@@ -132,9 +135,18 @@ function WorktreeCard({
       {isCardActive && (
         <button
           type="button"
+          disabled={isFiltered}
           aria-expanded={showSessions}
-          onClick={() => setAgentsExpanded((prev) => !prev)}
-          className="mt-1 flex h-6 w-full cursor-pointer items-center gap-1 rounded-sm px-1 text-left text-xs text-fg-muted transition-colors hover:bg-sidebar-worktree-accent hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-inset"
+          title={isFiltered ? "Expanded while filter is active" : undefined}
+          onClick={() => {
+            if (!isFiltered) onToggleWorktreeAgents(worktree.id);
+          }}
+          className={cn(
+            "mt-1 flex h-6 w-full items-center gap-1 rounded-sm px-1 text-left text-xs text-fg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-inset",
+            isFiltered
+              ? "cursor-not-allowed opacity-70"
+              : "cursor-pointer hover:bg-sidebar-worktree-accent hover:text-fg",
+          )}
         >
           <span>{agentCountLabel(worktree.sessions.length)}</span>
           {showSessions ? (
@@ -223,11 +235,13 @@ export type WorktreeGroupSectionProps = {
   hosts: Readonly<Record<string, ExecutionHost>>;
   selection: SessionKey | null;
   isCollapsed: boolean;
+  collapsedWorktreeIds?: ReadonlySet<string>;
   isCompact: boolean;
   isFiltered?: boolean;
   tabStopToken: string | null;
   rowRefs: RefObject<Map<string, HTMLButtonElement>>;
   onToggleRepo: (repoId: string) => void;
+  onToggleWorktreeAgents?: (worktreeId: string) => void;
   onSelectSession: (key: SessionKey) => void;
   onFocusToken: (token: string) => void;
   onRowKeyDown: (event: KeyboardEvent<HTMLButtonElement>, currentKey: SessionKey) => void;
@@ -239,11 +253,13 @@ export function WorktreeGroupSection({
   hosts,
   selection,
   isCollapsed,
+  collapsedWorktreeIds,
   isCompact,
   isFiltered = false,
   tabStopToken,
   rowRefs,
   onToggleRepo,
+  onToggleWorktreeAgents,
   onSelectSession,
   onFocusToken,
   onRowKeyDown,
@@ -284,8 +300,10 @@ export function WorktreeGroupSection({
               selection={selection}
               isCompact={isCompact}
               isFiltered={isFiltered}
+              isAgentsCollapsed={collapsedWorktreeIds?.has(worktree.id) ?? false}
               tabStopToken={tabStopToken}
               rowRefs={rowRefs}
+              onToggleWorktreeAgents={(worktreeId) => onToggleWorktreeAgents?.(worktreeId)}
               onSelectSession={onSelectSession}
               onFocusToken={onFocusToken}
               onRowKeyDown={onRowKeyDown}

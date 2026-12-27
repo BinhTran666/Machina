@@ -35,7 +35,8 @@ export function InteractiveWorkbenchDemo({
   className?: string;
   initialDensity?: WorkbenchDensity;
 }) {
-  const [catalog, setCatalog] = useState<WorktreeCatalogState>(() => createDemoCatalog());
+  const [baseCatalog, setBaseCatalog] = useState<WorktreeCatalogState>(() => createDemoCatalog());
+  const [isSimulatingLoading, setIsSimulatingLoading] = useState(false);
   const [selection, setSelection] = useState<SessionKey | null>(INITIAL_SELECTION);
   const [filterQuery, setFilterQuery] = useState("");
   const [collapsedRepoIds, setCollapsedRepoIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -44,11 +45,20 @@ export function InteractiveWorkbenchDemo({
   const [orderMode, setOrderMode] = useState<"default" | "reverse">("default");
   const [switchHistory, setSwitchHistory] = useState<readonly string[]>(() => ["oak/main"]);
   const [raceNotice, setRaceNotice] = useState<string | null>(null);
-  const [lastCatalogBeforeLoading, setLastCatalogBeforeLoading] =
-    useState<WorktreeCatalogState | null>(null);
+
+  const catalog = isSimulatingLoading
+    ? createLoadingCatalog("Syncing worktrees from execution hosts…")
+    : baseCatalog;
 
   const guardRef = useRef(createSelectionRequestGuard());
+  const hostRetryGenRef = useRef<Map<string, number>>(new Map());
   const timersRef = useRef<number[]>([]);
+
+  const bumpHostRetryGen = useCallback((hostId: string): number => {
+    const next = (hostRetryGenRef.current.get(hostId) ?? 0) + 1;
+    hostRetryGenRef.current.set(hostId, next);
+    return next;
+  }, []);
 
   const clearPendingTimers = useCallback(() => {
     for (const timer of timersRef.current) window.clearTimeout(timer);
@@ -85,7 +95,7 @@ export function InteractiveWorkbenchDemo({
   const handleReorder = () => {
     const nextOrder = orderMode === "default" ? "reverse" : "default";
     setOrderMode(nextOrder);
-    setCatalog((prev) => {
+    setBaseCatalog((prev) => {
       if (prev.kind !== "ready") return prev;
       if (nextOrder === "reverse") {
         return {
@@ -114,7 +124,8 @@ export function InteractiveWorkbenchDemo({
     catalog.hosts["host-wsl"] !== undefined;
 
   const handleTogglePineLoss = () => {
-    setCatalog((prev) => {
+    bumpHostRetryGen("host-wsl");
+    setBaseCatalog((prev) => {
       if (prev.kind !== "ready") return prev;
       if (prev.hosts["host-wsl"]?.connection.kind === "connected") {
         return withHostConnection(prev, "host-wsl", {
@@ -130,36 +141,35 @@ export function InteractiveWorkbenchDemo({
     });
   };
 
-  const handleRetryHost = useCallback((hostId: string) => {
-    setCatalog((prev) => {
-      if (prev.kind !== "ready") return prev;
-      return withHostConnection(prev, hostId, { kind: "reconnecting", attempt: 1 });
-    });
-    const timer = window.setTimeout(() => {
-      setCatalog((prev) => {
+  const handleRetryHost = useCallback(
+    (hostId: string) => {
+      const retryGen = bumpHostRetryGen(hostId);
+      setBaseCatalog((prev) => {
         if (prev.kind !== "ready") return prev;
-        return withHostConnection(prev, hostId, { kind: "connected", latencyMs: 18 });
+        return withHostConnection(prev, hostId, { kind: "reconnecting", attempt: 1 });
       });
-    }, 280);
-    timersRef.current.push(timer);
-  }, []);
+      const timer = window.setTimeout(() => {
+        if (hostRetryGenRef.current.get(hostId) !== retryGen) return;
+        setBaseCatalog((prev) => {
+          if (prev.kind !== "ready") return prev;
+          return withHostConnection(prev, hostId, { kind: "connected", latencyMs: 18 });
+        });
+      }, 280);
+      timersRef.current.push(timer);
+    },
+    [bumpHostRetryGen],
+  );
 
   const handleToggleLoading = () => {
-    if (catalog.kind === "loading") {
-      setCatalog(lastCatalogBeforeLoading ?? createDemoCatalog());
-      setLastCatalogBeforeLoading(null);
-      return;
-    }
-    setLastCatalogBeforeLoading(catalog);
-    setCatalog(createLoadingCatalog("Syncing worktrees from execution hosts…"));
+    setIsSimulatingLoading((prev) => !prev);
   };
 
   const handleRemoveActive = () => {
     if (catalog.kind !== "ready" || selection === null) return;
-    const nextCatalog = withoutWorktree(catalog, selection.worktreeId);
+    const nextCatalog = withoutWorktree(baseCatalog, selection.worktreeId);
     const nextSelection = reconcileSelectionAfterCatalogChange(nextCatalog, selection);
     if (nextSelection === null) guardRef.current.begin(null);
-    setCatalog(nextCatalog);
+    setBaseCatalog(nextCatalog);
     setSelection(nextSelection);
   };
 
@@ -183,8 +193,10 @@ export function InteractiveWorkbenchDemo({
 
   const handleReset = () => {
     clearPendingTimers();
+    hostRetryGenRef.current.clear();
     guardRef.current = createSelectionRequestGuard();
-    setCatalog(createDemoCatalog());
+    setBaseCatalog(createDemoCatalog());
+    setIsSimulatingLoading(false);
     setSelection(INITIAL_SELECTION);
     setFilterQuery("");
     setCollapsedRepoIds(new Set());
@@ -192,7 +204,6 @@ export function InteractiveWorkbenchDemo({
     setOrderMode("default");
     setSwitchHistory(["oak/main"]);
     setRaceNotice(null);
-    setLastCatalogBeforeLoading(null);
     setThemeOverride(null);
   };
 
