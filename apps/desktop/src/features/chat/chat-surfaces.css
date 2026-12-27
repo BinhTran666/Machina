@@ -1,0 +1,42 @@
+/* Semantic surface fallbacks for standalone builds until shared tokens expose
+   --chat-canvas and --chat-composer. Contains zero raw hex palettes. */
+
+.chat-canvas-surface {
+  background-color: var(--chat-canvas, var(--canvas));
+}
+
+.chat-composer-surface {
+  background-color: var(--chat-composer, var(--editor-surface, var(--surface)));
+}
+
+.chat-composer-card {
+  background-color: var(--chat-composer, var(--editor-surface, var(--surface)));
+  border: 1px solid var(--line-input, var(--line-subtle));
+  border-radius: 20px;
+}
+
+.chat-user-bubble {
+  background-color: var(--chat-composer, var(--editor-surface, var(--surface)));
+  border: 1px solid var(--line-input, var(--line-subtle));
+  border-radius: 16px;
+}
+
+.chat-prose-body {
+  color: color-mix(in srgb, var(--fg) 78%, var(--fg-muted));
+}
+
+[data-theme="high-contrast"] .chat-prose-body {
+  color: var(--fg);
+}
+
+.chat-composer-fade {
+  background: linear-gradient(
+    to top,
+    var(--chat-composer, var(--editor-surface, var(--surface))) 25%,
+    transparent
+  );
+}
+
+.chat-code-fade {
+  background: linear-gradient(to left, var(--chat-canvas, var(--canvas)), transparent);
+}
