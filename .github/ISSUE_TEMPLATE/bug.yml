@@ -1,6 +1,6 @@
 name: Bug report
 description: Report an observable failure with a minimal reproduction.
-labels: ["state:inbox", "type:bug"]
+labels: ["state:backlog", "type:bug"]
 body:
   - type: markdown
     attributes:

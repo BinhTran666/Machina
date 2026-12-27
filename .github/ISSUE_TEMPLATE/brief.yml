@@ -1,6 +1,6 @@
 name: Agent-ready implementation brief
 description: Maintainer/agent specification for one independently verifiable slice.
-labels: ["state:inbox"]
+labels: ["state:backlog"]
 body:
   - type: markdown
     attributes:

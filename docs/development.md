@@ -24,6 +24,7 @@
 | `just spec-check <N\|file>` | Validate an implementation brief's sections, paths, AC IDs and blockers |
 | `just decisions` | Show open issues waiting on an owner decision |
 | `just review 42` | Inspect PR checks and acceptance-criterion coverage for an issue |
+| `just pr-reviews 42` | List all unresolved conversation IDs and show sanitized current CodeRabbit findings for an allowlisted PR |
 | `just tracker-sync` | Dry-run `.github/tracker-config.json` label and milestone sync (pass `--apply` to write) |
 
 Use Node 24 with Corepack or a compatible local Node 20.19+ installation. Use an up-to-date Corepack. On Windows install the MSVC toolchain and WebView2. Install cargo-deny separately with `cargo install cargo-deny --version 0.22.3 --locked` to run the audit locally.

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 export const VALID_THEMES = ["dark", "light", "high-contrast"];
@@ -105,12 +105,37 @@ export function compareShotPath(outDir, id, theme) {
   return path.join(outDir, `${slug}.${safeTheme}.compare.png`);
 }
 
+export function assertSafeLocalReferencePath(rawPath, { checkAds = true } = {}) {
+  if (typeof rawPath !== "string" || rawPath.length === 0) {
+    throw new Error("Reference path must be a non-empty string.");
+  }
+  // Reject Windows UNC paths and device namespaces lexically before any filesystem syscall
+  // so Windows cannot initiate outbound SMB authentication.
+  if (/^[\\/]{2}/.test(rawPath)) {
+    throw new Error(`Refusing UNC or device path: "${rawPath}".`);
+  }
+  if (checkAds) {
+    // Reject NTFS Alternate Data Streams (any colon after an optional drive-letter prefix).
+    const withoutDrive = rawPath.replace(/^[A-Za-z]:/, "");
+    if (withoutDrive.includes(":")) {
+      throw new Error(`Refusing path with alternate data stream colon: "${rawPath}".`);
+    }
+  }
+}
+
+function normalizeForCompare(resolvedPath) {
+  return process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
+}
+
 function isInsideAnyRoot(filePath, roots) {
-  const resolvedFile = realpathSync(filePath);
+  const realNative = realpathSync.native ?? realpathSync;
+  const resolvedFile = realNative(filePath);
+  if (!statSync(resolvedFile).isFile()) return false;
+  const normalizedFile = normalizeForCompare(resolvedFile);
   for (const root of roots) {
     if (!existsSync(root)) continue;
-    const resolvedRoot = realpathSync(root);
-    const rel = path.relative(resolvedRoot, resolvedFile);
+    const normalizedRoot = normalizeForCompare(realNative(root));
+    const rel = path.relative(normalizedRoot, normalizedFile);
     if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) return true;
   }
   return false;
@@ -122,11 +147,10 @@ export function resolveReferencePng(
   refsDirs = DEFAULT_REFS_DIRS,
   { restrictToRefs = false } = {},
 ) {
-  if (typeof refArg !== "string" || refArg.length === 0) {
-    throw new Error("Reference PNG path or fixture id is required.");
-  }
-  const direct = path.resolve(refArg);
-  if (refArg.toLowerCase().endsWith(".png")) {
+  const isPngPath = typeof refArg === "string" && refArg.toLowerCase().endsWith(".png");
+  assertSafeLocalReferencePath(refArg, { checkAds: isPngPath });
+  if (isPngPath) {
+    const direct = path.resolve(refArg);
     if (!existsSync(direct)) {
       throw new Error(`Reference PNG not found: ${direct}`);
     }
@@ -134,6 +158,9 @@ export function resolveReferencePng(
       throw new Error(
         `Reference PNG must live inside an allowed fixture reference directory: ${refArg}`,
       );
+    }
+    if (!statSync(direct).isFile()) {
+      throw new Error(`Reference PNG is not a regular file: ${refArg}`);
     }
     return direct;
   }
@@ -153,7 +180,7 @@ export function resolveReferencePng(
   }
   const hit = candidates.find((candidate) => {
     if (!existsSync(candidate)) return false;
-    return !restrictToRefs || isInsideAnyRoot(candidate, refsDirs);
+    return restrictToRefs ? isInsideAnyRoot(candidate, refsDirs) : statSync(candidate).isFile();
   });
   if (!hit) {
     throw new Error(

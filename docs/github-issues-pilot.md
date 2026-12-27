@@ -65,11 +65,11 @@ The readiness check can validate fields, unique AC IDs, real paths at the checke
 
 ## 4. Triage and progress
 
-Use one workflow label for each open implementation issue. Treat a missing label as inbox. Keep classification, priority and milestone separate. Add a priority label only if it changes ordering.
+Use one workflow label for each open implementation issue. Treat a missing label as backlog. An allowlisted maintainer creates a linked brief for an external report before dispatch. Moving the original report alone does not grant access. Keep classification, priority and milestone separate. Add a priority label only if it changes ordering.
 
 | State | Meaning and next action |
 | --- | --- |
-| `state:inbox` | Agent checks the report, current code and existing issues. |
+| `state:backlog` | Initial untriaged state (legacy `state:inbox` and unlabeled issues are treated identically). Blocked from coding-agent reads until a maintainer reviews and moves it to a vetted state. |
 | `state:waiting` | Name the missing dependency, reporter input or host evidence and the event that resumes work. Prefer the native blocker relationship when another issue owns it. |
 | `state:decision` | One owner choice is required. Give options, recommendation, trade-off and affected issues in one message. |
 | `state:ready` | Brief passes review and all prerequisites are satisfied. |

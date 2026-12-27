@@ -18,7 +18,7 @@ const commands = {
   ],
   policy: [
     "node scripts/skills.mjs --check",
-    "node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs scripts/fixtures/fixtures.test.mjs",
+    "node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/github-trust.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs scripts/untrusted-github.test.mjs scripts/fixtures/fixtures.test.mjs",
     "node scripts/check-workspace-invariants.mjs",
     "node scripts/bindings.mjs --check",
   ],

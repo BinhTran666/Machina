@@ -18,3 +18,4 @@ The [skill manifest](.agents/skills.lock.json) records source repositories, exac
 | microsoft/skills | MIT, Microsoft Corporation. Additional UI design credits are retained in the skill metadata. |
 | full-stack-skills/tauri-skills | Apache-2.0, original LICENSE.txt in each skill |
 | pierrecomputer/pierre | Apache-2.0, Pierre Computer Company |
+| coderabbitai/skills | MIT, CodeRabbit AI |

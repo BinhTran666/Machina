@@ -1,6 +1,6 @@
 name: Feature or engineering proposal
 description: Propose a product outcome or engineering change for triage and specification.
-labels: ["state:inbox", "type:feature"]
+labels: ["state:backlog", "type:feature"]
 body:
   - type: textarea
     id: outcome
