@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "../test-support/fixture-page";
+import { expect, test } from "../../support/fixture-page";
 
 type ActiveSnapshot = {
   readonly rowWorktree: string | null;

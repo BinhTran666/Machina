@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createChatStore, reduceChatStore, selectSessionState } from "./conversation-reducer";
+import {
+  createChatStore,
+  reduceChatStore,
+  selectSessionState,
+} from "../../../../src/features/chat/conversation-reducer";
 import type {
   AgentEvent,
   AssistantTurnEntry,
@@ -8,18 +12,21 @@ import type {
   PermissionRequest,
   SessionPhase,
   ToolCallRecord,
-} from "./conversation-types";
-import { createInitialDemoSessions, DEMO_SESSIONS } from "./demo-seed";
-import { classifyComposerKeyDown, isBlankMessage } from "./keyboard-submission";
-import type { ComposerKeyInput } from "./keyboard-submission";
-import { parseMarkdownBlocks } from "./markdown-blocks";
-import type { InlineSegment, MarkdownBlock } from "./markdown-blocks";
-import type { ChatSessionRef } from "./session-identity";
+} from "../../../../src/features/chat/conversation-types";
+import { createInitialDemoSessions, DEMO_SESSIONS } from "../../../../src/features/chat/demo-seed";
+import {
+  classifyComposerKeyDown,
+  isBlankMessage,
+} from "../../../../src/features/chat/keyboard-submission";
+import type { ComposerKeyInput } from "../../../../src/features/chat/keyboard-submission";
+import { parseMarkdownBlocks } from "../../../../src/features/chat/markdown-blocks";
+import type { InlineSegment, MarkdownBlock } from "../../../../src/features/chat/markdown-blocks";
+import type { ChatSessionRef } from "../../../../src/features/chat/session-identity";
 import {
   createLateChunkEvent,
   createSimulatedAgentDriver,
   planSimulatedTurn,
-} from "./simulated-agent";
+} from "../../../../src/features/chat/simulated-agent";
 
 const OAK_MAIN: ChatSessionRef = { worktreeId: "oak", sessionId: "main" };
 const OAK_REVIEW: ChatSessionRef = { worktreeId: "oak", sessionId: "review" };
