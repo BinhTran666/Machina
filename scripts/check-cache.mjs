@@ -80,17 +80,22 @@ const DESKTOP_INPUT_FILES = [
 
 function extraInputsForStage(stage, root) {
   if (stage === "policy") {
-    return collectFilesRecursively(path.join(root, "apps/desktop/src"), root);
+    return [
+      ...collectFilesRecursively(path.join(root, "apps/desktop/src"), root),
+      ...collectFilesRecursively(path.join(root, "apps/desktop/tests"), root),
+    ];
   }
   if (stage === "web") {
     return [
       ...collectFilesRecursively(path.join(root, "apps/desktop/src"), root),
+      ...collectFilesRecursively(path.join(root, "apps/desktop/tests"), root),
       ...DESKTOP_INPUT_FILES,
     ];
   }
   if (stage === "desktop-tests") {
     return [
       ...collectFilesRecursively(path.join(root, "apps/desktop/src"), root),
+      ...collectFilesRecursively(path.join(root, "apps/desktop/tests"), root),
       ...collectFilesRecursively(path.join(root, "scripts/fixtures"), root),
       ...DESKTOP_INPUT_FILES,
     ];

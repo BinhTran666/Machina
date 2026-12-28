@@ -79,7 +79,7 @@ function resolveHeadlessLaunchOptions(): LaunchOptions {
 }
 
 export default defineConfig({
-  testDir: "./src",
+  testDir: "./tests/e2e",
   testMatch: /.*\.spec\.tsx?$/,
   testIgnore: ["**/*.test.ts", "**/*.test.tsx", "**/*.fixture.tsx"],
   forbidOnly: Boolean(process.env.CI),

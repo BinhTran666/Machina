@@ -1,5 +1,5 @@
-import { expect, test } from "../../test-support/fixture-page";
-import { stepUntil } from "./chat-stepping.spec-support";
+import { expect, test } from "../../../support/fixture-page";
+import { stepUntil } from "../../../support/chat-stepping";
 
 test.describe("chat recovery, host-loss persistence, and embedded presentation regressions", () => {
   test("ChatSessionProvider preserves oak/main, pine/main, and Oak/main drafts across pine host loss unmount", async ({

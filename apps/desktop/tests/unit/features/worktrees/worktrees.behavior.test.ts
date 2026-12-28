@@ -17,7 +17,7 @@ import {
   withoutWorktree,
   type ResolvedSelection,
   type WorktreeCatalogState,
-} from "./index";
+} from "../../../../src/features/worktrees/index";
 
 type ReadyCatalog = Extract<WorktreeCatalogState, { readonly kind: "ready" }>;
 type ReadySelection = Extract<ResolvedSelection, { readonly kind: "ready" }>;

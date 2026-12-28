@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect } from "../../test-support/fixture-page";
+import { expect } from "./fixture-page";
 
 export async function stepUntil(
   page: Page,
