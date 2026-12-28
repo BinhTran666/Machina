@@ -18,7 +18,9 @@ const commands = {
   ],
   policy: [
     "node scripts/skills.mjs --check",
-    "node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/github-trust.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs scripts/untrusted-github.test.mjs scripts/fixtures/fixtures.test.mjs",
+    "node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/github-trust.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs scripts/untrusted-github.test.mjs scripts/fixtures/fixtures.test.mjs scripts/ci/audit-policy.test.mjs scripts/ci/evaluate-required-gate.test.mjs scripts/ci/install-pinned-tool.test.mjs scripts/ci/quality-guard.test.mjs scripts/ci/resolve-ci-paths.test.mjs scripts/ci/run-verify-ci.test.mjs scripts/ci/secret-scan.test.mjs scripts/ci/verify-semgrep-rules.test.mjs scripts/ci/workflow-policy.test.mjs",
+    "node scripts/ci/workflow-policy.mjs",
+    "node scripts/ci/quality-guard.mjs",
     "node scripts/check-workspace-invariants.mjs",
     "node scripts/bindings.mjs --check",
   ],

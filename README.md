@@ -53,7 +53,7 @@ just test-desktop-browsers
 | `just agent verify` | Runs `just check`, the Clippy unwrap-rejection fixture, and debug builds for the Tauri shell, daemon, and WSL relay. Prints a concise summary and saves the full log under `.local/`. |
 | `just audit` | Runs `cargo deny check` for Rust advisories, sources, bans, and licenses (requires `cargo-deny`). |
 
-[CI](.github/workflows/ci.yml) runs `just verify` with Node 24 and Playwright Chromium on `ubuntu-24.04`, `windows-2025`, and `macos-26`, plus `cargo-deny` on `ubuntu-24.04`. See [testing guidelines](docs/testing.md) and the [development guide](docs/development.md) for browser overrides, caching, and issue-tracker commands.
+[CI](.github/workflows/ci.yml) runs fast Linux policy/lint/unit checks, three-OS `just verify` with Node 24 and Playwright Chromium (`ubuntu-24.04`, `windows-2025`, `macos-26`), `cargo-deny` + `pnpm audit`, and credential-free security scanning (`actionlint`, `zizmor`, `gitleaks`, local Semgrep OSS), aggregated under `CI required` (plus daily cold-cache and advisory checks in [ci-nightly.yml](.github/workflows/ci-nightly.yml)). See the [CI guide](docs/ci.md), [testing guidelines](docs/testing.md), and [development guide](docs/development.md) for job maps, browser overrides, caching, and security policies.
 
 ## Where to work
 
@@ -70,7 +70,7 @@ just test-desktop-browsers
 | Shared contract & generated bindings | [Rust definitions](crates/machina-ipc-protocol/src/lib.rs) and [bindings.ts](apps/desktop/src/bindings/bindings.ts) | `cargo test -p machina-ipc-protocol` and `just check-codegen` |
 | Daemon & WSL relay | [daemon](apps/daemon/src/main.rs) and [relay](apps/wsl-relay/src/main.rs) | `cargo run -p machina-daemon -- --version` |
 | Planned Rust crates | [crate ownership](docs/architecture.md) | `cargo test -p <package>` once the package has tests |
-| Guardrails & task runner | [boundaries.mjs](scripts/boundaries.mjs), [boundaries.test.mjs](scripts/boundaries.test.mjs), and [tasks.mjs](scripts/tasks.mjs) | `node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs` |
+| Guardrails, CI & task runner | [ci.yml](.github/workflows/ci.yml), [CI guide](docs/ci.md), [boundaries.mjs](scripts/boundaries.mjs), [tasks.mjs](scripts/tasks.mjs), and [scripts/ci/](scripts/ci/) | `just check-diff` and `node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/ci/workflow-policy.test.mjs` |
 | Workflows, skills & decisions | [development guide](docs/development.md), [GitHub Issues workflow](docs/github-issues-pilot.md), [untrusted input policy](docs/github-untrusted-input.md), [skill catalog](docs/skills.md), and [ADRs](docs/decisions/README.md) | `just skills-check` and `just agent check-diff` |
 
 ## Release targets

@@ -1,0 +1,12 @@
+# Semgrep rule test fixtures (verified via scripts/ci/verify-semgrep-rules.mjs)
+.semgrep/tests/
+
+# Build outputs, dependencies, and local artifacts
+node_modules/
+target/
+apps/desktop/dist/
+apps/desktop/src-tauri/gen/
+apps/desktop/src/bindings/bindings.ts
+.local/
+docs/research/
+MACHINA-RESEARCH.md

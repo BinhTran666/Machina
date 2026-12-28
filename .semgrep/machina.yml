@@ -1,0 +1,158 @@
+rules:
+  - id: machina-no-dangerously-set-inner-html
+    message: >
+      Avoid dangerouslySetInnerHTML in Machina desktop components (XSS risk).
+      Render structured data directly through JSX or request an explicit security review.
+    languages: [typescript, javascript]
+    severity: ERROR
+    paths:
+      include:
+        - "apps/desktop/src/**"
+    pattern-either:
+      - pattern: <$TAG dangerouslySetInnerHTML={$VAL} />
+      - pattern: <$TAG dangerouslySetInnerHTML={$VAL}>...</$TAG>
+      - pattern: |
+          { ..., dangerouslySetInnerHTML: $VAL, ... }
+
+  - id: machina-no-dom-html-injection
+    message: >
+      Avoid assigning raw HTML strings to innerHTML/outerHTML or calling
+      document.write/document.writeln/insertAdjacentHTML in desktop UI code (XSS risk).
+    languages: [typescript, javascript]
+    severity: ERROR
+    paths:
+      include:
+        - "apps/desktop/src/**"
+    pattern-either:
+      - pattern: $EL.innerHTML = $VAL
+      - pattern: $EL.innerHTML += $VAL
+      - pattern: $EL.outerHTML = $VAL
+      - pattern: $EL.outerHTML += $VAL
+      - pattern: document.write(...)
+      - pattern: document.writeln(...)
+      - pattern: $EL.insertAdjacentHTML(...)
+
+  - id: machina-no-dynamic-code-execution
+    message: >
+      Avoid eval() and Function() dynamic code execution in Machina frontend and tooling scripts.
+    languages: [typescript, javascript]
+    severity: ERROR
+    paths:
+      include:
+        - "apps/desktop/src/**"
+        - "scripts/**"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: globalThis.eval(...)
+      - pattern: window.eval(...)
+      - pattern: new Function(...)
+      - pattern: Function(...)
+
+  - id: machina-no-tauri-invoke-in-picker
+    message: >
+      The embedded preview element picker must remain isolated from Tauri IPC
+      and trusted native modules (see docs/architecture.md).
+    languages: [typescript, javascript]
+    severity: ERROR
+    paths:
+      include:
+        - "apps/desktop/src/picker/**"
+    pattern-either:
+      - pattern: import { ... } from "@tauri-apps/api/core"
+      - pattern: import $X from "@tauri-apps/api/core"
+      - pattern: import * as $X from "@tauri-apps/api/core"
+      - pattern: import("@tauri-apps/api/core")
+      - pattern: import { ... } from "@tauri-apps/api/event"
+      - pattern: import $X from "@tauri-apps/api/event"
+      - pattern: import * as $X from "@tauri-apps/api/event"
+      - pattern: import("@tauri-apps/api/event")
+      - pattern: invoke(...)
+
+  - id: machina-no-client-secret-env
+    message: >
+      Server, VCS, or AI provider credentials must never be referenced in desktop
+      frontend source bundles.
+    languages: [typescript, javascript]
+    severity: ERROR
+    paths:
+      include:
+        - "apps/desktop/src/**"
+    pattern-either:
+      - pattern: process.env.GITHUB_TOKEN
+      - pattern: process.env.GH_TOKEN
+      - pattern: process.env.LINEAR_API_KEY
+      - pattern: process.env.AZURE_DEVOPS_EXT_PAT
+      - pattern: process.env.AZDO_PAT
+      - pattern: process.env.ANTHROPIC_API_KEY
+      - pattern: process.env.OPENAI_API_KEY
+      - pattern: process.env.SEMGREP_APP_TOKEN
+      - pattern: import.meta.env.GITHUB_TOKEN
+      - pattern: import.meta.env.GH_TOKEN
+      - pattern: import.meta.env.LINEAR_API_KEY
+      - pattern: import.meta.env.AZURE_DEVOPS_EXT_PAT
+      - pattern: import.meta.env.AZDO_PAT
+      - pattern: import.meta.env.ANTHROPIC_API_KEY
+      - pattern: import.meta.env.OPENAI_API_KEY
+      - pattern: import.meta.env.SEMGREP_APP_TOKEN
+      - pattern: import.meta.env.VITE_GITHUB_TOKEN
+      - pattern: import.meta.env.VITE_LINEAR_API_KEY
+      - pattern: import.meta.env.VITE_ANTHROPIC_API_KEY
+      - pattern: import.meta.env.VITE_OPENAI_API_KEY
+
+  - id: machina-no-script-shell-interpolation
+    message: >
+      Do not interpolate variables into child_process exec/execSync command strings.
+      Use execFileSync or spawnSync with an explicit argv array.
+    languages: [javascript, typescript]
+    severity: ERROR
+    paths:
+      include:
+        - "scripts/**"
+    pattern-either:
+      - pattern: exec(`...${$VAR}...`, ...)
+      - pattern: execSync(`...${$VAR}...`, ...)
+      - pattern: exec($A + $B, ...)
+      - pattern: execSync($A + $B, ...)
+
+  - id: machina-no-rust-unsafe-block
+    message: >
+      Unsafe Rust blocks are forbidden across the Machina workspace (Cargo.toml
+      unsafe_code = "forbid").
+    languages: [rust]
+    severity: ERROR
+    paths:
+      include:
+        - "crates/**"
+        - "apps/**"
+    pattern: |
+      unsafe { ... }
+
+  - id: machina-no-rust-shell-command
+    message: >
+      Prefer invoking executables directly via Command::new(bin).args(...) instead
+      of spawning a shell interpreter ("sh", "bash", "cmd", "powershell") that can
+      introduce argument-injection risks across Windows, WSL, macOS, and Linux.
+    languages: [rust]
+    severity: WARNING
+    paths:
+      include:
+        - "crates/**"
+        - "apps/**"
+    pattern-either:
+      - pattern: Command::new("sh")
+      - pattern: Command::new("/bin/sh")
+      - pattern: Command::new("bash")
+      - pattern: Command::new("/bin/bash")
+      - pattern: Command::new("cmd")
+      - pattern: Command::new("cmd.exe")
+      - pattern: Command::new("powershell")
+      - pattern: Command::new("powershell.exe")
+      - pattern: Command::new("pwsh")
+      - pattern: Command::new("pwsh.exe")
+      - pattern: std::process::Command::new("sh")
+      - pattern: std::process::Command::new("bash")
+      - pattern: std::process::Command::new("cmd")
+      - pattern: std::process::Command::new("cmd.exe")
+      - pattern: std::process::Command::new("powershell")
+      - pattern: tokio::process::Command::new("sh")
+      - pattern: tokio::process::Command::new("cmd")

@@ -1,0 +1,151 @@
+# Continuous Integration, Quality Gates, and Supply-Chain Security
+
+Machina CI enforces formatting, strict lint and coding-agent anti-slop rules, architecture invariants, generated IPC bindings, desktop Vitest and Playwright E2E suites, Rust tests and Clippy checks, native debug builds, and credential-free supply-chain security across Linux, Windows, and macOS.
+
+## Observed Baseline (Before This Redesign)
+
+All durations below come from recorded GitHub Actions runs on `BinhTran666/Machina` (no projected numbers):
+
+| Run | Event / Scope | Total wall time | Job durations | Notes |
+| --- | --- | --- | --- | --- |
+| [52159574858](https://github.com/BinhTran666/Machina/actions/runs/52159574858) (PR #7) | Pre-#9 (no desktop suites) | 4m53s | Windows finished last | Cold builds, no fast-feedback lane |
+| [52160970535](https://github.com/BinhTran666/Machina/actions/runs/52160970535) (PR #8) | Pre-#9 (no desktop suites) | 4m38s | Windows finished last | Cold builds, no fast-feedback lane |
+| [52171672449](https://github.com/BinhTran666/Machina/actions/runs/52171672449) (PR #13) | Post-#9 (Vitest + Playwright enabled) | 6m24s | `dependencies` 52s, `verify (ubuntu-24.04)` 4m18s, `verify (macos-26)` 4m40s, `verify (windows-2025)` 6m21s | First run with desktop TS suites |
+| [52240374448](https://github.com/BinhTran666/Machina/actions/runs/52240374448) (`master` @ `366e42c`) | Post-#9 push to `master` | 4m54s | `dependencies` 36s, `verify (ubuntu-24.04)` 3m52s, `verify (windows-2025)` 4m16s, `verify (macos-26)` 4m33s | No build/pnpm/Playwright caches; `master` run `52240270194` was cancelled by unconditional `cancel-in-progress: true` |
+
+## Before / After Job Map
+
+### Triggers, Permissions, and Cancellation
+
+| Aspect | Before ([ci.yml](../.github/workflows/ci.yml)) | After ([ci.yml](../.github/workflows/ci.yml) + [ci-nightly.yml](../.github/workflows/ci-nightly.yml)) |
+| --- | --- | --- |
+| PR & push triggers | `push` (`main`, `master`), `pull_request`, `workflow_dispatch` | Unchanged on `ci.yml` (no path filters on required workflows) |
+| Daily schedule | None | `ci-nightly.yml` runs daily at `04:00 UTC` + `workflow_dispatch` |
+| Permissions | `contents: read` | `contents: read` everywhere; zero secrets referenced |
+| Concurrency cancel | `cancel-in-progress: true` (cancelled `master` pushes too) | `cancel-in-progress: ${{ github.event_name == 'pull_request' }}` (cancels superseded PR runs only) |
+
+### Job Inventory and Local Equivalents
+
+| Workflow | Job ID | GitHub check name | Runner(s) | Timeout | What it enforces | Local equivalent |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ci.yml` | `fast-checks` | `Fast Checks (Linux)` | `ubuntu-24.04` | 10m | Workflow policy, CI unit tests, skill/boundary/navigation/quality guards, binding drift, `cargo fmt`, `oxfmt`, strict `oxlint` + `@shadcn/lint` + `react-doctor`, `tsc` (app + tests), Vitest unit tests | `just check-diff` (or `just check` without Playwright) |
+| `ci.yml` | `verify` | `verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)` | 3-OS matrix (`fail-fast: false`) | 45m | Frozen `just setup`, pinned Playwright Chromium install, authoritative `just verify` via [run-verify-ci.mjs](../scripts/ci/run-verify-ci.mjs) requiring nonzero Vitest & Playwright counts and Clippy probe confirmation | `just setup` then `just test-desktop-browsers` then `just verify` |
+| `ci.yml` | `dependencies` | `dependencies` | `ubuntu-24.04` | 15m | Rust `cargo-deny check` ([deny.toml](../deny.toml)) + frozen `pnpm audit --json` via [audit-policy.mjs](../scripts/ci/audit-policy.mjs) and [security-exceptions.json](../.github/security-exceptions.json) | `just audit` and `node scripts/ci/audit-policy.mjs --run` |
+| `ci.yml` | `security` | `Security Scanning (Linux)` | `ubuntu-24.04` | 15m | SHA256-verified `actionlint` + `zizmor --offline`, [workflow-policy.mjs](../scripts/ci/workflow-policy.mjs), `gitleaks` (`--redact`) with synthetic policy self-test, pinned Semgrep OSS (`--metrics=off`) with rule-fixture verification | `node scripts/ci/workflow-policy.mjs`, `node scripts/ci/quality-guard.mjs`, `node scripts/ci/secret-scan.mjs --verify-policy`, `node scripts/ci/verify-semgrep-rules.mjs` |
+| `ci.yml` | `ci-required` | `CI required` | `ubuntu-24.04` | 5m | Runs with `if: always()`; requires explicit `success` from `fast-checks`, `verify`, `dependencies`, and `security` via [evaluate-required-gate.mjs](../scripts/ci/evaluate-required-gate.mjs) | `node --test scripts/ci/evaluate-required-gate.test.mjs` |
+| `ci-nightly.yml` | `advisory-refresh` | `Daily Dependency & Full-History Security Audit` | `ubuntu-24.04` | 15m | Refreshes RustSec and npm advisories daily without commits, full-history redacted Gitleaks scan, full Semgrep OSS scan, workflow audits | `just audit`, `node scripts/ci/audit-policy.mjs --run`, `node scripts/ci/secret-scan.mjs --run --full-history` |
+| `ci-nightly.yml` | `cold-cache-verify` | `Cold-Cache Verify & Synthetic UI Smoke (Linux)` | `ubuntu-24.04` | 45m | Clean install with zero restored caches, full `just verify`, headless synthetic UI fixture captures (`Button:variants`, `SecuritySurface:approvalCard`) | `just verify` and `just fixtures-shot "design-system/primitives/Button:variants" both` |
+
+Existing required check names (`verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, and `dependencies`) are preserved verbatim to prevent branch-protection regressions during rollout.
+
+## Coding-Agent Quality Control & Strict Lint Policy
+
+Every change—human or coding agent—must pass all four static layers before compilation finishes:
+
+1. **Strict Oxlint & Design-System Rules** ([.oxlintrc.json](../.oxlintrc.json), [oxlint.design-system.json](../oxlint.design-system.json)):
+   - Bans `debugger`, `eval`, `new Function`, `javascript:` URLs, empty `catch` blocks, `dangerouslySetInnerHTML`, `@ts-ignore`, `@ts-nocheck`, unreasoned `@ts-expect-error`, explicit `any`, and production `console.*` in `apps/desktop/src/**`.
+   - Enforces `react-hooks/rules-of-hooks`, `react-hooks/exhaustive-deps`, `react-doctor`, and `@shadcn/lint` (`no-restyle`, `no-raw-colors`, `require-static-classes`).
+2. **Architecture & Boundary Guardrails** ([boundaries.mjs](../scripts/boundaries.mjs), [check-workspace-invariants.mjs](../scripts/check-workspace-invariants.mjs)):
+   - Enforces Rust crate dependency edges, workspace lint inheritance, picker isolation, sibling feature APIs, file line budgets (`.ts` <= 300, `.tsx` <= 400), no vague module names (`utils`/`helpers`/`misc`), and Tauri shell capability isolation.
+3. **Cross-Platform Coding-Agent Quality & Static Security Guard** ([quality-guard.mjs](../scripts/ci/quality-guard.mjs)):
+   - Runs in `just check`, `just check-diff`, `just verify`, and `fast-checks` on Windows, macOS, and Linux with zero external binaries.
+   - Rejects committed `.env` / `.local/` files, unexplained lint/security suppressions (including Rust `#[allow(clippy::unwrap_used)]` / `#[allow(unsafe_code)]`), focused or unconditionally skipped tests (`.only`, `.skip`, bare `#[ignore]`), DOM XSS sinks, `eval`/`new Function`, desktop references to provider secret env vars, interpolated shell `exec`/`execSync` calls, weakened Tauri CSP, and `playwright-core` vs `@playwright/test` version drift.
+4. **Rust Workspace Safety Lints** ([Cargo.toml](../Cargo.toml), [test-clippy.mjs](../scripts/test-clippy.mjs)):
+   - `unsafe_code = "forbid"`, `clippy::all`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, `await_holding_lock` denied; verified by the negative unwrap-rejection fixture on every `just verify`.
+
+## Security Scanning Policy
+
+### Scanners, Versions, and Integrity
+
+| Layer | Tool & Pin | Integrity Check | Local Credential-Free Fallback |
+| --- | --- | --- | --- |
+| Rust advisories, bans, licenses | `cargo-deny` via `EmbarkStudios/cargo-deny-action` (pinned SHA) | Full 40-char action SHA | `just audit` (`cargo deny check`) |
+| JS frozen dependency graph | `corepack pnpm audit --json` via [audit-policy.mjs](../scripts/ci/audit-policy.mjs) | Pinned `pnpm@10.34.3` | Same command locally |
+| Workflow syntax & security | `actionlint v1.7.12`, `zizmor v1.33.1` (`--offline`) | Verified SHA256 in [install-pinned-tool.mjs](../scripts/ci/install-pinned-tool.mjs) | [workflow-policy.mjs](../scripts/ci/workflow-policy.mjs) |
+| Secret scanning | `gitleaks v8.30.1` (`--redact`, [.gitleaks.toml](../.gitleaks.toml)) | Verified SHA256 in [install-pinned-tool.mjs](../scripts/ci/install-pinned-tool.mjs) | [secret-scan.mjs](../scripts/ci/secret-scan.mjs) fallback patterns |
+| Static source security (SAST) | `semgrep==1.190.0` via pinned `uv 0.14.0` ([.semgrep/machina.yml](../.semgrep/machina.yml)) | Pinned `uv` SHA256 + pinned top-level `semgrep==1.190.0` (transitive PyPI wheels resolve at install time) + `--metrics=off` | [quality-guard.mjs](../scripts/ci/quality-guard.mjs) AST checks |
+
+### Optional Semgrep Cloud Managed Scans (Owner-Controlled, 0 GHA Minutes)
+
+The `security` job runs Semgrep OSS locally with `--metrics=off --disable-version-check` so pull requests work without tokens, secrets, or source uploads. If the repository owner also wants **Semgrep Cloud Managed Scans** (0 GitHub Actions minutes, managed dashboard):
+
+1. Enable the Semgrep GitHub App in Semgrep Cloud Platform directly on the canonical repository (owner action outside this PR).
+2. Sync [.semgrep/machina.yml](../.semgrep/machina.yml) as custom repository rules in Semgrep UI (matching the local rule test suite under `.semgrep/tests/`).
+3. Do **not** add `SEMGREP_APP_TOKEN` or upload steps into `.github/workflows/ci.yml` for untrusted PRs.
+4. Note the privacy boundary: enabling Semgrep Cloud Managed Scans grants Semgrep's GitHub App read access to repository code; keep it disabled if source must stay strictly inside GitHub runners.
+
+### Severity Handling, Baselines, Expiring Exceptions, and Scanner Outages
+
+- **Blocking immediately:** confirmed secret findings (`gitleaks`), `cargo-deny` violations, `high` / `critical` `pnpm audit` advisories, `actionlint` / `zizmor` / `workflow-policy` findings, `quality-guard` findings, and `ERROR`-severity Semgrep rules.
+- **Time-boxed reporting phase:** `WARNING`-severity Semgrep rules (currently `machina-no-rust-shell-command`) are logged to `$GITHUB_STEP_SUMMARY` while execution adapters are built so findings can be inventoried before promotion to `ERROR`.
+- **Expiring exceptions:** time-boxed waivers live exclusively in [.github/security-exceptions.json](../.github/security-exceptions.json). Every entry requires `id`, `ecosystem`, `package`, `severity`, `reason`, `owner`, an `https://` `trackingUrl`, and an ISO `expiresOn` date (`YYYY-MM-DD`). Wildcards (`*`) and expired entries automatically fail CI. No blanket ignores or permanent bypasses are permitted.
+- **Scanner outages vs clean scans:** [audit-policy.mjs](../scripts/ci/audit-policy.mjs), [secret-scan.mjs](../scripts/ci/secret-scan.mjs), [verify-semgrep-rules.mjs](../scripts/ci/verify-semgrep-rules.mjs), [run-semgrep.mjs](../scripts/ci/run-semgrep.mjs), and [install-pinned-tool.mjs](../scripts/ci/install-pinned-tool.mjs) exit with status `2` when a scanner binary is missing, checksum verification fails, or an advisory registry returns malformed/error data. A scanner outage is always a distinct failure and never turns a check green.
+
+### What Metadata Leaves the Runner
+
+| Step | External Endpoint | Data Sent | Private Source or Secrets Sent? |
+| --- | --- | --- | --- |
+| `cargo-deny check` | RustSec advisory DB (GitHub) | HTTPS fetch of public advisory database | No |
+| `pnpm audit --json` | npm registry audit API | Package names and versions from `pnpm-lock.yaml` | No source code or secrets |
+| `resolve-ci-paths.mjs --tools-only` (`security`) | None (local path calculation only) | None (does not invoke Corepack/npm) | No |
+| `install-pinned-tool.mjs` | GitHub Releases (`actionlint`, `zizmor`, `gitleaks`) | HTTPS GET for pinned Linux x64 release tarballs | No |
+| `uv tool install semgrep==1.190.0` | PyPI | Package install request for `semgrep==1.190.0` and its transitive Python wheels | No |
+| `semgrep scan --metrics=off --disable-version-check` | None (local execution only) | None | No |
+| `zizmor --offline` / `actionlint` / `gitleaks` | None (local execution only) | None | No |
+
+## PR Security, Cache Isolation, and Diagnostics
+
+- Every job runs with `permissions: { contents: read }` and zero repository secrets.
+- Every third-party action is pinned to a reviewed 40-character commit SHA and every `actions/checkout` disables credential persistence (`persist-credentials: false`).
+- `pull_request_target` and `workflow_run` triggers are forbidden.
+- Dynamic GitHub expressions are passed only via `env:`, never interpolated directly inside `run:` shell commands.
+- **Cache write isolation:** On `pull_request`, all caches (`pnpm` store, Playwright Chromium, `Swatinem/rust-cache`, scanner archives, `uv` cache) are **restore-only** (`actions/cache/restore` or `save-if` restricted to `push` on `master`/`main`). Untrusted PR runs cannot poison caches.
+- **No PR artifact leakage:** Untrusted PR runs upload zero workflow artifacts (so raw Playwright traces or local paths are never published and PR artifacts cannot feed any privileged job). Concise failure diagnostics and reproduction commands are written to `$GITHUB_STEP_SUMMARY`.
+
+## Aggregate Gate, Branch-Protection Migration, Cold-Cache Check, and Rollback
+
+### Aggregate Gate (`CI required`)
+
+`ci-required` (`name: CI required`) declares `if: always()` and `needs: [fast-checks, verify, dependencies, security]`. [evaluate-required-gate.mjs](../scripts/ci/evaluate-required-gate.mjs) passes **only** when all four upstream jobs are present and explicitly report `success`. Any `failure`, `skipped`, `cancelled`, or missing job fails `CI required`.
+
+### Owner-Controlled Branch-Protection Migration (Settings Outside This Repo)
+
+1. Keep existing required checks (`verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, `dependencies`) enabled while merging this PR.
+2. Observe at least two green default-branch + PR runs confirming exact GitHub check names (`Fast Checks (Linux)`, `verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, `dependencies`, `Security Scanning (Linux)`, `CI required`).
+3. Add `CI required` alongside existing required checks in repository branch protection / rulesets.
+4. Once `CI required` is verified on both a passing PR and a failing PR, optionally replace the four individual required checks with `CI required` alone.
+
+### Cold-Cache Check and Rollback
+
+- **Cold-cache check:** Run `CI Nightly` (`cold-cache-verify`), which restores zero caches and proves clean-machine setup, Playwright installation, `just verify`, and synthetic UI fixture captures pass from scratch.
+- **Rollback:** If a newly introduced cache key or scanner causes hosted flakiness, revert `.github/workflows/ci.yml` to the prior commit on `master` (`366e42c`). Because legacy check names (`verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, `dependencies`) are preserved throughout, branch protection requires no emergency re-mapping if legacy checks remain enabled during rollout.
+
+## Host Coverage Boundaries
+
+| Execution Path | Covered by Hosted CI? | Notes |
+| --- | --- | --- |
+| Native Linux (`ubuntu-24.04`) | Yes (`verify (ubuntu-24.04)`) | Rust, Clippy, Tauri debug build, Vitest, headless Playwright Chromium |
+| Native Windows (`windows-2025`) | Yes (`verify (windows-2025)`) | Rust, Clippy, Tauri debug build, Vitest, headless Playwright Chromium |
+| Native macOS (`macos-26`) | Yes (`verify (macos-26)`) | Rust, Clippy, Tauri debug build, Vitest, headless Playwright Chromium |
+| Windows desktop + WSL2 execution host | **No** | Must be verified on a real Windows + WSL2 host separately |
+| Native WebView2 / WKWebView / WebKitGTK GUI, DPI, IME, focus transfer | **No** | Headless Chromium specs do not prove native webview engines; use `just smoke-windows` and native desktop runs |
+
+## Offline Validation Matrix
+
+Run the complete offline validation suite locally:
+
+```sh
+node --test scripts/ci/audit-policy.test.mjs scripts/ci/evaluate-required-gate.test.mjs scripts/ci/install-pinned-tool.test.mjs scripts/ci/quality-guard.test.mjs scripts/ci/resolve-ci-paths.test.mjs scripts/ci/run-verify-ci.test.mjs scripts/ci/secret-scan.test.mjs scripts/ci/verify-semgrep-rules.test.mjs scripts/ci/workflow-policy.test.mjs
+```
+
+| Scenario | Test / Probe | Expected Outcome |
+| --- | --- | --- |
+| Unpinned third-party action (`actions/checkout@v7`) | `scripts/ci/workflow-policy.test.mjs` | Fails (`pin-action-sha`) |
+| Excessive permissions (`contents: write`, job `security-events: write`, missing block) | `scripts/ci/workflow-policy.test.mjs` | Fails (`read-only-permissions`) |
+| Missing `persist-credentials: false`, `pull_request_target`, unsafe `${{ }}` in `run:`, PR secret, unisolated PR cache write | `scripts/ci/workflow-policy.test.mjs` | Fails respective policy rules |
+| Synthetic secret token (`ghp_...`, `lin_api_...`) | `scripts/ci/secret-scan.test.mjs` + `secret-scan.mjs --verify-policy` | Fails detection cleanly with `<redacted>` output (zero secret echo) |
+| Known vulnerable synthetic `pnpm audit` high/critical report + expired waiver | `scripts/ci/audit-policy.test.mjs` | Fails (`policy_violation`, exit `1`) |
+| Broken verification / zero-test Vitest or Playwright output | `scripts/ci/run-verify-ci.test.mjs` | Fails with exact command & reproduction hint |
+| Missing scanner binary or registry/parse outage (`gitleaks`, `semgrep`, `pnpm audit`) | `secret-scan.test.mjs`, `verify-semgrep-rules.test.mjs`, `audit-policy.test.mjs` | Fails distinctly (`scanner_error` / exit `2`, never clean) |
+| Aggregate gate (`success`, `failure`, `skipped`, `cancelled`, absent job, malformed JSON) | `scripts/ci/evaluate-required-gate.test.mjs` | Passes **only** on complete `success` set |
+| Clean repository workflow + policies + quality guard | `node scripts/ci/workflow-policy.mjs`, `node scripts/ci/quality-guard.mjs`, `just agent verify` | Passes cleanly (`exit 0`) |
