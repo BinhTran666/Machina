@@ -61,7 +61,7 @@ jobs:
       - name: Verify workflow policy and CI guardrail tests
         run: |
           node scripts/ci/workflow-policy.mjs
-          node --test scripts/ci
+          node --test scripts/ci/audit-policy.test.mjs scripts/ci/evaluate-required-gate.test.mjs scripts/ci/install-pinned-tool.test.mjs scripts/ci/quality-guard.test.mjs scripts/ci/resolve-ci-paths.test.mjs scripts/ci/run-verify-ci.test.mjs scripts/ci/secret-scan.test.mjs scripts/ci/verify-semgrep-rules.test.mjs scripts/ci/workflow-policy.test.mjs
       - name: Verify repository policy, architecture invariants, and generated bindings
         run: |
           node scripts/skills.mjs --check

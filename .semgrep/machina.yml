@@ -11,7 +11,8 @@ rules:
     pattern-either:
       - pattern: <$TAG dangerouslySetInnerHTML={$VAL} />
       - pattern: <$TAG dangerouslySetInnerHTML={$VAL}>...</$TAG>
-      - pattern: ({ dangerouslySetInnerHTML: $VAL, ... })
+      - pattern: |
+          { ..., dangerouslySetInnerHTML: $VAL, ... }
 
   - id: machina-no-dom-html-injection
     message: >

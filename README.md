@@ -70,7 +70,7 @@ just test-desktop-browsers
 | Shared contract & generated bindings | [Rust definitions](crates/machina-ipc-protocol/src/lib.rs) and [bindings.ts](apps/desktop/src/bindings/bindings.ts) | `cargo test -p machina-ipc-protocol` and `just check-codegen` |
 | Daemon & WSL relay | [daemon](apps/daemon/src/main.rs) and [relay](apps/wsl-relay/src/main.rs) | `cargo run -p machina-daemon -- --version` |
 | Planned Rust crates | [crate ownership](docs/architecture.md) | `cargo test -p <package>` once the package has tests |
-| Guardrails, CI & task runner | [ci.yml](.github/workflows/ci.yml), [CI guide](docs/ci.md), [boundaries.mjs](scripts/boundaries.mjs), [tasks.mjs](scripts/tasks.mjs), and [scripts/ci/](scripts/ci/) | `node --test scripts/ci scripts/boundaries.test.mjs scripts/check-cache.test.mjs` |
+| Guardrails, CI & task runner | [ci.yml](.github/workflows/ci.yml), [CI guide](docs/ci.md), [boundaries.mjs](scripts/boundaries.mjs), [tasks.mjs](scripts/tasks.mjs), and [scripts/ci/](scripts/ci/) | `just check-diff` and `node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/ci/workflow-policy.test.mjs` |
 | Workflows, skills & decisions | [development guide](docs/development.md), [GitHub Issues workflow](docs/github-issues-pilot.md), [untrusted input policy](docs/github-untrusted-input.md), [skill catalog](docs/skills.md), and [ADRs](docs/decisions/README.md) | `just skills-check` and `just agent check-diff` |
 
 ## Release targets
