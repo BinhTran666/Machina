@@ -209,6 +209,7 @@ fn run_setup_git(repo: &Path, args: &[&str]) -> TestResult {
     let git = TrustedGitExecutable::discover_from_env()?;
     let output = Command::new(git.as_path())
         .current_dir(repo)
+        .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
         .args(args)
         .output()?;
     if !output.status.success() {

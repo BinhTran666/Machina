@@ -42,6 +42,8 @@ const GIT_SAFETY_CONFIG_ARGS: &[&str] = &[
     "filter.lfs.smudge=",
     "filter.lfs.clean=",
     "filter.lfs.process=",
+    "gc.auto=0",
+    "maintenance.auto=false",
 ];
 
 /// Environment variables stripped before spawning Git so inherited overrides cannot redirect
