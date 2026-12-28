@@ -2,11 +2,17 @@
 
 An MIT-licensed desktop workbench for reviewing changes and working with coding agents over the Agent Client Protocol (ACP).
 
-**Bootstrap build.** The Tauri shell displays the native OS, architecture and contract version through a typed Rust command. The daemon and WSL relay implement only `--version` and exit with an error for unsupported operations. Worktrees, live agent sessions, review tabs and remote providers are planned. There are no public releases yet.
+## Current state
+
+Machina is in early development and has no public releases yet.
+
+- **Native shell and contract:** The Tauri v2 entry point ([main.tsx](apps/desktop/src/main.tsx)) renders the [ShellCheck](apps/desktop/src/app/ShellCheck.tsx) diagnostics view, which invokes one typed Rust command (`shell_info`). Its types come from [machina-ipc-protocol](crates/machina-ipc-protocol/src/lib.rs) (protocol version 1) and `ts-rs`-generated bindings in [bindings.ts](apps/desktop/src/bindings/bindings.ts). The [daemon](apps/daemon/src/main.rs) and [WSL relay](apps/wsl-relay/src/main.rs) binaries implement only `--version` and exit with an error for other operations. The other nine Rust crates contain module documentation stubs only.
+- **Desktop UI in fixtures and tests:** The desktop package includes semantic theme tokens (`orca-dark` default with a legacy `slate-dark` alias, `midnight-slate`, `editorial-light`, and `high-contrast`), shared primitives including `SecuritySurface`, a responsive workbench shell, a worktree navigator and source control panel, and a chat pane with a floating composer, tool execution cards, a `SecuritySurface`-wrapped permission prompt card, and a host-scoped session provider. These views currently run against seeded catalogs and a simulated agent in the component fixture explorer and automated tests. They are not yet mounted in the native shell entry point.
+- **Planned:** Authenticated daemon IPC, SQLite persistence, WSL2 relay forwarding, real Git worktree operations, live ACP stdio agent sessions, diff and Markdown review tabs, an isolated embedded preview with an element picker, and read-only GitHub, Linear, and Azure DevOps Server providers. See the [roadmap](docs/roadmap.md) and [architecture](docs/architecture.md).
 
 ## Quick start
 
-Install [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/), Git, rustup, Node 24 with Corepack and [just](https://just.systems/). The repository pins Rust 1.100.1 and pnpm 10.34.3. The first build needs internet access. No AI account or API key is required.
+Install [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/), Git, rustup, Node 24 with Corepack, and [just](https://just.systems/). The repository pins Rust `1.100.1` ([rust-toolchain.toml](rust-toolchain.toml)) and pnpm `10.34.3` ([package.json](package.json)). The first build needs internet access. No AI account or API key is required.
 
 ```sh
 just doctor
@@ -14,24 +20,61 @@ just setup
 just dev
 ```
 
-Expect **Native shell connected** and the host OS. Use **Check again** to repeat the request. A browser-only preview cannot call the native API. The status describes the shell, independently of any daemon.
+In the native window, expect **Native shell connected** along with the host OS, architecture, and protocol version. Use **Check again** to repeat the command. A browser-only preview cannot call `shell_info`. The status checks the shell itself, not a daemon.
+
+### Explore the built UI components
+
+Because the native entry point still renders `ShellCheck`, launch the dev-only component fixture explorer to interact with the workbench, worktree navigator, source control panel, and simulated chat views:
+
+```sh
+just fixtures-dev
+```
+
+For headless inspection and PNG captures written to `.local/fixtures/actual/`:
+
+```sh
+just fixtures-list
+just fixtures-shot "*" both
+```
+
+`just setup` does not download browsers automatically. To run Playwright E2E specs locally, install the pinned Chromium binary once:
+
+```sh
+just test-desktop-browsers
+```
+
+## Verification and tests
+
+| Command | What it runs |
+| --- | --- |
+| `just test-desktop` | Desktop test type-checking (`tsconfig.test.json`), Vitest unit tests (`*.test.{ts,tsx}`), and headless Playwright specs (`*.spec.{ts,tsx}`). Focused variants: `just test-desktop-unit`, `just test-desktop-e2e`. |
+| `just check-diff` | Policy checks plus the affected workspace stages for changes against `HEAD` (including untracked files), with local stage caching. |
+| `just check` | Policy checks, Rust `fmt`/`clippy`/tests, `oxfmt`, `oxlint` (including `@shadcn/lint` and `react-doctor`), TypeScript checks, and `just test-desktop`. |
+| `just agent verify` | Runs `just check`, the Clippy unwrap-rejection fixture, and debug builds for the Tauri shell, daemon, and WSL relay. Prints a concise summary and saves the full log under `.local/`. |
+| `just audit` | Runs `cargo deny check` for Rust advisories, sources, bans, and licenses (requires `cargo-deny`). |
+
+[CI](.github/workflows/ci.yml) runs `just verify` with Node 24 and Playwright Chromium on `ubuntu-24.04`, `windows-2025`, and `macos-26`, plus `cargo-deny` on `ubuntu-24.04`. See [testing guidelines](docs/testing.md) and the [development guide](docs/development.md) for browser overrides, caching, and issue-tracker commands.
 
 ## Where to work
 
 | Change | Start here | Focused check |
 | --- | --- | --- |
-| Desktop diagnostics | [React entry](apps/desktop/src/app/ShellCheck.tsx) and [theme tokens](apps/desktop/src/design-system/tokens.css) | `corepack pnpm --filter @machina/desktop build` |
-| UI primitives & fixtures | [Primitives](apps/desktop/src/design-system/primitives/index.ts), [style guide](docs/styleguide.md) and [desktop rules](apps/desktop/AGENTS.md) | `just fixtures-shot "*" both` |
-| Desktop tests | [Testing guide](docs/testing.md) and [desktop rules](apps/desktop/AGENTS.md) | `just test-desktop` |
-| Native commands and permissions | [Tauri entry](apps/desktop/src-tauri/src/main.rs) and [capability](apps/desktop/src-tauri/capabilities/shell.json) | `just dev` |
-| Shared contract | [Rust definitions](crates/machina-ipc-protocol/src/lib.rs) | `cargo test -p machina-ipc-protocol` and `just check-codegen` |
-| Daemon and WSL | [Daemon](apps/daemon/src/main.rs) and [relay](apps/wsl-relay/src/main.rs) | `cargo run -p machina-daemon -- --version` |
-| Git, ACP, review, storage, platform and providers | [Crate ownership](docs/architecture.md) | `cargo test -p <package>` once the package has tests |
-| Guardrails | [Boundary checks](scripts/boundaries.mjs) and [negative cases](scripts/boundaries.test.mjs) | `node --test scripts/boundaries.test.mjs` |
-| Agent workflows | [Development guide](docs/development.md), [GitHub Issues workflow](docs/github-issues-pilot.md) and [ADRs](docs/decisions/README.md) | `just agent verify` |
+| Native shell entry & diagnostics | [main.tsx](apps/desktop/src/main.tsx) and [ShellCheck.tsx](apps/desktop/src/app/ShellCheck.tsx) | `corepack pnpm --filter @machina/desktop build` |
+| Theme tokens & UI primitives | [tokens.css](apps/desktop/src/design-system/tokens.css), [primitives](apps/desktop/src/design-system/primitives/index.ts), and [style guide](docs/styleguide.md) | `just fixtures-shot "design-system/*" both` |
+| Workbench shell | [workbench/index.ts](apps/desktop/src/workbench/index.ts) | `just fixtures-shot "workbench/*" both` |
+| Worktrees & source control UI | [worktrees/index.ts](apps/desktop/src/features/worktrees/index.ts) | `just fixtures-shot "features/worktrees/*" both` |
+| Agent chat UI (simulated) | [chat/index.ts](apps/desktop/src/features/chat/index.ts) | `just fixtures-shot "features/chat/*" both` |
+| Component fixtures & capture runner | [define-fixture.ts](apps/desktop/src/component-fixtures/define-fixture.ts), [fixtures-shot.mjs](scripts/fixtures/fixtures-shot.mjs), and [desktop rules](apps/desktop/AGENTS.md) | `just fixtures-list` and `node --test scripts/fixtures/fixtures.test.mjs` |
+| Desktop tests | [testing guide](docs/testing.md) and [desktop rules](apps/desktop/AGENTS.md) | `just test-desktop` |
+| Native commands & permissions | [Tauri entry](apps/desktop/src-tauri/src/main.rs) and [capability](apps/desktop/src-tauri/capabilities/shell.json) | `just dev` |
+| Shared contract & generated bindings | [Rust definitions](crates/machina-ipc-protocol/src/lib.rs) and [bindings.ts](apps/desktop/src/bindings/bindings.ts) | `cargo test -p machina-ipc-protocol` and `just check-codegen` |
+| Daemon & WSL relay | [daemon](apps/daemon/src/main.rs) and [relay](apps/wsl-relay/src/main.rs) | `cargo run -p machina-daemon -- --version` |
+| Planned Rust crates | [crate ownership](docs/architecture.md) | `cargo test -p <package>` once the package has tests |
+| Guardrails & task runner | [boundaries.mjs](scripts/boundaries.mjs), [boundaries.test.mjs](scripts/boundaries.test.mjs), and [tasks.mjs](scripts/tasks.mjs) | `node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs` |
+| Workflows, skills & decisions | [development guide](docs/development.md), [GitHub Issues workflow](docs/github-issues-pilot.md), [untrusted input policy](docs/github-untrusted-input.md), [skill catalog](docs/skills.md), and [ADRs](docs/decisions/README.md) | `just skills-check` and `just agent check-diff` |
 
 ## Release targets
 
-Windows 11 native, Windows 11 with a WSL2 execution host, native macOS and native Linux are all required for v1.0. Hosted native builds alone cannot verify WSL, interactive WebView behavior or release packaging. See the [roadmap](docs/roadmap.md).
+Windows 11 native, Windows 11 with a WSL2 execution host, native macOS, and native Linux are all required for v1.0. Hosted native CI builds do not verify WSL2 relay forwarding, native WebView2/WKWebView/WebKitGTK rendering, DPI scaling, IME, focus transfer, or release packaging. See the [roadmap](docs/roadmap.md).
 
-Read [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), [License](LICENSE) and [Third-party notices](THIRD_PARTY_NOTICES.md).
+Read [Contributing](CONTRIBUTING.md), [Code of Conduct](CODE_OF_CONDUCT.md), [Security](SECURITY.md), [License](LICENSE), and [Third-party notices](THIRD_PARTY_NOTICES.md).
