@@ -1,0 +1,35 @@
+title = "Machina Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "machina-github-token"
+description = "GitHub personal access, OAuth, or fine-grained token must never be committed."
+regex = '''\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})\b'''
+keywords = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+
+[[rules]]
+id = "machina-linear-api-key"
+description = "Linear API key must never be committed."
+regex = '''\blin_api_[A-Za-z0-9]{32,64}\b'''
+keywords = ["lin_api_"]
+
+[[rules]]
+id = "machina-azdo-pat-assignment"
+description = "Azure DevOps PAT assignment must never be committed."
+regex = '''(?i)(?:AZURE_DEVOPS_EXT_PAT|AZDO_PAT|AZURE_DEVOPS_TOKEN)\s*[:=]\s*["'][A-Za-z0-9_\-/+=]{20,}["']'''
+keywords = ["AZURE_DEVOPS_EXT_PAT", "AZDO_PAT", "AZURE_DEVOPS_TOKEN"]
+
+[[rules]]
+id = "machina-ai-provider-key"
+description = "AI provider API key (Anthropic/OpenAI) must never be committed."
+regex = '''\b(?:sk-ant-api\d{2}-[A-Za-z0-9_\-]{30,}|sk-proj-[A-Za-z0-9_\-]{32,})\b'''
+keywords = ["sk-ant-", "sk-proj-"]
+
+[allowlist]
+description = "Narrowly allow rule definitions themselves; never blanket-ignore application source."
+paths = [
+  '''^\.gitleaks\.toml$''',
+  '''^\.semgrep/machina\.yml$''',
+]

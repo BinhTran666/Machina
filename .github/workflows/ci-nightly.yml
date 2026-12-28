@@ -1,0 +1,89 @@
+name: CI Nightly
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  advisory-refresh:
+    name: Daily Dependency & Full-History Security Audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Refresh RustSec advisory, ban, and license audit
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          rust-version: "1.100.1"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Refresh JavaScript advisory audit (pnpm)
+        run: node scripts/ci/audit-policy.mjs --run
+      - name: Install SHA256-verified actionlint, zizmor, and gitleaks
+        run: node scripts/ci/install-pinned-tool.mjs actionlint zizmor gitleaks
+      - name: Lint workflows and run full-history secret scan (redacted)
+        run: |
+          actionlint -color
+          zizmor --offline .github/workflows
+          node scripts/ci/workflow-policy.mjs
+          node scripts/ci/secret-scan.mjs --run --require-binary --full-history
+      - name: Setup pinned uv for credential-free Semgrep OSS scan
+        uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8.0.0
+        with:
+          version: "0.14.0"
+          checksum: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+          enable-cache: false
+      - name: Run full Semgrep OSS scan and fixture verification
+        run: |
+          export UV_TOOL_BIN_DIR="$HOME/.local/bin"
+          uv tool install --force semgrep==1.190.0
+          export PATH="$UV_TOOL_BIN_DIR:$PATH"
+          node scripts/ci/verify-semgrep-rules.mjs --require-semgrep
+          node scripts/ci/run-semgrep.mjs
+
+  cold-cache-verify:
+    name: Cold-Cache Verify & Synthetic UI Smoke (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: "1.59.0"
+      - name: Install Linux Tauri prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: Clean frozen install without build caches
+        run: just setup
+      - name: Install Playwright Chromium OS dependencies
+        run: corepack pnpm --filter @machina/desktop exec playwright install-deps chromium
+      - name: Install pinned Playwright Chromium
+        run: just test-desktop-browsers
+      - name: Run full verification cold
+        env:
+          MATRIX_OS: ubuntu-24.04-cold
+        run: node scripts/ci/run-verify-ci.mjs
+      - name: Exercise synthetic UI component fixtures headlessly
+        run: |
+          just fixtures-shot "design-system/primitives/Button:variants" both
+          just fixtures-shot "design-system/primitives/SecuritySurface:approvalCard" dark

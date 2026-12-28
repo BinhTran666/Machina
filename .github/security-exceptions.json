@@ -1,0 +1,4 @@
+{
+  "$comment": "Owner-approved, time-boxed security exceptions only. No wildcards or permanent ignores. Expired entries fail CI automatically.",
+  "exceptions": []
+}

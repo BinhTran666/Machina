@@ -1,11 +1,17 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "react", "react-hooks", "react-perf", "unicorn"],
+  "plugins": ["typescript", "react", "react-perf", "unicorn"],
   "categories": {
     "correctness": "error"
   },
   "rules": {
+    "no-debugger": "error",
+    "no-empty": ["error", { "allowEmptyCatch": false }],
+    "no-eval": "error",
     "no-fallthrough": "error",
+    "no-implied-eval": "error",
+    "no-new-func": "error",
+    "no-script-url": "error",
     "curly": ["error", "multi-line"],
     "no-else-return": "error",
     "no-unneeded-ternary": "error",
@@ -14,6 +20,7 @@
     "react/jsx-no-duplicate-props": "error",
     "react/jsx-no-undef": "error",
     "react/no-children-prop": "error",
+    "react/no-danger": "error",
     "react/no-danger-with-children": "error",
     "react/no-direct-mutation-state": "error",
     "react/no-unescaped-entities": "error",
@@ -24,8 +31,16 @@
     "react/jsx-no-target-blank": "error",
     "react/jsx-key": "error",
     "react/self-closing-comp": "error",
-    "react-hooks/rules-of-hooks": "error",
-    "react-hooks/exhaustive-deps": "warn",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-expect-error": "allow-with-description"
+      }
+    ],
     "typescript/consistent-type-definitions": ["error", "type"],
     "typescript/consistent-type-imports": "error",
     "typescript/no-explicit-any": "error",
@@ -44,6 +59,7 @@
         "apps/desktop/src/component-fixtures/**"
       ],
       "rules": {
+        "no-console": "error",
         "no-restricted-imports": [
           "error",
           {

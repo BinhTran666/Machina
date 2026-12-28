@@ -9,10 +9,77 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Note on Semgrep Cloud Managed Scans:
+# Local credential-free Semgrep OSS runs in the `security` job below using
+# `.semgrep/machina.yml` (`--metrics=off`, zero tokens, zero source uploaded).
+# Optional Semgrep Cloud Managed Scans (0 GHA minutes) can be enabled separately
+# by the repository owner in Semgrep UI without adding PR secrets here.
 
 jobs:
+  fast-checks:
+    name: Fast Checks (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: "1.59.0"
+      - name: Resolve OS-native cache directories
+        id: paths
+        run: node scripts/ci/resolve-ci-paths.mjs
+      - name: Restore pnpm store cache
+        id: pnpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.pnpm_store }}
+          key: ${{ runner.os }}-pnpm-v1-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-v1-
+      - name: Install frozen JavaScript dependencies
+        run: just setup
+      - name: Save pnpm store cache on default branch
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.pnpm_store }}
+          key: ${{ runner.os }}-pnpm-v1-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Restore Rust cache for generated binding check
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust-fast
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') }}
+      - name: Verify workflow policy and CI guardrail tests
+        run: |
+          node scripts/ci/workflow-policy.mjs
+          node --test scripts/ci
+      - name: Verify repository policy, architecture invariants, and generated bindings
+        run: |
+          node scripts/skills.mjs --check
+          node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/github-trust.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs scripts/untrusted-github.test.mjs scripts/fixtures/fixtures.test.mjs
+          node scripts/check-workspace-invariants.mjs
+          node scripts/ci/quality-guard.mjs
+          node scripts/bindings.mjs --check
+      - name: Verify formatting, strict lint, design-system rules, and TypeScript types
+        run: |
+          cargo fmt --all --check
+          corepack pnpm exec oxfmt --check apps/desktop/src apps/desktop/tests apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts apps/desktop/vitest.config.ts apps/desktop/playwright.config.ts scripts tests
+          corepack pnpm exec oxlint --deny-warnings -c .oxlintrc.json apps/desktop/src apps/desktop/tests apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts apps/desktop/vitest.config.ts apps/desktop/playwright.config.ts scripts tests
+          corepack pnpm exec oxlint --deny-warnings -c oxlint.design-system.json apps/desktop/src
+          corepack pnpm exec tsc -p apps/desktop --noEmit
+          corepack pnpm --filter @machina/desktop run test:types
+      - name: Run fast desktop unit tests (Vitest)
+        run: just test-desktop-unit
+
   verify:
     strategy:
       fail-fast: false
@@ -30,27 +97,163 @@ jobs:
           package-manager-cache: false
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
         with:
-          just-version: '1.59.0'
+          just-version: "1.59.0"
+      - name: Resolve OS-native cache and browser paths
+        id: paths
+        run: node scripts/ci/resolve-ci-paths.mjs
+      - name: Restore Rust compilation cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: v1-rust-verify
+          key: ${{ matrix.os }}
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') }}
+      - name: Restore pnpm store cache
+        id: pnpm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.pnpm_store }}
+          key: ${{ runner.os }}-${{ matrix.os }}-pnpm-v1-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.os }}-pnpm-v1-
       - name: Install Linux Tauri prerequisites
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-      - run: just setup
-      - name: Install Playwright Chromium dependencies
+      - name: Install frozen JavaScript dependencies
+        run: just setup
+      - name: Save pnpm store cache on default branch
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.pnpm_store }}
+          key: ${{ runner.os }}-${{ matrix.os }}-pnpm-v1-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Restore Playwright Chromium cache
+        id: pw-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.playwright_dir }}
+          key: ${{ runner.os }}-${{ matrix.os }}-playwright-v1-${{ hashFiles('package.json', 'apps/desktop/package.json', 'pnpm-lock.yaml') }}
+      - name: Install Playwright Chromium OS dependencies
         if: runner.os == 'Linux'
         run: corepack pnpm --filter @machina/desktop exec playwright install-deps chromium
-      - name: Install Playwright Chromium
+      - name: Provision pinned Playwright Chromium binary
         run: just test-desktop-browsers
-      - run: just verify
+      - name: Save Playwright Chromium cache on default branch
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.pw-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.playwright_dir }}
+          key: ${{ runner.os }}-${{ matrix.os }}-playwright-v1-${{ hashFiles('package.json', 'apps/desktop/package.json', 'pnpm-lock.yaml') }}
+      - name: Run authoritative workspace verification
+        env:
+          MATRIX_OS: ${{ matrix.os }}
+        run: node scripts/ci/run-verify-ci.mjs
 
   dependencies:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      - name: Audit Rust dependencies, advisories, bans, and licenses
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
           rust-version: "1.100.1"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Audit frozen JavaScript dependency graph (pnpm)
+        run: node scripts/ci/audit-policy.mjs --run
+
+  security:
+    name: Security Scanning (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Resolve tool cache directories
+        id: paths
+        run: node scripts/ci/resolve-ci-paths.mjs --tools-only
+      - name: Restore pinned security scanner archive cache
+        id: tools-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.tools_dir }}
+          key: ${{ runner.os }}-ci-tools-v1-${{ hashFiles('scripts/ci/install-pinned-tool.mjs') }}
+      - name: Install SHA256-verified actionlint, zizmor, and gitleaks
+        env:
+          MACHINA_CI_TOOLS_CACHE: ${{ steps.paths.outputs.tools_dir }}
+        run: node scripts/ci/install-pinned-tool.mjs actionlint zizmor gitleaks
+      - name: Save security scanner archive cache on default branch
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.tools_dir }}
+          key: ${{ runner.os }}-ci-tools-v1-${{ hashFiles('scripts/ci/install-pinned-tool.mjs') }}
+      - name: Lint and audit GitHub Actions workflows
+        run: |
+          actionlint -color
+          zizmor --offline .github/workflows
+          node scripts/ci/workflow-policy.mjs
+      - name: Verify secret policy on synthetic fixture and scan commits (redacted)
+        env:
+          SCAN_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SCAN_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/ci/secret-scan.mjs --run --require-binary
+      - name: Setup pinned uv for credential-free local Semgrep OSS
+        uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8.0.0
+        with:
+          version: "0.14.0"
+          checksum: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+          enable-cache: false
+      - name: Restore uv cache for Semgrep OSS
+        id: uv-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.uv_cache_dir }}
+          key: ${{ runner.os }}-semgrep-1.190.0-v1
+      - name: Install pinned Semgrep OSS (1.190.0) and verify custom SAST rules
+        env:
+          UV_CACHE_DIR: ${{ steps.paths.outputs.uv_cache_dir }}
+        run: |
+          export UV_TOOL_BIN_DIR="$HOME/.local/bin"
+          uv tool install --force semgrep==1.190.0
+          export PATH="$UV_TOOL_BIN_DIR:$PATH"
+          node scripts/ci/verify-semgrep-rules.mjs --require-semgrep
+          node scripts/ci/run-semgrep.mjs
+      - name: Save uv cache for Semgrep OSS on default branch
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.uv-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.paths.outputs.uv_cache_dir }}
+          key: ${{ runner.os }}-semgrep-1.190.0-v1
+
+  ci-required:
+    name: CI required
+    if: always()
+    needs: [fast-checks, verify, dependencies, security]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Require explicit success from every upstream job
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/ci/evaluate-required-gate.mjs
