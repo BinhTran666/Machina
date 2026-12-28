@@ -238,13 +238,31 @@ fn query_repo_metadata(
         });
     }
 
-    let lines = split_stdout_lines(&output.stdout);
-    let [common_git_dir, is_bare_raw, is_inside_raw] = lines.as_slice() else {
+    let trimmed = strip_single_trailing_newline(&output.stdout);
+    let Some(last_sep) = trimmed.iter().rposition(|&b| b == b'\n') else {
         return Err(malformed(
             REV_PARSE_CMD,
-            format!("expected 3 output lines, got {}", lines.len()),
+            "expected 3 output lines, fewer than 2 found",
         ));
     };
+    let is_inside_raw = trimmed[last_sep + 1..]
+        .strip_suffix(b"\r")
+        .unwrap_or(&trimmed[last_sep + 1..]);
+    let before_inside = trimmed[..last_sep]
+        .strip_suffix(b"\r")
+        .unwrap_or(&trimmed[..last_sep]);
+    let Some(prev_sep) = before_inside.iter().rposition(|&b| b == b'\n') else {
+        return Err(malformed(
+            REV_PARSE_CMD,
+            "expected 3 output lines, fewer than 3 found",
+        ));
+    };
+    let is_bare_raw = before_inside[prev_sep + 1..]
+        .strip_suffix(b"\r")
+        .unwrap_or(&before_inside[prev_sep + 1..]);
+    let common_git_dir = before_inside[..prev_sep]
+        .strip_suffix(b"\r")
+        .unwrap_or(&before_inside[..prev_sep]);
     if common_git_dir.is_empty() {
         return Err(malformed(REV_PARSE_CMD, "empty common git directory line"));
     }
@@ -275,13 +293,7 @@ fn query_toplevel(
         });
     }
 
-    let lines = split_stdout_lines(&output.stdout);
-    let [toplevel] = lines.as_slice() else {
-        return Err(malformed(
-            TOPLEVEL_CMD,
-            format!("expected 1 output line, got {}", lines.len()),
-        ));
-    };
+    let toplevel = strip_single_trailing_newline(&output.stdout);
     if toplevel.is_empty() {
         return Err(malformed(TOPLEVEL_CMD, "empty toplevel path line"));
     }
@@ -684,15 +696,9 @@ fn strip_trailing_unix_slashes(raw: &[u8]) -> &[u8] {
     &raw[..end]
 }
 
-fn split_stdout_lines(raw: &[u8]) -> Vec<&[u8]> {
-    if raw.is_empty() {
-        return Vec::new();
-    }
-    let trimmed = raw.strip_suffix(b"\n").unwrap_or(raw);
-    trimmed
-        .split(|&b| b == b'\n')
-        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
-        .collect()
+fn strip_single_trailing_newline(raw: &[u8]) -> &[u8] {
+    let without_lf = raw.strip_suffix(b"\n").unwrap_or(raw);
+    without_lf.strip_suffix(b"\r").unwrap_or(without_lf)
 }
 
 fn parse_git_bool(command: &str, field: &str, raw: &[u8]) -> Result<bool, InspectionError> {

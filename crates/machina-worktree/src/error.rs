@@ -91,11 +91,6 @@ pub enum InspectionError {
         /// Error message.
         message: String,
     },
-    /// Temporary Stage 1 placeholder for unimplemented modules.
-    NotImplemented {
-        /// Component name that has not yet been implemented.
-        component: &'static str,
-    },
 }
 
 impl fmt::Display for InspectionError {
@@ -175,9 +170,6 @@ impl fmt::Display for InspectionError {
             },
             Self::Io { context, message } => {
                 write!(f, "i/o error during {context}: {message}")
-            }
-            Self::NotImplemented { component } => {
-                write!(f, "component '{component}' is not implemented yet")
             }
         }
     }

@@ -668,3 +668,59 @@ fn discover_repository_handles_gitdir_and_windows_path_variants() -> Result<(), 
 
     Ok(())
 }
+
+#[test]
+fn discover_repository_preserves_embedded_newlines_in_paths() -> Result<(), Box<dyn Error>> {
+    let dir = TempDir::new("embedded-nl")?;
+    let query = TrustedRoot::from_path(dir.path().to_path_buf())?;
+    let config = ProcessConfig::default();
+
+    let mut list_out = Vec::new();
+    append_stanza(
+        &mut list_out,
+        b"/tmp/repo\nline",
+        &[
+            format!("HEAD {OID_A}").as_bytes(),
+            b"branch refs/heads/main",
+        ],
+    );
+
+    let runner = MockGitRunner::new(vec![
+        ok_output(b"/tmp/repo\nline/.git\nfalse\ntrue\n"),
+        ok_output(b"/tmp/repo\nline\n"),
+        ok_output(&list_out),
+    ]);
+    let discovery = discover_repository(&runner, &query, &config)?;
+    assert_read_only_commands(&runner.recorded()?);
+    assert_eq!(
+        discovery.common_git_dir.raw_bytes(),
+        b"/tmp/repo\nline/.git"
+    );
+    assert_eq!(
+        discovery.matched_worktree_id.as_ref(),
+        Some(&discovery.worktrees[0].id)
+    );
+
+    let too_few_runner = MockGitRunner::new(vec![ok_output(b"false\ntrue\n")]);
+    assert!(matches!(
+        discover_repository(&too_few_runner, &query, &config),
+        Err(InspectionError::MalformedOutput { .. })
+    ));
+
+    let empty_common_runner = MockGitRunner::new(vec![ok_output(b"\nfalse\ntrue\n")]);
+    assert!(matches!(
+        discover_repository(&empty_common_runner, &query, &config),
+        Err(InspectionError::MalformedOutput { .. })
+    ));
+
+    let empty_toplevel_runner = MockGitRunner::new(vec![
+        ok_output(b"/tmp/repo/.git\nfalse\ntrue\n"),
+        ok_output(b"\r\n"),
+    ]);
+    assert!(matches!(
+        discover_repository(&empty_toplevel_runner, &query, &config),
+        Err(InspectionError::MalformedOutput { .. })
+    ));
+
+    Ok(())
+}
