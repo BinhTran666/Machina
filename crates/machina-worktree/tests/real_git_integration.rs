@@ -722,9 +722,31 @@ fn ac2_real_merge_conflict() -> Result<(), Box<dyn Error>> {
     run_git(&conflict_repo, &["commit", "-m", "main edit"])?;
     let merge_output = Command::new("git")
         .current_dir(&conflict_repo)
-        .args(["merge", "--no-commit", "side"])
+        .args([
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=Machina Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "merge",
+            "--no-commit",
+            "side",
+        ])
         .output()?;
-    assert!(!merge_output.status.success());
+    let merge_stdout = String::from_utf8_lossy(&merge_output.stdout);
+    let merge_stderr = String::from_utf8_lossy(&merge_output.stderr);
+    assert_eq!(
+        merge_output.status.code(),
+        Some(1),
+        "expected merge conflict exit code 1 (stdout: {merge_stdout}; stderr: {merge_stderr})"
+    );
+    assert!(
+        merge_stdout.contains("CONFLICT") || merge_stderr.contains("CONFLICT"),
+        "expected CONFLICT in git merge output (stdout: {merge_stdout}; stderr: {merge_stderr})"
+    );
 
     let inspector = WorktreeInspector::with_system_git(ProcessConfig::default())?;
     let mut guard = ResponseGuard::new();

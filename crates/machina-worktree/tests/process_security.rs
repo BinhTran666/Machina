@@ -655,9 +655,13 @@ fn run_git_never_executes_local_repo_helper_sentinels() -> TestResult {
 
     let diff_out = runner.run_git(&root, &[OsStr::new("diff")], &config)?;
     let diff_stderr = String::from_utf8_lossy(&diff_out.stderr);
+    // Git reports `cannot spawn` on Windows and `cannot run` on Unix when `diff.external=` is blank.
     assert!(
         diff_out.exit_code == 0
-            || (diff_out.exit_code == 128 && diff_stderr.contains("cannot spawn")),
+            || (diff_out.exit_code == 128
+                && (diff_stderr.contains("cannot spawn")
+                    || diff_stderr.contains("cannot run")
+                    || diff_stderr.contains("external diff died"))),
         "unexpected git diff result (exit {}): {diff_stderr}",
         diff_out.exit_code
     );
