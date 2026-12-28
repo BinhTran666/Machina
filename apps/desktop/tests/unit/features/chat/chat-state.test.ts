@@ -4,7 +4,7 @@ import {
   isTurnActive,
   reduceChatStore,
   selectSessionState,
-} from "./conversation-reducer";
+} from "../../../../src/features/chat/conversation-reducer";
 import type {
   AgentEvent,
   AssistantTurnEntry,
@@ -13,9 +13,9 @@ import type {
   PermissionRequest,
   SessionPhase,
   ToolCallRecord,
-} from "./conversation-types";
-import { toSessionKey } from "./session-identity";
-import type { ChatSessionRef } from "./session-identity";
+} from "../../../../src/features/chat/conversation-types";
+import { toSessionKey } from "../../../../src/features/chat/session-identity";
+import type { ChatSessionRef } from "../../../../src/features/chat/session-identity";
 
 const OAK_MAIN: ChatSessionRef = { worktreeId: "oak", sessionId: "main" };
 const PINE_MAIN: ChatSessionRef = { worktreeId: "pine", sessionId: "main" };

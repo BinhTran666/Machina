@@ -15,8 +15,8 @@ Focused commands:
 | Scope | Command | Notes |
 | --- | --- | --- |
 | Test typecheck | `corepack pnpm --filter @machina/desktop run test:types` | Runs `tsc -p tsconfig.test.json --noEmit` with strict flags intact. |
-| Unit tests (Vitest) | `just test-desktop-unit` | Runs `src/**/*.test.{ts,tsx}`. Filter with `corepack pnpm --filter @machina/desktop run test:unit <path>`. |
-| Browser specs (Playwright) | `just test-desktop-e2e` | Runs `src/**/*.spec.{ts,tsx}` headless. Filter with `corepack pnpm --filter @machina/desktop run test:e2e <path>`. |
+| Unit tests (Vitest) | `just test-desktop-unit` | Runs `tests/unit/**/*.test.{ts,tsx}`. Filter with `corepack pnpm --filter @machina/desktop run test:unit <path>`. |
+| Browser specs (Playwright) | `just test-desktop-e2e` | Runs `tests/e2e/**/*.spec.{ts,tsx}` headless. Filter with `corepack pnpm --filter @machina/desktop run test:e2e <path>`. |
 | Local Chromium install | `just test-desktop-browsers` | Downloads the pinned Playwright Chromium binary on demand. |
 
 ### Browser setup and resolution
@@ -30,13 +30,13 @@ Focused commands:
 ### Verification, CI and platform boundaries
 
 - `just check`, `just verify` and `just check-diff` (for desktop or shared workspace edits) run test type-checking in the `web` stage and Vitest + Playwright in the `desktop-tests` stage. Pure `crates/`, `apps/desktop/src-tauri/` and Markdown-only edits skip `desktop-tests`.
-- `just check-diff` caches `web` and `desktop-tests` against `apps/desktop/src`, desktop test/build configs, manifests, `scripts/fixtures/`, Node version and browser/CI environment variables (`MACHINA_FIXTURES_BROWSER`, `PLAYWRIGHT_BROWSERS_PATH`, `LOCALAPPDATA`, `PROGRAMFILES`, `PROGRAMFILES(X86)`, `CI`), including gitignored files.
+- `just check-diff` caches `web` and `desktop-tests` against `apps/desktop/src`, `apps/desktop/tests`, desktop test/build configs, manifests, `scripts/fixtures/`, Node version and browser/CI environment variables (`MACHINA_FIXTURES_BROWSER`, `PLAYWRIGHT_BROWSERS_PATH`, `LOCALAPPDATA`, `PROGRAMFILES`, `PROGRAMFILES(X86)`, `CI`), including gitignored files. (`policy` also hashes `apps/desktop/src` and `apps/desktop/tests`.)
 - CI runs `just setup`, installs Playwright's Chromium (`playwright install-deps chromium` on Linux, then `just test-desktop-browsers` on all OSes), and runs `just verify` on Node 24 (`ubuntu-24.04`, `windows-2025`, `macos-26`).
 - Native CI runs on Windows, macOS and Linux do not prove the WSL execution path, native WebView2/WebKit rendering, DPI scaling, IME or focus transfer. Verify those behaviors in the native shell (`just smoke-windows` or native Tauri runs).
 
 ### Production bundle isolation
 
-- `apps/desktop/tsconfig.json` excludes test/spec files, `*.spec-support.ts` and `src/test-support/**` so Vitest, Playwright and Node types stay out of production compilation. `apps/desktop/tsconfig.test.json` extends it with strict flags intact for test and config type-checking.
+- `apps/desktop/tsconfig.json` includes only `src` (which contains no test runners or test helpers), keeping Vitest, Playwright and Node types out of production compilation. `apps/desktop/tsconfig.test.json` extends it with strict flags intact to type-check `src`, `tests` and desktop test configs.
 - `apps/desktop/vite.config.ts` bundles only the app entry; component fixtures load only through `apps/desktop/vite.fixtures.config.ts`, and `oxlint` plus [boundaries.mjs](../scripts/boundaries.mjs) reject production imports of `*.fixture.*`.
 
 ## Anti-patterns to avoid

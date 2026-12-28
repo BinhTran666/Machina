@@ -17,7 +17,7 @@ import {
   resolveViewportTier,
   toggleInspectorPane,
   toggleNavigatorPane,
-} from "./layout-model";
+} from "../../../src/workbench/layout-model";
 
 describe("workbench layout model", () => {
   it("resolveViewportTier classifies wide, medium, and narrow breakpoints", () => {

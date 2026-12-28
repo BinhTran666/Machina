@@ -19,11 +19,11 @@ Verify UI changes in the native shell (`just smoke-windows` or native Tauri run)
 
 ## Desktop tests
 
-Write all desktop tests in strict TypeScript—never add `*.test.mjs` files under `apps/desktop/src` and never spin up `vite.createServer` or `ssrLoadModule` inside unit tests:
+Write all desktop tests in strict TypeScript under `apps/desktop/tests/` (mirroring `src/` structure)—keep `src/` free of test runners and helpers (sibling `*.fixture.tsx` visual fixtures stay co-located in `src/`), never add `*.test.mjs` files, and never spin up `vite.createServer` or `ssrLoadModule` inside unit tests:
 
-- **Unit tests (Vitest):** `src/**/*.test.{ts,tsx}` using static typed imports (`import { describe, expect, it } from "vitest"`). Do not mix browser specs into Vitest or add a DOM simulation dependency unless a real test needs one.
-- **Browser interaction tests (Playwright Test, headless):** `src/**/*.spec.{ts,tsx}` importing `{ expect, test }` from `src/test-support/fixture-page.ts` against `*.fixture.tsx` fixtures. Verify real visible behavior, focus, scrolling, and clipping rather than CSS class strings.
-- **Browser-test helpers:** name Playwright-only helper modules `*.spec-support.ts` or place them under `src/test-support/` so they stay excluded from production `tsconfig.json` while remaining strictly checked by `tsconfig.test.json`.
+- **Unit tests (Vitest):** `tests/unit/**/*.test.{ts,tsx}` using static typed imports (`import { describe, expect, it } from "vitest"`). Do not mix browser specs into Vitest or add a DOM simulation dependency unless a real test needs one.
+- **Browser interaction tests (Playwright Test, headless):** `tests/e2e/**/*.spec.{ts,tsx}` importing `{ expect, test }` from `tests/support/fixture-page.ts` against `*.fixture.tsx` fixtures. Verify real visible behavior, focus, scrolling, and clipping rather than CSS class strings.
+- **Browser-test helpers:** place Playwright-only helper modules under `tests/support/` so they stay out of `src/` and production `tsconfig.json` while remaining strictly checked by `tsconfig.test.json`.
 - **Node infrastructure tests:** keep repository tooling tests under `scripts/*.test.mjs`.
 
 Run `just test-desktop` for test type-checking (`tsconfig.test.json`), Vitest unit tests and headless Playwright browser specs. Use `just test-desktop-unit` or `just test-desktop-e2e` for focused runs, and `just test-desktop-browsers` for explicit local Chromium installation. See [docs/testing.md](../../docs/testing.md) for browser overrides (`MACHINA_FIXTURES_BROWSER`), CI expectations and bundle isolation.

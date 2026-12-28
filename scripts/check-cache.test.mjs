@@ -82,14 +82,16 @@ test("computeWorkspaceHash distinguishes dangling symlink from deleted file", (t
   assert.notEqual(deletedHash, symlinkHash);
 });
 
-test("computeWorkspaceHash invalidates web and desktop-tests for ignored test files and configs", (t) => {
+test("computeWorkspaceHash invalidates policy, web and desktop-tests for ignored test files and configs", (t) => {
   const dir = initTempRepo(t);
+  mkdirSync(join(dir, "apps/desktop/tests/unit"), { recursive: true });
+  mkdirSync(join(dir, "apps/desktop/tests/e2e"), { recursive: true });
   writeFileSync(
     join(dir, ".gitignore"),
     `${[
       "apps/desktop/src/ignored.ts",
-      "apps/desktop/src/ignored.test.ts",
-      "apps/desktop/src/ignored.spec.ts",
+      "apps/desktop/tests/unit/ignored.test.ts",
+      "apps/desktop/tests/e2e/ignored.spec.ts",
       "apps/desktop/vitest.config.ts",
       "apps/desktop/playwright.config.ts",
       "apps/desktop/tsconfig.test.json",
@@ -98,15 +100,34 @@ test("computeWorkspaceHash invalidates web and desktop-tests for ignored test fi
   execFileSync("git", ["add", ".gitignore"], { cwd: dir });
   execFileSync("git", ["commit", "-q", "-m", "ignore desktop test inputs"], { cwd: dir });
 
-  for (const stage of ["web", "desktop-tests"]) {
+  for (const [stage, files] of [
+    [
+      "policy",
+      ["apps/desktop/tests/unit/ignored.test.ts", "apps/desktop/tests/e2e/ignored.spec.ts"],
+    ],
+    [
+      "web",
+      [
+        "apps/desktop/tests/unit/ignored.test.ts",
+        "apps/desktop/tests/e2e/ignored.spec.ts",
+        "apps/desktop/vitest.config.ts",
+        "apps/desktop/playwright.config.ts",
+        "apps/desktop/tsconfig.test.json",
+      ],
+    ],
+    [
+      "desktop-tests",
+      [
+        "apps/desktop/tests/unit/ignored.test.ts",
+        "apps/desktop/tests/e2e/ignored.spec.ts",
+        "apps/desktop/vitest.config.ts",
+        "apps/desktop/playwright.config.ts",
+        "apps/desktop/tsconfig.test.json",
+      ],
+    ],
+  ]) {
     let prev = computeWorkspaceHash(stage, dir);
-    for (const rel of [
-      "apps/desktop/src/ignored.test.ts",
-      "apps/desktop/src/ignored.spec.ts",
-      "apps/desktop/vitest.config.ts",
-      "apps/desktop/playwright.config.ts",
-      "apps/desktop/tsconfig.test.json",
-    ]) {
+    for (const rel of files) {
       writeFileSync(join(dir, rel), `// ${stage}\n`);
       const created = computeWorkspaceHash(stage, dir);
       assert.notEqual(prev, created, `${stage} cache must miss when ${rel} is created`);

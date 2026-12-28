@@ -1,4 +1,4 @@
-import { expect, test } from "../test-support/fixture-page";
+import { expect, test } from "../../support/fixture-page";
 
 test.describe("PR #7 CodeRabbit regression suite", () => {
   test("WorkspaceRightPanel connects active tab and tabpanel via aria-controls and aria-labelledby", async ({

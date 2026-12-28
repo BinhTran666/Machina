@@ -1,5 +1,5 @@
-import { expect, test } from "../../test-support/fixture-page";
-import { stepUntil } from "./chat-stepping.spec-support";
+import { expect, test } from "../../../support/fixture-page";
+import { stepUntil } from "../../../support/chat-stepping";
 
 test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", () => {
   test("manual walkthrough on Interactive covers draft isolation, deny, stop + late chunk, known failure + single retry", async ({

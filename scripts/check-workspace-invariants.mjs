@@ -19,6 +19,7 @@ for (const pkg of packages) {
 }
 
 checkSources("apps/desktop/src");
+checkSources("apps/desktop/tests");
 const tauri = "apps/desktop/src-tauri";
 const config = JSON.parse(read(`${tauri}/tauri.conf.json`));
 if (JSON.stringify(config.app.security.capabilities) !== '["shell"]') {
