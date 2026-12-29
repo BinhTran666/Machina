@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   activityTextLabel,
   changeCountLabel,
@@ -10,6 +10,7 @@ import {
   nextKeyboardSessionKey,
   reconcileSelectionAfterCatalogChange,
   reorderRepositories,
+  repositoryMonogram,
   resolveSelection,
   sessionKeyEquals,
   sessionKeyToken,
@@ -307,5 +308,37 @@ describe("worktrees behavior", () => {
     expect(clearToken).toBeGreaterThan(pineToken);
     expect(guard.canCommit(pineToken, pineMain)).toBe(false);
     expect(guard.canCommit(clearToken, pineMain)).toBe(false);
+  });
+
+  it("repositoryMonogram preserves grapheme clusters for emoji and combining diacritics", () => {
+    expect(repositoryMonogram("machina")).toBe("MA");
+    expect(repositoryMonogram("machina-core")).toBe("MC");
+    expect(repositoryMonogram("🚀-rocket")).toBe("🚀R");
+    expect(repositoryMonogram("🔥app")).toBe("🔥A");
+    expect(repositoryMonogram("e\u0301clair-tools")).toBe("E\u0301T");
+    expect(repositoryMonogram("   ")).toBe("");
+  });
+
+  it("repositoryMonogram preserves joined emoji and combining marks when Intl.Segmenter is unavailable", async () => {
+    const originalSegmenter = Intl.Segmenter;
+    try {
+      Object.defineProperty(Intl, "Segmenter", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      vi.resetModules();
+      const freshModel = await import("../../../../src/features/worktrees/model");
+      expect(freshModel.repositoryMonogram("👩‍💻-tools")).toBe("👩‍💻T");
+      expect(freshModel.repositoryMonogram("e\u0301clair-tools")).toBe("E\u0301T");
+      expect(freshModel.repositoryMonogram("🇺🇸-app")).toBe("🇺🇸A");
+    } finally {
+      Object.defineProperty(Intl, "Segmenter", {
+        configurable: true,
+        writable: true,
+        value: originalSegmenter,
+      });
+      vi.resetModules();
+    }
   });
 });

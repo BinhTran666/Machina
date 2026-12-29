@@ -95,12 +95,14 @@ export function PermissionPromptCard({
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain py-0.5 [scrollbar-width:thin]">
           <dl className="m-0 grid grid-cols-1 gap-x-3 gap-y-0.5 text-xs @sm:grid-cols-[auto_minmax(0,1fr)] @sm:gap-y-1">
             <dt className="text-fg-muted">Action</dt>
-            <dd className="m-0 min-w-0 break-words text-fg">{request.action}</dd>
+            <dd className="m-0 min-w-0 [overflow-wrap:anywhere] text-fg">{request.action}</dd>
             <dt className="text-fg-muted">Target</dt>
-            <dd className="m-0 min-w-0 break-words font-mono text-fg">{request.target}</dd>
+            <dd className="m-0 min-w-0 [overflow-wrap:anywhere] font-mono text-fg">
+              {request.target}
+            </dd>
           </dl>
 
-          <p className="m-0 break-words font-mono text-xs text-fg-muted">
+          <p className="m-0 [overflow-wrap:anywhere] font-mono text-xs text-fg-muted">
             Session: {formatSessionBadge(request.session)} · {request.requestId}
           </p>
 

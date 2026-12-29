@@ -20,6 +20,7 @@ export {
   formatHostStatusLabel,
   type HostConnectionState,
   type RepositoryGroup,
+  repositoryMonogram,
   type ResolvedSelection,
   resolveSelection,
   type RightPanelView,

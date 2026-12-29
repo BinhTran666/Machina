@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path, { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const root = ".agents/skills";
 const pinned = JSON.parse(readFileSync(".agents/skills.lock.json", "utf8"));
@@ -34,6 +35,23 @@ const groups = new Map([
       "diffs",
     ],
   ],
+  [
+    "design",
+    [
+      "animation-vocabulary",
+      "ask-emil",
+      "ask-sonner",
+      "break-ui",
+      "choreograph",
+      "emil-design-eng",
+      "fix-layout-shift",
+      "improve-animations",
+      "learn-taste",
+      "pick-ui-library",
+      "prototype",
+      "ui-research",
+    ],
+  ],
   ["mcp", ["mcp-builder"]],
   ["review", ["coderabbit-autofix"]],
 ]);
@@ -58,6 +76,39 @@ function digest(dir) {
     sum.update(`${path}\0${createHash("sha256").update(data).digest("hex")}\n`);
   }
   return sum.digest("hex");
+}
+
+export function findBrokenSkillReferences(skillsRoot, installedNames) {
+  const errors = [];
+  for (const name of installedNames) {
+    const dir = `${skillsRoot}/${name}`;
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+      const full = join(entry.parentPath, entry.name);
+      const text = readFileSync(full, "utf8");
+      for (const [, target] of text.matchAll(/\.\.\/([a-z0-9-]+)\/SKILL\.md\b/g)) {
+        if (!installedNames.has(target)) {
+          errors.push(`${name}/${entry.name} references uninstalled skill '${target}'`);
+        }
+      }
+      if (name === "ask-emil" && entry.name === "SKILL.md") {
+        for (const [, route] of text.matchAll(/`\/([a-z0-9-]+)(?:\s+[^`]+)?`/g)) {
+          if (!installedNames.has(route)) {
+            errors.push(`${name}/${entry.name} routes to uninstalled skill '/${route}'`);
+          }
+        }
+      }
+    }
+  }
+  return errors;
+}
+
+export function hasLicenseNotice(dir) {
+  for (const candidate of ["LICENSE", "LICENSE.txt"]) {
+    const file = join(dir, candidate);
+    if (existsSync(file) && readFileSync(file, "utf8").trim().length > 0) return true;
+  }
+  return false;
 }
 
 function check() {
@@ -85,16 +136,27 @@ function check() {
         `Check provenance and local edits for ${name} against .agents/skills.lock.json`,
       );
     }
+    if (!hasLicenseNotice(dir)) {
+      throw new Error(`Missing LICENSE or LICENSE.txt notice in pinned skill: ${name}`);
+    }
+  }
+  const broken = findBrokenSkillReferences(root, names);
+  if (broken.length > 0) {
+    throw new Error(`Broken skill references: ${broken.join("; ")}`);
   }
   console.log(
     `Verified ${names.size} skills including ${Object.keys(pinned).length} pinned imports`,
   );
 }
 
-const topic = process.argv[2] ?? "all";
-if (topic === "--check") check();
-else if (topic === "all") {
-  for (const [group, names] of groups) console.log(group, names.join(", "));
-} else if (groups.has(topic)) {
-  for (const name of groups.get(topic)) console.log(`${root}/${name}/SKILL.md`);
-} else throw new Error("Run just skills for available groups");
+const isMain =
+  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isMain) {
+  const topic = process.argv[2] ?? "all";
+  if (topic === "--check") check();
+  else if (topic === "all") {
+    for (const [group, names] of groups) console.log(group, names.join(", "));
+  } else if (groups.has(topic)) {
+    for (const name of groups.get(topic)) console.log(`${root}/${name}/SKILL.md`);
+  } else throw new Error("Run just skills for available groups");
+}

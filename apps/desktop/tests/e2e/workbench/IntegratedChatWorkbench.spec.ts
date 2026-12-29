@@ -113,8 +113,10 @@ test.describe("integrated workbench and embedded chat demo", () => {
 
     await navHandle.focus();
     await page.keyboard.press("End");
+    await expect(navHandle).toHaveAttribute("aria-valuenow", "400");
     await inspHandle.focus();
     await page.keyboard.press("End");
+    await expect(inspHandle).toHaveAttribute("aria-valuenow", "420");
 
     // 1034px viewport minus 64px fixture stage padding = 970px workbench root width.
     await page.setViewportSize({ width: 1034, height: 820 });
@@ -135,6 +137,11 @@ test.describe("integrated workbench and embedded chat demo", () => {
         return metrics;
       })
       .toBe(970);
+
+    // Wait for Workbench's ResizeObserver to commit clamped side-pane widths before measuring.
+    await expect
+      .poll(async () => Number(await navHandle.getAttribute("aria-valuenow")))
+      .toBeLessThan(400);
 
     const layoutMetrics = await page.evaluate(() => {
       const root = document.querySelector('[data-slot="workbench-root"]');
