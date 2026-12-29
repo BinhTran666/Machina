@@ -66,12 +66,6 @@ In a framework, keep the class names and structure; only the rendering syntax ch
     width 250ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
-  .proto-picker-item { transition: none; }
-  .proto-picker-item:active { transform: none; }
-}
-
 .proto-picker-item {
   position: relative; /* sits above the highlight */
   display: flex;
@@ -97,6 +91,12 @@ In a framework, keep the class names and structure; only the rendering syntax ch
 
 .proto-picker-item:active {
   transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+  .proto-picker-item { transition: none; }
+  .proto-picker-item:active { transform: none; }
 }
 
 .proto-picker-item:focus-visible {

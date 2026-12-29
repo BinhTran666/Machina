@@ -181,7 +181,7 @@
     "path": "skills/prototype",
     "license": "MIT",
     "modified": ["PICKER.md"],
-    "sha256": "bd3cd678cb4e5733b9ca993cd3448cb195a69c3c9dd71a3ef24df8f182ff6503"
+    "sha256": "d43711917cdc8be7d9d9ab4ef5f582bb1c2acd8ed8e78dbde74f19fa2f9f6548"
   },
   "rust-skills": {
     "repo": "leonardomso/rust-skills",
