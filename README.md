@@ -48,7 +48,8 @@ just test-desktop-browsers
 | Command | What it runs |
 | --- | --- |
 | `just test-desktop` | Desktop test type-checking (`tsconfig.test.json`), Vitest unit tests (`*.test.{ts,tsx}`), and headless Playwright specs (`*.spec.{ts,tsx}`). Focused variants: `just test-desktop-unit`, `just test-desktop-e2e`. |
-| `just check-diff` | Policy checks plus the affected workspace stages for changes against `HEAD` (including untracked files), with local stage caching. |
+| `just check-crate <pkg>` | Fast inner-loop Rust check for one workspace crate (`clippy --no-deps` with `CARGO_BUILD_WARNINGS=deny` and `cargo test -p <pkg>`). |
+| `just check-diff` | Policy checks plus the affected workspace stages for changes against `HEAD` (including untracked files), scoping Rust checks to modified crates and their workspace dependents with local stage caching. |
 | `just check` | Policy checks, Rust `fmt`/`clippy`/tests, `oxfmt`, `oxlint` (including `@shadcn/lint` and `react-doctor`), TypeScript checks, and `just test-desktop`. |
 | `just agent verify` | Runs `just check`, the Clippy unwrap-rejection fixture, and debug builds for the Tauri shell, daemon, and WSL relay. Prints a concise summary and saves the full log under `.local/`. |
 | `just audit` | Runs `cargo deny check` for Rust advisories, sources, bans, and licenses (requires `cargo-deny`). |

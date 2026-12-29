@@ -1,7 +1,14 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import process from "node:process";
 import { computeWorkspaceHash, isStageCached, readCache, recordStagePass } from "./check-cache.mjs";
+import {
+  buildCrateCheckCommands,
+  buildRustStageCommands,
+  collectChangedFiles,
+  loadWorkspaceMetadata,
+  resolveAffectedRustPackages,
+} from "./rust-scope.mjs";
 
 const task = process.argv[2];
 const summary = process.argv.includes("--summary");
@@ -18,17 +25,13 @@ const commands = {
   ],
   policy: [
     "node scripts/skills.mjs --check",
-    "node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/github-trust.test.mjs scripts/navigation.test.mjs scripts/spec-check.test.mjs scripts/untrusted-github.test.mjs scripts/fixtures/fixtures.test.mjs scripts/ci/audit-policy.test.mjs scripts/ci/evaluate-required-gate.test.mjs scripts/ci/install-pinned-tool.test.mjs scripts/ci/quality-guard.test.mjs scripts/ci/resolve-ci-paths.test.mjs scripts/ci/run-verify-ci.test.mjs scripts/ci/secret-scan.test.mjs scripts/ci/verify-semgrep-rules.test.mjs scripts/ci/workflow-policy.test.mjs",
+    "node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/github-trust.test.mjs scripts/navigation.test.mjs scripts/rust-scope.test.mjs scripts/spec-check.test.mjs scripts/untrusted-github.test.mjs scripts/fixtures/fixtures.test.mjs scripts/ci/audit-policy.test.mjs scripts/ci/evaluate-required-gate.test.mjs scripts/ci/install-pinned-tool.test.mjs scripts/ci/quality-guard.test.mjs scripts/ci/resolve-ci-paths.test.mjs scripts/ci/run-verify-ci.test.mjs scripts/ci/secret-scan.test.mjs scripts/ci/verify-semgrep-rules.test.mjs scripts/ci/workflow-policy.test.mjs",
     "node scripts/ci/workflow-policy.mjs",
     "node scripts/ci/quality-guard.mjs",
     "node scripts/check-workspace-invariants.mjs",
     "node scripts/bindings.mjs --check",
   ],
-  rust: [
-    "cargo fmt --all --check",
-    "cargo clippy --locked --workspace --all-targets -- -D warnings",
-    "cargo test --locked --workspace --all-targets",
-  ],
+  rust: buildRustStageCommands({ scope: "workspace", packages: [] }),
   web: [
     "corepack pnpm exec oxfmt --check apps/desktop/src apps/desktop/tests apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts apps/desktop/vitest.config.ts apps/desktop/playwright.config.ts scripts tests",
     "corepack pnpm exec oxlint --deny-warnings -c .oxlintrc.json apps/desktop/src apps/desktop/tests apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts apps/desktop/vitest.config.ts apps/desktop/playwright.config.ts scripts tests",
@@ -46,19 +49,18 @@ const commands = {
     "cargo build --locked -p machina-daemon -p machina-wsl-relay",
   ],
 };
-function changedTasks() {
-  const git = (...args) =>
-    execFileSync("git", args, { encoding: "utf8" }).split("\0").filter(Boolean);
-  const files = [
-    ...git("diff", "--name-only", "-z", "HEAD"),
-    ...git("ls-files", "--others", "--exclude-standard", "-z"),
-  ];
+function changedTasks(files) {
   const orderedStages = ["policy", "rust", "web", "desktop-tests"];
   const groups = new Set(["policy"]);
   for (const path of files) {
     if (
       path.startsWith("apps/desktop/src-tauri/") ||
+      path.startsWith("apps/daemon/") ||
+      path.startsWith("apps/wsl-relay/") ||
       path.startsWith("crates/") ||
+      path.startsWith(".cargo/") ||
+      path.startsWith("tests/guardrails/") ||
+      path === "Cargo.lock" ||
       /\.(rs|toml)$/.test(path)
     ) {
       groups.add("rust");
@@ -71,22 +73,36 @@ function changedTasks() {
   }
   return orderedStages.filter((stage) => groups.has(stage));
 }
-function stages() {
+function stageCommands(stage, diffFiles) {
+  if (stage === "rust" && task === "check-diff") {
+    const scope = resolveAffectedRustPackages(diffFiles, loadWorkspaceMetadata());
+    return buildRustStageCommands(scope);
+  }
+  if (stage === "crate") {
+    const pkg = process.argv.slice(3).find((arg) => !arg.startsWith("-"));
+    return buildCrateCheckCommands(pkg, loadWorkspaceMetadata());
+  }
+  return commands[stage];
+}
+function stages(diffFiles) {
   switch (task) {
     case "doctor":
       return ["tools"];
+    case "check-crate":
+      return ["crate"];
     case "check-diff":
-      return changedTasks();
+      return changedTasks(diffFiles);
     case "check":
       return ["policy", "rust", "web", "desktop-tests"];
     case "verify":
       return ["policy", "rust", "web", "desktop-tests", "builds"];
     default:
-      throw new Error("Expected doctor, check-diff, check or verify");
+      throw new Error("Expected doctor, check-crate, check-diff, check or verify");
   }
 }
 
-const plan = stages();
+const diffFiles = task === "check-diff" ? collectChangedFiles() : [];
+const plan = stages(diffFiles);
 const cache = useCache ? readCache() : {};
 if (summary) mkdirSync(".local", { recursive: true });
 const fd = summary ? openSync(log, "w") : undefined;
@@ -97,11 +113,19 @@ for (const stage of plan) {
     else console.log(`> ${stage}: unchanged since last passing check-diff (cached)`);
     continue;
   }
-  for (const command of commands[stage]) {
+  for (const entry of stageCommands(stage, diffFiles)) {
+    const argv = Array.isArray(entry)
+      ? entry
+      : typeof entry === "string"
+        ? entry.split(" ")
+        : entry.argv;
+    const extraEnv = typeof entry === "object" && !Array.isArray(entry) ? entry.env : undefined;
+    const [exe, ...args] = argv;
+    const command = argv.join(" ");
     if (!summary) console.log(`> ${command}`);
-    const [exe, ...args] = command.split(" ");
     // Only fixed commands above are passed through cmd.exe for Corepack's .cmd shim.
     const result = spawnSync(exe, args, {
+      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
       shell: windows && exe === "corepack",
       stdio: summary ? ["ignore", fd, fd] : "inherit",
     });

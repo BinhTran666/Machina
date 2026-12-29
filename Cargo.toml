@@ -50,4 +50,13 @@ wildcard_enum_match_arm = "deny"
 too_many_lines = "warn"
 
 [profile.dev]
-debug = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.debug]
+debug = 2
+
+[profile.debug.package."*"]
+debug = 2
