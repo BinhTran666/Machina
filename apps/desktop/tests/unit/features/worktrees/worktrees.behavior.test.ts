@@ -10,6 +10,7 @@ import {
   nextKeyboardSessionKey,
   reconcileSelectionAfterCatalogChange,
   reorderRepositories,
+  repositoryMonogram,
   resolveSelection,
   sessionKeyEquals,
   sessionKeyToken,
@@ -307,5 +308,14 @@ describe("worktrees behavior", () => {
     expect(clearToken).toBeGreaterThan(pineToken);
     expect(guard.canCommit(pineToken, pineMain)).toBe(false);
     expect(guard.canCommit(clearToken, pineMain)).toBe(false);
+  });
+
+  it("repositoryMonogram preserves grapheme clusters for emoji and combining diacritics", () => {
+    expect(repositoryMonogram("machina")).toBe("MA");
+    expect(repositoryMonogram("machina-core")).toBe("MC");
+    expect(repositoryMonogram("🚀-rocket")).toBe("🚀R");
+    expect(repositoryMonogram("🔥app")).toBe("🔥A");
+    expect(repositoryMonogram("e\u0301clair-tools")).toBe("E\u0301T");
+    expect(repositoryMonogram("   ")).toBe("");
   });
 });

@@ -36,10 +36,10 @@ const DENSITY_COLUMN_CLASS: Record<ChatDensity, string> = {
 };
 
 const SEND_BUTTON_PRIMARY_CLASS =
-  "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-accent-fg transition-opacity outline-none hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
+  "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-accent-fg transition-[opacity,transform] duration-[var(--duration-press)] ease-out active:scale-[0.97] motion-reduce:active:scale-100 outline-none hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
 
 const SEND_BUTTON_DEMOTED_CLASS =
-  "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-secondary text-secondary-fg transition-colors outline-none hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
+  "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-secondary text-secondary-fg transition-[color,background-color,border-color,transform] duration-[var(--duration-press)] ease-out active:scale-[0.97] motion-reduce:active:scale-100 outline-none hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
 
 type ValidationState = {
   readonly sessionKey: SessionKey;

@@ -5,23 +5,13 @@ import { TruncatedLabel } from "../../design-system/primitives";
 import {
   type ExecutionHost,
   type RepositoryGroup,
+  repositoryMonogram,
   type SessionKey,
   sessionKeyEquals,
   sessionKeyToken,
   type WorktreeRecord,
 } from "./model";
 import { HostIssueBadge, SessionStatusCue } from "./WorktreeStatusBadges";
-
-function repositoryMonogram(name: string): string {
-  const parts = name
-    .split(/[-_\s]+/)
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-  if (parts.length >= 2) {
-    return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase();
-  }
-  return name.slice(0, 2).toUpperCase();
-}
 
 function worktreeHeaderTime(worktree: WorktreeRecord): string {
   const target = worktree.sessions.find((s) => s.activity === "running") ?? worktree.sessions[0];

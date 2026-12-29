@@ -53,6 +53,9 @@
 
   --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.12);
   --shadow-floating: 0 10px 24px rgb(0 0 0 / 0.28), 0 0 0 1px var(--line-divider);
+
+  --ease-out: var(--motion-ease-out);
+  --ease-in-out: var(--motion-ease-in-out);
 }
 
 /* Default theme: Orca Dark (also bound to legacy slate-dark key used by fixture host). */
@@ -102,6 +105,11 @@
     "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, ui-monospace, monospace;
   --density-row-h: 32px;
   --density-pad: 12px;
+  --motion-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --motion-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --duration-press: 120ms;
+  --duration-fast: 150ms;
+  --duration-overlay: 200ms;
 }
 
 /* Optional alternate dark palette preserved from the initial bootstrap theme. */

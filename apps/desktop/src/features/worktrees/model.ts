@@ -160,3 +160,32 @@ export function formatHostStatusLabel(connection: HostConnectionState): string {
       return "Unavailable";
   }
 }
+
+const graphemeSegmenter =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
+    : null;
+
+function splitGraphemes(text: string): string[] {
+  if (graphemeSegmenter) {
+    return Array.from(graphemeSegmenter.segment(text), (entry) => entry.segment);
+  }
+  return Array.from(text);
+}
+
+/** Grapheme-safe 1–2 glyph repository monogram that never splits surrogate pairs or emoji clusters. */
+export function repositoryMonogram(name: string): string {
+  const parts = name
+    .split(/[-_\s]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (parts.length >= 2) {
+    const first = splitGraphemes(parts[0] ?? "")[0] ?? "";
+    const second = splitGraphemes(parts[1] ?? "")[0] ?? "";
+    return `${first}${second}`.toUpperCase();
+  }
+  return splitGraphemes(parts[0] ?? name.trim())
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+}

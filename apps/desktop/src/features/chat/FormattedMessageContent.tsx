@@ -115,10 +115,32 @@ function CodeBlockView({ language, code, closed }: CodeBlockViewProps) {
           ) : null}
           {overflowsX ? <span className="shrink-0 text-xs text-fg-muted">Scroll ↔</span> : null}
         </div>
-        <Button variant="ghost" size="xs" className="shrink-0" onClick={handleCopy}>
+        <Button
+          variant="ghost"
+          size="xs"
+          className="shrink-0"
+          data-chat-code-copy
+          onClick={handleCopy}
+        >
           {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-          {copied ? "Copied" : "Copy"}
+          <span className="inline-grid text-left">
+            <span
+              aria-hidden={copied || undefined}
+              className={cn("col-start-1 row-start-1", copied && "invisible")}
+            >
+              Copy
+            </span>
+            <span
+              aria-hidden={!copied || undefined}
+              className={cn("col-start-1 row-start-1", !copied && "invisible")}
+            >
+              Copied
+            </span>
+          </span>
         </Button>
+        <span aria-live="polite" data-chat-code-copy-status className="sr-only">
+          {copied ? "Copied" : ""}
+        </span>
       </div>
       <div className="relative">
         <pre

@@ -34,6 +34,23 @@ const groups = new Map([
       "diffs",
     ],
   ],
+  [
+    "design",
+    [
+      "animation-vocabulary",
+      "ask-emil",
+      "ask-sonner",
+      "break-ui",
+      "choreograph",
+      "emil-design-eng",
+      "fix-layout-shift",
+      "improve-animations",
+      "learn-taste",
+      "pick-ui-library",
+      "prototype",
+      "ui-research",
+    ],
+  ],
   ["mcp", ["mcp-builder"]],
   ["review", ["coderabbit-autofix"]],
 ]);

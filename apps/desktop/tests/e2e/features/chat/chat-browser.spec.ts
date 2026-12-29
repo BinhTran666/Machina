@@ -340,4 +340,34 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     expect(await page.locator('[data-tool-status="denied"]').count()).toBe(1);
     assertNoErrors();
   });
+
+  test("code block Copy button toggles to Copied with zero width shift and polite live announcement", async ({
+    openFixture,
+  }) => {
+    const { page, assertNoErrors } = await openFixture(
+      "features/chat/FormattedMessageContent:richMarkdownAndLongCode",
+    );
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText: () => Promise.resolve() },
+      });
+    });
+
+    const copyBtn = page.locator("[data-chat-code-copy]").first();
+    const status = page.locator("[data-chat-code-copy-status]").first();
+    await copyBtn.waitFor();
+
+    const beforeBox = await copyBtn.boundingBox();
+    expect(beforeBox).not.toBeNull();
+    expect(await status.textContent()).toBe("");
+
+    await copyBtn.click();
+    await expect(status).toHaveText("Copied");
+
+    const afterBox = await copyBtn.boundingBox();
+    expect(afterBox).not.toBeNull();
+    expect(Math.abs((afterBox?.width ?? 0) - (beforeBox?.width ?? 0))).toBeLessThanOrEqual(0.5);
+    assertNoErrors();
+  });
 });

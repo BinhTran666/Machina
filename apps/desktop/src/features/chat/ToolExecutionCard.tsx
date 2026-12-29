@@ -137,7 +137,7 @@ export function ToolExecutionCard({
       >
         <ChevronRight
           aria-hidden
-          className="size-3.5 shrink-0 text-fg-muted transition-transform group-data-[state=open]:rotate-90"
+          className="size-3.5 shrink-0 text-fg-muted transition-transform duration-[var(--duration-fast)] ease-out group-data-[state=open]:rotate-90"
         />
         {renderToolKindIcon(toolCall.kind)}
         <span className="shrink-0 font-mono text-xs font-medium text-fg">{toolCall.name}</span>
@@ -159,7 +159,7 @@ export function ToolExecutionCard({
           <span>{statusBadge.label}</span>
         </span>
         {hasDuration ? (
-          <span className="hidden shrink-0 font-mono text-xs text-fg-muted @lg:inline">
+          <span className="hidden shrink-0 font-mono text-xs text-fg-muted tabular-nums @lg:inline">
             {toolCall.durationLabel}
           </span>
         ) : null}
