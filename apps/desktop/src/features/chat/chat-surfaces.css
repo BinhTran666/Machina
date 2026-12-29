@@ -25,6 +25,7 @@
   color: color-mix(in srgb, var(--fg) 78%, var(--fg-muted));
 }
 
+[data-contrast="high"] .chat-prose-body,
 [data-theme="high-contrast"] .chat-prose-body {
   color: var(--fg);
 }

@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { applyThemeToElement, resolveTheme } from "../design-system/themes";
 import "../design-system/tokens.css";
 import type { FixtureTheme } from "./define-fixture";
 import { allFixtures, type FixtureEntry, findFixture } from "./fixture-registry";
@@ -23,8 +24,7 @@ const DATA_THEME: Record<FixtureTheme, string> = {
 };
 
 function setDocumentTheme(theme: FixtureTheme) {
-  document.documentElement.dataset.theme = DATA_THEME[theme];
-  document.documentElement.classList.toggle("dark", theme !== "light");
+  applyThemeToElement(document.documentElement, resolveTheme(DATA_THEME[theme]));
 }
 
 function setOutcome(state: "pending" | "ready" | "error", error?: string, clip?: string | null) {
