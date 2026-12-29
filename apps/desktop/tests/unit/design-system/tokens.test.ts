@@ -99,6 +99,51 @@ describe("JSON theme registry and tokens.css contract", () => {
     expect(vars["--accent"]).toBe(custom.tokens.accent);
   });
 
+  it("resolves canonical IDs before aliases regardless of catalog order", () => {
+    const baseTokens = resolveTheme("machina-dusk").tokens;
+    const customA = parseThemeDefinition({
+      id: "custom-a",
+      name: "Custom A",
+      appearance: "dark",
+      contrast: "standard",
+      aliases: ["custom-b"],
+      tokens: { ...baseTokens },
+    });
+    const customB = parseThemeDefinition({
+      id: "custom-b",
+      name: "Custom B",
+      appearance: "dark",
+      contrast: "standard",
+      tokens: { ...baseTokens },
+    });
+
+    expect(resolveTheme("custom-b", [customA, customB]).id).toBe("custom-b");
+    expect(resolveTheme("custom-b", [customB, customA]).id).toBe("custom-b");
+    expect(resolveTheme("slate-dark", [customA, customB]).id).toBe("orca-dark");
+  });
+
+  it("accepts CSS whitespace in rgb() colors and rejects non-CSS whitespace like U+00A0", () => {
+    const baseTokens = resolveTheme("machina-dusk").tokens;
+    const valid = parseThemeDefinition({
+      id: "rgb-spaces",
+      name: "RGB Spaces",
+      appearance: "dark",
+      contrast: "standard",
+      tokens: { ...baseTokens, canvas: "rgb(18 17 16 / 0.95)" },
+    });
+    expect(valid.tokens.canvas).toBe("rgb(18 17 16 / 0.95)");
+
+    expect(() =>
+      parseThemeDefinition({
+        id: "rgb-nbsp",
+        name: "RGB NBSP",
+        appearance: "dark",
+        contrast: "standard",
+        tokens: { ...baseTokens, canvas: "rgb(0\u00a00\u00a00)" },
+      }),
+    ).toThrow(/invalid color value/i);
+  });
+
   it("rejects malformed or unsafe user theme JSON at the boundary", () => {
     const base = resolveTheme("machina-dusk");
 

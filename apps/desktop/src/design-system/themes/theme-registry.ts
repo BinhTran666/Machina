@@ -60,7 +60,7 @@ export type ThemeDefinition = {
 
 const THEME_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SAFE_COLOR_PATTERN =
-  /^(?:#[0-9a-f]{6}|#[0-9a-f]{8}|rgb\(\s*\d{1,3}\s+\d{1,3}\s+\d{1,3}(?:\s*\/\s*(?:0|1|0?\.\d+|\d{1,3}%))?\s*\))$/i;
+  /^(?:#[0-9a-f]{6}|#[0-9a-f]{8}|rgb\([\t\n\f\r ]*\d{1,3}[\t\n\f\r ]+\d{1,3}[\t\n\f\r ]+\d{1,3}(?:[\t\n\f\r ]*\/[\t\n\f\r ]*(?:0|1|0?\.\d+|\d{1,3}%))?[\t\n\f\r ]*\))$/i;
 const TOKEN_KEY_SET: ReadonlySet<string> = new Set(THEME_TOKEN_KEYS);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -144,8 +144,10 @@ export function resolveTheme(
   extraThemes: readonly ThemeDefinition[] = [],
 ): ThemeDefinition {
   const catalog = extraThemes.length > 0 ? [...BUILTIN_THEMES, ...extraThemes] : BUILTIN_THEMES;
-  const matched = catalog.find((theme) => theme.id === id || theme.aliases.includes(id));
-  return matched ?? DEFAULT_THEME;
+  const byId = catalog.find((theme) => theme.id === id);
+  if (byId) return byId;
+  const byAlias = catalog.find((theme) => theme.aliases.includes(id));
+  return byAlias ?? DEFAULT_THEME;
 }
 
 export function themeStyleVariables(theme: ThemeDefinition): CSSProperties {
