@@ -76,7 +76,7 @@ Every property enters this pipeline at one of three points, and the cost differs
 | --- | --- |
 | `width` / `height` / `padding` to grow or shrink | `scale()` |
 | `top` / `left` / `margin` to move | `translate()` (percentages are relative to the element's own size) |
-| `display` / `visibility` swaps | `opacity`, then `visibility: hidden` once it ends so it stops taking clicks |
+| `display` / `visibility` swaps | `opacity` + `visibility: hidden` once it ends for mounted overlays; when replacing `display: none` in flow, keep `display: none` or unmount after the fade so removed list items don't leave a blank gap (check with two consecutive list items) |
 | `box-shadow` | `filter: drop-shadow(…)` (Chrome composites `filter`; other engines may repaint, so measure) |
 
 The last one is the one people miss. An animated shadow looks harmless but repaints the element every frame.

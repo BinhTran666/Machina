@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   activityTextLabel,
   changeCountLabel,
@@ -317,5 +317,28 @@ describe("worktrees behavior", () => {
     expect(repositoryMonogram("🔥app")).toBe("🔥A");
     expect(repositoryMonogram("e\u0301clair-tools")).toBe("E\u0301T");
     expect(repositoryMonogram("   ")).toBe("");
+  });
+
+  it("repositoryMonogram preserves joined emoji and combining marks when Intl.Segmenter is unavailable", async () => {
+    const originalSegmenter = Intl.Segmenter;
+    try {
+      Object.defineProperty(Intl, "Segmenter", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      vi.resetModules();
+      const freshModel = await import("../../../../src/features/worktrees/model");
+      expect(freshModel.repositoryMonogram("👩‍💻-tools")).toBe("👩‍💻T");
+      expect(freshModel.repositoryMonogram("e\u0301clair-tools")).toBe("E\u0301T");
+      expect(freshModel.repositoryMonogram("🇺🇸-app")).toBe("🇺🇸A");
+    } finally {
+      Object.defineProperty(Intl, "Segmenter", {
+        configurable: true,
+        writable: true,
+        value: originalSegmenter,
+      });
+      vi.resetModules();
+    }
   });
 });

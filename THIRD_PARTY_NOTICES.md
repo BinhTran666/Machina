@@ -19,4 +19,4 @@ The [skill manifest](.agents/skills.lock.json) records source repositories, exac
 | full-stack-skills/tauri-skills | Apache-2.0, original LICENSE.txt in each skill                                                                                                                                  |
 | pierrecomputer/pierre          | Apache-2.0, Pierre Computer Company                                                                                                                                             |
 | coderabbitai/skills            | MIT, CodeRabbit AI                                                                                                                                                              |
-| emilkowalski/skills            | MIT, Emil Kowalski                                                                                                                                                              |
+| emilkowalski/skills            | MIT, Emil Kowalski (upstream `LICENSE` retained in each imported skill directory)                                                                                               |

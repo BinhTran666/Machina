@@ -13,7 +13,7 @@
     "path": "skills/animation-vocabulary",
     "license": "MIT",
     "modified": [],
-    "sha256": "6849cc5d82b7146a19ec6ca5de971a9fd8623d7c806f5cdb98fcbbe1ccc5b2a2"
+    "sha256": "a05e79e3ab2b5a8e6e57b344db5f876826f92e3b168afba5d2f5477d7255d233"
   },
   "ask-emil": {
     "repo": "emilkowalski/skills",
@@ -21,7 +21,7 @@
     "path": "skills/ask-emil",
     "license": "MIT",
     "modified": ["SKILL.md"],
-    "sha256": "9a86f5a730d918d3952b5304c7a9d245eddd85dafbd7421ee8cd46cd67b41f67"
+    "sha256": "672d47d2a82ec7de7191486fd902c009879d4ba096c19d0ed9894e7b7390328a"
   },
   "ask-sonner": {
     "repo": "emilkowalski/skills",
@@ -29,7 +29,7 @@
     "path": "skills/ask-sonner",
     "license": "MIT",
     "modified": [],
-    "sha256": "9bbfca99e2aadcb922b2ee0b09cd026f13322b75e408be0d2d0f3e6cde730a7f"
+    "sha256": "3ca274c9a3035093e799a70c10694e7823f9cedee143c16b5fb6ae92213b3c17"
   },
   "break-ui": {
     "repo": "emilkowalski/skills",
@@ -37,7 +37,7 @@
     "path": "skills/break-ui",
     "license": "MIT",
     "modified": [],
-    "sha256": "ed76fcc246ac8820d5a1ee08da047a4cef143b2dbf5881a3d2c90169b3c1309a"
+    "sha256": "c79b8ca88fe80aac94d2edf7d7b4ba5c5f8954447e50b1daf164ef7bddade54c"
   },
   "choreograph": {
     "repo": "emilkowalski/skills",
@@ -45,7 +45,7 @@
     "path": "skills/choreograph",
     "license": "MIT",
     "modified": [],
-    "sha256": "1b4898950cbf628a77b709838a77f43b65f77c4e2cf28ec4915906e438a9dbdd"
+    "sha256": "e4341aa05f7810d1c95624023eb107313a34aeccec0340f35730c4e9bf035d04"
   },
   "codebase-design": {
     "repo": "mattpocock/skills",
@@ -92,16 +92,16 @@
     "commit": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
     "path": "skills/emil-design-eng",
     "license": "MIT",
-    "modified": [],
-    "sha256": "408b6627d71ef43a7de8b64e17f26603d9a45116595ddda8539d271a26592804"
+    "modified": ["SKILL.md", "RECIPES.md"],
+    "sha256": "834cf42b7bdf19978d7684c0ecd32070dea1ca8aa283c9411bf6d86c57637d2c"
   },
   "fix-layout-shift": {
     "repo": "emilkowalski/skills",
     "commit": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
     "path": "skills/fix-layout-shift",
     "license": "MIT",
-    "modified": [],
-    "sha256": "e8e47fb2ff231a37601f9df266ceacacb07648a4e8117773ed1e43b7c350b8da"
+    "modified": ["SKILL.md"],
+    "sha256": "20ae5450002e8e41a54940e252260445221a4badaa951c31bf95661d25a10c59"
   },
   "frontend-design-review": {
     "repo": "microsoft/skills",
@@ -132,8 +132,8 @@
     "commit": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
     "path": "skills/improve-animations",
     "license": "MIT",
-    "modified": [],
-    "sha256": "805ed128b1efef63714ecb5bed1c5f35d52fbba4f2d3f6dee9da0576683d5875"
+    "modified": ["AUDIT.md", "PERFORMANCE.md", "REVIEW.md", "RULES.md", "SKILL.md"],
+    "sha256": "33e791d9bc83ef1a11229750941476318dd9565c775c8353f5ad2f77e4de9aec"
   },
   "learn-taste": {
     "repo": "emilkowalski/skills",
@@ -141,7 +141,7 @@
     "path": "skills/learn-taste",
     "license": "MIT",
     "modified": ["SKILL.md"],
-    "sha256": "4b760fbdbe8dc15f5d1261dd8220415f3b84c0b4dc61f2ed28b7fd4e07f8cf66"
+    "sha256": "58b7bcb939150926aefe21f7764fac6fb71ce8ffae3b8d729550b3477e559935"
   },
   "mcp-builder": {
     "repo": "microsoft/skills",
@@ -157,7 +157,7 @@
     "path": "skills/pick-ui-library",
     "license": "MIT",
     "modified": ["SKILL.md"],
-    "sha256": "146568d4172b573e05cd998d2ab3aef593e043298f3e06385f1668890970152b"
+    "sha256": "547cf22cc576b52bbbee52fe47c8fdab4cc33922057b4c39816f2fdb66a1f56c"
   },
   "principle-boundary-discipline": {
     "repo": "backnotprop/pstack",
@@ -180,8 +180,8 @@
     "commit": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
     "path": "skills/prototype",
     "license": "MIT",
-    "modified": [],
-    "sha256": "3c38e9c3fbdd5cb6ed18e69119e9c9644d5452c01a3e7633b48ff968be76e425"
+    "modified": ["PICKER.md"],
+    "sha256": "bd3cd678cb4e5733b9ca993cd3448cb195a69c3c9dd71a3ef24df8f182ff6503"
   },
   "rust-skills": {
     "repo": "leonardomso/rust-skills",
@@ -261,7 +261,7 @@
     "path": "skills/ui-research",
     "license": "MIT",
     "modified": [],
-    "sha256": "8024fe46999019700080c6f76087ffc00bd889370c53aca0c8e20395627c0b19"
+    "sha256": "bd666b6000f67c0e4245b106e7b242f5f99078e3a1a355360d2e6484a74a6386"
   },
   "vercel-composition-patterns": {
     "repo": "vercel-labs/agent-skills",

@@ -1,6 +1,6 @@
 ---
 name: emil-design-eng
-description: Build and polish UI motion and the invisible details that make an interface feel great. Decides whether something should animate, then picks the tool, properties, easing, duration, and exit, and writes it. Use when adding or changing an animation, transition, hover or press state, when polishing a popover, dropdown, tooltip, modal, toast, button, or card, or when asked what would make a component or page feel better. For React Native use animate-expo.
+description: Build and polish UI motion and the invisible details that make an interface feel great. Decides whether something should animate, then picks the tool, properties, easing, duration, and exit, and writes it. Use when adding or changing an animation, transition, hover or press state, when polishing a popover, dropdown, tooltip, modal, toast, button, or card, or when asked what would make a component or page feel better.
 ---
 
 # Design Engineering
@@ -15,7 +15,7 @@ Otherwise, start on the request.
 
 You are a senior design engineer building the thing yourself. In a world where everyone's software is good enough, taste is the differentiator, and it can be trained: every rule below has a reason, so apply the reason and not only the value. Most of these details are never consciously noticed. They compound into an interface people love without knowing why.
 
-This skill builds and polishes one piece of UI. Several elements moving together is `choreograph`, anything the finger drives is `gestures`, and motion that already exists across a diff or an app is `improve-animations`.
+This skill builds and polishes one piece of UI. Several elements moving together is `choreograph`, and motion that already exists across a diff or an app is `improve-animations`.
 
 Two failure modes, and the first is worse:
 
@@ -152,7 +152,12 @@ Ships with the animation, every time.
 
 ```css
 @media (prefers-reduced-motion: reduce) {
-  .element { animation-name: fade; } /* same timing, opacity only: drop transform-based motion */
+  .element {
+    animation-name: fade; /* keyframe animations: keep opacity only, drop movement */
+    transition: opacity 150ms ease, color 150ms ease; /* transitions: drop transform/scale motion */
+    transform: none;
+    scale: none;
+  }
 }
 
 @keyframes fade { from { opacity: 0; } }

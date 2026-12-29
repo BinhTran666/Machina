@@ -16,7 +16,7 @@ The rule catalog with precise values lives in [RULES.md](RULES.md). The plan for
 
 ## Hard Rules
 
-1. **Never modify source code.** The only files you create or edit live under `plans/` (or `animation-plans/` if `plans/` already exists for something else). If asked to "just fix it", decline and point to `/improve-animations execute <plan>` or to running the plan with any agent. `execute <plan>` is the one exception: it delegates the edit to a subagent in an isolated worktree; you never edit source yourself.
+1. **Never modify source code.** Keep draft plans local and unnumbered under `.local/animation-plans/` (never commit parallel numbered trackers; GitHub Issues are the source of truth when authorized). If asked to "just fix it", decline and point to `/improve-animations execute <plan>` or to running the plan with any agent. `execute <plan>` is the one exception: it delegates the edit to a subagent in an isolated worktree; you never edit source yourself.
 2. **No mutating operations.** No installs, no builds with side effects, no commits, no formatters. The plan directory from Hard Rule 1 is the only thing you write.
 3. **Plans must be fully self-contained.** The executor has zero context from this conversation and zero taste. Never write "use the easing discussed above" — inline the exact cubic-bezier, the exact duration, the exact file path and code excerpt.
 
@@ -76,13 +76,11 @@ After the table, list up to 4 **missed opportunities** — places that don't ani
 
 Then **stop and wait for the user to select** which findings become plans. If running non-interactively, default to the top 3–5 by leverage.
 
-### Phase 4 — Write plans
+### Phase 4 — Write local draft plans
 
-One plan per selected finding, using [PLAN-TEMPLATE.md](PLAN-TEMPLATE.md), written into the plan directory from Hard Rule 1 as `NNN-short-slug.md` (monotonic numbering; respect existing plans). Stamp each plan with the current commit (`git rev-parse --short HEAD`).
+One unnumbered draft plan per selected finding, using [PLAN-TEMPLATE.md](PLAN-TEMPLATE.md), written under `.local/animation-plans/<short-slug>.md` (keep drafts local and unnumbered; do not create a numbered tracker or a separate `README.md` status table, and publish to GitHub Issues only when explicitly authorized). Stamp each draft with the current commit (`git rev-parse --short HEAD`).
 
 Write for the weakest executor: exact file paths and current-code excerpts, the exact target values (cubic-beziers, durations, spring configs — pulled from RULES.md, never approximated), the repo's own conventions with an exemplar, ordered steps, hard scope boundaries, and a verification section including how to *feel-check* the result (slow motion, frame-by-frame, real device for gestures).
-
-Finish by creating or updating `README.md` in the plan directory: a table of plans (number, title, severity, status), the recommended execution order, and dependencies between plans.
 
 ## Variants
 

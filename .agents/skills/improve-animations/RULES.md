@@ -109,7 +109,12 @@ Hunt for: `transition: all`, animated layout properties, Motion shorthand props 
 
 ```css
 @media (prefers-reduced-motion: reduce) {
-  .element { animation: fade 0.2s ease; } /* keep opacity/color, drop movement */
+  .element {
+    animation: fade 0.2s ease; /* keyframe animations: keep opacity, drop movement */
+    transition: opacity 150ms ease, color 150ms ease; /* transitions: drop transform/scale motion */
+    transform: none;
+    scale: none;
+  }
 }
 @keyframes fade { from { opacity: 0; } }
 @media (hover: hover) and (pointer: fine) {

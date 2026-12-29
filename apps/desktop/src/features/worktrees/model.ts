@@ -166,11 +166,40 @@ const graphemeSegmenter =
     ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
     : null;
 
+const GRAPHEME_EXTENDER_RE = /^[\p{M}\uFE0E\uFE0F\u20E3\p{Emoji_Modifier}]$/u;
+const REGIONAL_INDICATOR_RE = /^\p{Regional_Indicator}$/u;
+
+function fallbackGraphemes(text: string): string[] {
+  const points = Array.from(text);
+  const clusters: string[] = [];
+  for (let idx = 0; idx < points.length; idx += 1) {
+    const ch = points[idx] ?? "";
+    const prev = clusters.at(-1);
+    if (prev !== undefined) {
+      if (ch === "\u200D" && idx + 1 < points.length) {
+        clusters[clusters.length - 1] = `${prev}${ch}${points[idx + 1] ?? ""}`;
+        idx += 1;
+        continue;
+      }
+      if (GRAPHEME_EXTENDER_RE.test(ch)) {
+        clusters[clusters.length - 1] = `${prev}${ch}`;
+        continue;
+      }
+      if (REGIONAL_INDICATOR_RE.test(ch) && REGIONAL_INDICATOR_RE.test(prev)) {
+        clusters[clusters.length - 1] = `${prev}${ch}`;
+        continue;
+      }
+    }
+    clusters.push(ch);
+  }
+  return clusters;
+}
+
 function splitGraphemes(text: string): string[] {
   if (graphemeSegmenter) {
     return Array.from(graphemeSegmenter.segment(text), (entry) => entry.segment);
   }
-  return Array.from(text);
+  return fallbackGraphemes(text);
 }
 
 /** Grapheme-safe 1–2 glyph repository monogram that never splits surrogate pairs or emoji clusters. */

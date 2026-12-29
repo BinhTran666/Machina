@@ -278,7 +278,7 @@ No transition while dragging: it should track the pointer 1:1.
 
 ## Drag to dismiss
 
-The short version. For snap points, sheets, or reordering use the `gestures` skill. Springs, not durations, because the user can reverse mid-motion.
+The short version for pointer-driven drag dismissal. Springs, not durations, because the user can reverse mid-motion.
 
 ```js
 // On every pointermove: how fast is this move, in px/ms?

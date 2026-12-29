@@ -68,6 +68,8 @@ In a framework, keep the class names and structure; only the rendering syntax ch
 
 @media (prefers-reduced-motion: reduce) {
   .proto-picker[data-ready] .proto-picker-highlight { transition: none; }
+  .proto-picker-item { transition: none; }
+  .proto-picker-item:active { transform: none; }
 }
 
 .proto-picker-item {
@@ -186,12 +188,12 @@ window.addEventListener('resize', moveHighlight);
 
 document.addEventListener('keydown', (e) => {
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   const num = parseInt(e.key, 10);
   if (num >= 1 && num <= variants.length) setActive(num - 1);
   else if (e.key === 'ArrowRight') setActive((current + 1) % variants.length);
   else if (e.key === 'ArrowLeft') setActive((current - 1 + variants.length) % variants.length);
-  else if (e.key === 'r' || e.key === 'R') mount(current);
+  else if (e.key.toLowerCase() === 'r') mount(current);
 });
 
 const requested = parseInt(new URLSearchParams(location.search).get('v'), 10);

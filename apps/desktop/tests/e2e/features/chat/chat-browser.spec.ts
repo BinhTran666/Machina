@@ -370,4 +370,44 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     expect(Math.abs((afterBox?.width ?? 0) - (beforeBox?.width ?? 0))).toBeLessThanOrEqual(0.5);
     assertNoErrors();
   });
+
+  test("Button transitions scale over --duration-press and disables press scale/transition under reduced motion", async ({
+    openFixture,
+  }) => {
+    const { page, assertNoErrors } = await openFixture("design-system/primitives/Button:variants");
+    const button = page.getByRole("button", { name: "Create worktree" }).first();
+    await button.waitFor();
+
+    const normal = await button.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        properties: style.transitionProperty.split(",").map((p) => p.trim()),
+        durations: style.transitionDuration.split(",").map((d) => d.trim()),
+      };
+    });
+    expect(normal.properties).toContain("scale");
+    expect(normal.durations).toContain("0.12s");
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const box = await button.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) throw new Error("Expected button bounding box");
+
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    const reducedPressed = await button.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        transitionProperty: style.transitionProperty,
+        transitionDuration: style.transitionDuration,
+        scale: style.scale,
+      };
+    });
+    await page.mouse.up();
+
+    expect(reducedPressed.transitionProperty).toBe("none");
+    expect(Number.parseFloat(reducedPressed.transitionDuration)).toBeLessThanOrEqual(0.001);
+    expect(reducedPressed.scale).toBe("1");
+    assertNoErrors();
+  });
 });

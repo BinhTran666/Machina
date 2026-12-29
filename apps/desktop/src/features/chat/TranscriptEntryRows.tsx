@@ -31,7 +31,7 @@ const COPY_RESET_MS = 1500;
 const ISO_TIME_PATTERN = /T(\d{2}):(\d{2})/;
 
 const ACTION_BUTTON_CLASS =
-  "inline-flex size-6 cursor-pointer items-center justify-center rounded-sm bg-transparent text-fg-muted transition-[color,background-color,transform] duration-[var(--duration-press)] ease-out active:scale-[0.97] motion-reduce:active:scale-100 outline-none hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex size-6 cursor-pointer items-center justify-center rounded-sm bg-transparent text-fg-muted transition-[color,background-color,scale] duration-[var(--duration-press)] ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 outline-none hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:pointer-events-none disabled:opacity-50";
 
 const STATUS_BADGE_MAP: Record<AssistantTurnStatus, BadgeStyle> = {
   streaming: { label: "Streaming", className: "border-accent bg-surface text-accent" },
