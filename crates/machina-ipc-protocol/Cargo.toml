@@ -10,8 +10,11 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+machina-domain.workspace = true
 serde.workspace = true
-ts-rs.workspace = true
+# try_from, into and deny_unknown_fields enforce runtime validation. The
+# validated wire scalars declare their TypeScript representations explicitly.
+ts-rs = { workspace = true, features = ["no-serde-warnings"] }
 
 [dev-dependencies]
 serde_json.workspace = true

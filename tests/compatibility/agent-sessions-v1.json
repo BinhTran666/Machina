@@ -1,0 +1,345 @@
+{
+  "protocolVersion": 1,
+  "catalog": {
+    "query": {
+      "protocolVersion": 1,
+      "host": { "kind": "wsl", "distro": "Ubuntu" },
+      "worktreeId": "Oak/a",
+      "attemptId": "probe-1"
+    },
+    "entries": [
+      {
+        "providerId": "sample",
+        "profileId": 7,
+        "profileLabel": "Work",
+        "installation": "ready",
+        "cliVersion": "1.0.0",
+        "account": "signedIn",
+        "source": "external",
+        "adapter": "ready",
+        "adapterVersion": "2.0.0",
+        "adapterAccount": "unknown",
+        "capabilities": {
+          "resume": true,
+          "queue": true,
+          "steer": true,
+          "permissions": true,
+          "input": true,
+          "attachments": true,
+          "mcp": true,
+          "modelSelection": true,
+          "effort": true,
+          "plans": true,
+          "context": true,
+          "childWork": true
+        },
+        "models": [{ "modelId": "local", "efforts": ["low", "high"] }]
+      }
+    ]
+  },
+  "minimal": {
+    "scope": {
+      "host": { "kind": "windows" },
+      "worktreeId": "Oak/a",
+      "providerId": "fifth",
+      "profileId": 1,
+      "sessionId": "main",
+      "attemptId": "a1"
+    },
+    "steps": [
+      {
+        "command": { "kind": "start", "model": null, "mcpServers": [] },
+        "events": [
+          {
+            "sequence": 1,
+            "event": {
+              "kind": "ready",
+              "model": null,
+              "capabilities": { "futureGrant": true },
+              "extra": "ignored"
+            }
+          }
+        ]
+      },
+      {
+        "command": {
+          "kind": "submit",
+          "turn": { "turnId": "t1", "submissionId": "s1" },
+          "mode": "send",
+          "text": "Hello",
+          "attachments": []
+        },
+        "events": [
+          {
+            "sequence": 2,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": { "kind": "text", "delta": "Hello back" }
+            }
+          },
+          {
+            "sequence": 3,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": { "kind": "completed", "reason": "endTurn" }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "rich": {
+    "scope": {
+      "host": { "kind": "wsl", "distro": "Ubuntu" },
+      "worktreeId": "Oak/a",
+      "providerId": "sample",
+      "profileId": 7,
+      "sessionId": "main",
+      "attemptId": "a1"
+    },
+    "steps": [
+      {
+        "command": {
+          "kind": "start",
+          "model": { "modelId": "local", "effort": "low" },
+          "mcpServers": ["docs"]
+        },
+        "events": [
+          {
+            "sequence": 1,
+            "event": {
+              "kind": "ready",
+              "capabilities": {
+                "resume": true,
+                "queue": true,
+                "steer": true,
+                "permissions": true,
+                "input": true,
+                "attachments": true,
+                "mcp": true,
+                "modelSelection": true,
+                "effort": true,
+                "plans": true,
+                "context": true,
+                "childWork": true
+              },
+              "model": { "modelId": "local", "effort": "low" }
+            }
+          }
+        ]
+      },
+      {
+        "command": {
+          "kind": "submit",
+          "turn": { "turnId": "t1", "submissionId": "s1" },
+          "mode": "send",
+          "text": "Inspect the note",
+          "attachments": ["note"]
+        },
+        "events": [
+          {
+            "sequence": 2,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": { "kind": "delivery", "state": "acknowledged" }
+            }
+          },
+          {
+            "sequence": 3,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": { "kind": "plan", "steps": ["Read", "Propose edit"] }
+            }
+          },
+          {
+            "sequence": 4,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": {
+                "kind": "tool",
+                "toolCallId": "tool1",
+                "title": "Edit",
+                "status": "pending",
+                "output": ""
+              }
+            }
+          },
+          {
+            "sequence": 5,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": {
+                "kind": "diff",
+                "toolCallId": "tool1",
+                "path": "note.txt",
+                "patch": "-before\n+after"
+              }
+            }
+          },
+          {
+            "sequence": 6,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": {
+                "kind": "permissionRequested",
+                "requestId": "r1",
+                "toolCallId": "tool1",
+                "action": "edit",
+                "target": "note.txt"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "command": {
+          "kind": "permission",
+          "turn": { "turnId": "t1", "submissionId": "s1" },
+          "requestId": "r1",
+          "decision": "deny"
+        },
+        "events": [
+          {
+            "sequence": 7,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": { "kind": "permissionResolved", "requestId": "r1", "decision": "deny" }
+            }
+          },
+          {
+            "sequence": 8,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": {
+                "kind": "tool",
+                "toolCallId": "tool1",
+                "title": "Edit",
+                "status": "denied",
+                "output": "Skipped"
+              }
+            }
+          },
+          {
+            "sequence": 9,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": { "kind": "text", "delta": "Unchanged." }
+            }
+          },
+          {
+            "sequence": 10,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t1", "submissionId": "s1" },
+              "update": { "kind": "completed", "reason": "endTurn" }
+            }
+          }
+        ]
+      },
+      {
+        "command": {
+          "kind": "submit",
+          "turn": { "turnId": "t2", "submissionId": "s2" },
+          "mode": "send",
+          "text": "Explain",
+          "attachments": []
+        },
+        "events": [
+          {
+            "sequence": 11,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t2", "submissionId": "s2" },
+              "update": {
+                "kind": "inputRequested",
+                "requestId": "r2",
+                "prompt": "Length?",
+                "choices": ["Short", "Long"]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "command": {
+          "kind": "input",
+          "turn": { "turnId": "t2", "submissionId": "s2" },
+          "requestId": "r2",
+          "answer": "Short"
+        },
+        "events": [
+          {
+            "sequence": 12,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t2", "submissionId": "s2" },
+              "update": { "kind": "inputResolved", "requestId": "r2" }
+            }
+          },
+          {
+            "sequence": 13,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t2", "submissionId": "s2" },
+              "update": { "kind": "text", "delta": "Edit " }
+            }
+          },
+          {
+            "sequence": 14,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t2", "submissionId": "s2" },
+              "update": { "kind": "text", "delta": "denied." }
+            }
+          },
+          {
+            "sequence": 15,
+            "event": {
+              "kind": "turn",
+              "turn": { "turnId": "t2", "submissionId": "s2" },
+              "update": { "kind": "completed", "reason": "endTurn" }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "additionalCommands": [
+    { "kind": "resume", "after": 15 },
+    { "kind": "selectModel", "model": { "modelId": "local", "effort": "high" } },
+    {
+      "kind": "submit",
+      "turn": { "turnId": "t3", "submissionId": "s3" },
+      "mode": "queue",
+      "text": "Next",
+      "attachments": []
+    },
+    {
+      "kind": "submit",
+      "turn": { "turnId": "t2", "submissionId": "s4" },
+      "mode": "steer",
+      "text": "Focus",
+      "attachments": []
+    },
+    { "kind": "stop", "turn": { "turnId": "t2", "submissionId": "s2" } },
+    { "kind": "saveDraft", "text": "Later" }
+  ],
+  "additionalUpdates": [
+    { "kind": "delivery", "state": "unconfirmed" },
+    { "kind": "delivery", "state": "notSent" },
+    { "kind": "delivery", "state": "queued" },
+    { "kind": "context", "used": 10, "limit": 100 },
+    { "kind": "childWork", "taskId": "child-1", "title": "Inspect", "status": "running" },
+    { "kind": "failed", "error": "interrupted" }
+  ]
+}

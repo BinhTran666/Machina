@@ -8,3 +8,16 @@ license.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+machina-domain.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+
+# The offline test process also plays the CLI and stdio peer. No test
+# harness banner may be written to the peer's stdout.
+[[test]]
+name = "offline"
+harness = false

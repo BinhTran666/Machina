@@ -24,3 +24,15 @@ export type {
   TranscriptEntry,
 } from "./conversation-types";
 export type { ChatSessionRef } from "./session-identity";
+export type {
+  AgentHostClient,
+  AgentSelection,
+  ChatReply,
+  ChatView,
+  HostResult,
+  LiveTurn,
+} from "./session-contract";
+export { decodeCatalogQuery, decodeCatalogReply, decodeSessionScope } from "./session-codec";
+export { decodeCommandFrame, decodeEventFrame, isNextLiveEvent } from "./session-frames";
+export { toConversationKey, toSessionKey } from "./session-identity";
+export { matchesPendingReply } from "./session-contract";

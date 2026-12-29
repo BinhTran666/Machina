@@ -4,6 +4,8 @@ import { parseSync, Visitor } from "oxc-parser";
 
 const providers = ["provider-linear", "provider-github", "provider-azdo"];
 const edges = {
+  // Session identity flows from domain to IPC and the daemon. Drivers and
+  // storage must not import the wire protocol or the daemon's composition root.
   domain: [],
   "ipc-protocol": ["domain"],
   platform: ["domain"],

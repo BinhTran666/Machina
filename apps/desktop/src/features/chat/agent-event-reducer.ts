@@ -155,7 +155,7 @@ export function applyAgentEvent(
     const permission: PermissionRequest = {
       ...event.request,
       turnId: event.turnId,
-      session: { worktreeId: event.session.worktreeId, sessionId: event.session.sessionId },
+      session: { ...event.session },
       simulated: true,
       resolution: { status: "pending" },
     };
