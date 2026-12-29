@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "../design-system/cn";
 import { Button } from "../design-system/primitives";
+import { BUILTIN_THEMES, resolveTheme, themeStyleVariables } from "../design-system/themes";
 import {
   createDemoCatalog,
   createLoadingCatalog,
@@ -14,8 +15,6 @@ import {
 } from "../features/worktrees";
 import { DemoSessionStandIn } from "./DemoSessionStandIn";
 import { type SessionContext, Workbench, type WorkbenchDensity } from "./Workbench";
-
-type DemoThemeId = "orca-dark" | "midnight-slate" | "editorial-light" | "high-contrast";
 
 const INITIAL_SELECTION: SessionKey = { worktreeId: "oak", sessionId: "main" };
 
@@ -41,7 +40,8 @@ export function InteractiveWorkbenchDemo({
   const [filterQuery, setFilterQuery] = useState("");
   const [collapsedRepoIds, setCollapsedRepoIds] = useState<ReadonlySet<string>>(() => new Set());
   const [density, setDensity] = useState<WorkbenchDensity>(initialDensity);
-  const [themeOverride, setThemeOverride] = useState<DemoThemeId | null>(null);
+  const [themeOverrideId, setThemeOverrideId] = useState<string | null>(null);
+  const overrideTheme = themeOverrideId !== null ? resolveTheme(themeOverrideId) : null;
   const [orderMode, setOrderMode] = useState<"default" | "reverse">("default");
   const [switchHistory, setSwitchHistory] = useState<readonly string[]>(() => ["oak/main"]);
   const [raceNotice, setRaceNotice] = useState<string | null>(null);
@@ -204,7 +204,7 @@ export function InteractiveWorkbenchDemo({
     setOrderMode("default");
     setSwitchHistory(["oak/main"]);
     setRaceNotice(null);
-    setThemeOverride(null);
+    setThemeOverrideId(null);
   };
 
   const renderSession = useCallback(
@@ -222,10 +222,13 @@ export function InteractiveWorkbenchDemo({
   return (
     <div
       data-slot="interactive-workbench-demo"
-      data-theme={themeOverride ?? undefined}
+      data-theme={overrideTheme?.id}
+      data-appearance={overrideTheme?.appearance}
+      data-contrast={overrideTheme?.contrast}
+      style={overrideTheme ? themeStyleVariables(overrideTheme) : undefined}
       className={cn(
         "flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-canvas text-fg",
-        themeOverride !== null && themeOverride !== "editorial-light" ? "dark" : undefined,
+        overrideTheme?.appearance === "dark" ? "dark" : undefined,
         className,
       )}
     >
@@ -245,34 +248,16 @@ export function InteractiveWorkbenchDemo({
         >
           {density === "compact" ? "Density: Compact" : "Density: Comfortable"}
         </Button>
-        <Button
-          variant={themeOverride === "orca-dark" ? "secondary" : "ghost"}
-          size="xs"
-          onClick={() => setThemeOverride("orca-dark")}
-        >
-          Orca Dark
-        </Button>
-        <Button
-          variant={themeOverride === "midnight-slate" ? "secondary" : "ghost"}
-          size="xs"
-          onClick={() => setThemeOverride("midnight-slate")}
-        >
-          Slate
-        </Button>
-        <Button
-          variant={themeOverride === "editorial-light" ? "secondary" : "ghost"}
-          size="xs"
-          onClick={() => setThemeOverride("editorial-light")}
-        >
-          Light
-        </Button>
-        <Button
-          variant={themeOverride === "high-contrast" ? "secondary" : "ghost"}
-          size="xs"
-          onClick={() => setThemeOverride("high-contrast")}
-        >
-          High contrast
-        </Button>
+        {BUILTIN_THEMES.map((theme) => (
+          <Button
+            key={theme.id}
+            variant={themeOverrideId === theme.id ? "secondary" : "ghost"}
+            size="xs"
+            onClick={() => setThemeOverrideId(theme.id)}
+          >
+            {theme.name}
+          </Button>
+        ))}
         <Button variant="outline" size="xs" onClick={handleReorder}>
           {orderMode === "default" ? "Reorder list" : "Default order"}
         </Button>

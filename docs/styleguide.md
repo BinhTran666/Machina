@@ -7,7 +7,7 @@ Clean-room design rules for Machina's desktop interface. Canonical tokens live i
 - **Quiet chrome, clear state:** neutral surfaces frame diffs, code, Markdown, and chat. Reserve saturated color for focus rings, active primary actions, approvals, destructive operations, and Git/ACP states.
 - **Tokens only:** never write raw hex colors or palette utilities (`bg-blue-500`, `text-white`) in component files. Use semantic tokens (`bg-canvas`, `bg-surface`, `bg-elevated`, `text-fg`, `text-fg-muted`, `border-line`, `border-line-subtle`, `bg-accent`, `text-accent-fg`, `bg-error`, `text-error-fg`, `ring-focus-ring`). Use `color-mix()` against existing tokens for tints so light, dark, and high-contrast themes stay synchronized.
 - **Three elevation tiers:** (1) 1px hairline border (`border-line-subtle` or `border-line`), (2) `shadow-xs` with a hairline border for lifted cards/controls, (3) `shadow-floating` for overlays escaping the workspace surface.
-- **Themes and density:** verify every primitive and surface across `slate-dark` (`dark`), `editorial-light` (`light`), and `high-contrast`, plus `compact` and `comfortable` density where rows or spacing apply.
+- **Themes and density:** verify every primitive and surface visually across the three canonical polarity baselines — `slate-dark` (`dark`), `editorial-light` (`light`), and `high-contrast` — plus `compact` and `comfortable` density where rows or spacing apply. Additional palettes live as per-theme JSON files in [themes](../apps/desktop/src/design-system/themes/) and are verified by automated token and contrast unit tests so visual fixture checks stay O(1) as themes scale.
 
 ## Component conventions
 
