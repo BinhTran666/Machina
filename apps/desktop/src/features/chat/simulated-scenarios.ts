@@ -165,10 +165,7 @@ export function planSimulatedTurn(params: {
   readonly completedTurnCount: number;
   readonly timestamp: string;
 }): SimulatedTurnScript {
-  const session: ChatSessionRef = {
-    worktreeId: params.session.worktreeId,
-    sessionId: params.session.sessionId,
-  };
+  const session = { ...params.session };
   const resolved = resolveMode(params.mode, params.promptText, params.completedTurnCount);
   if (resolved === "known_failure") {
     return {
@@ -202,7 +199,7 @@ export function createLateChunkEvent(
 ): AgentEvent {
   return {
     type: "assistant_chunk",
-    session: { worktreeId: session.worktreeId, sessionId: session.sessionId },
+    session: { ...session },
     turnId,
     delta: text,
   };

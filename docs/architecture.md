@@ -2,7 +2,7 @@
 
 ## Runtime boundaries
 
-The desktop is a Tauri v2 application with React and TypeScript. The only implemented command, `shell_info`, returns local build information. It does not open a socket or authenticate an agent. The generated TypeScript file describes the Rust response. Runtime validation for the future daemon wire remains separate.
+The desktop is a Tauri v2 application with React and TypeScript. The only implemented native command, `shell_info`, returns local build information. It does not open a socket or authenticate an agent. The [session contract](agent-sessions.md) defines the daemon and desktop interfaces, generated wire types, runtime validation and offline compatibility traces. The workbench still uses the simulator.
 
 The planned daemon owns Git, files, session processes and SQLite on the execution host. Windows users can choose native or WSL execution. Keep IPC and preview traffic separate. The WSL relay should forward authenticated frames without acquiring domain responsibilities.
 

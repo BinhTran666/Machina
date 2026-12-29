@@ -55,7 +55,7 @@ export function isTurnActive(phase: SessionPhase): phase is ActivePhase {
 
 export function createEmptySessionState(session: ChatSessionRef): ConversationSessionState {
   return {
-    session: { worktreeId: session.worktreeId, sessionId: session.sessionId },
+    session: { ...session },
     draft: "",
     phase: { kind: "idle" },
     entries: [],

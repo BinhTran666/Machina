@@ -1,3 +1,6 @@
+# Rule design policy (see docs/ci.md#designing-lint-and-guardrail-rules):
+# Enforce root failure classes with structural, protocol-agnostic patterns scoped
+# across production code—avoid hardcoded method/provider regex lists or one-offs.
 rules:
   - id: machina-no-dangerously-set-inner-html
     message: >
@@ -113,6 +116,39 @@ rules:
       - pattern: execSync(`...${$VAR}...`, ...)
       - pattern: exec($A + $B, ...)
       - pattern: execSync($A + $B, ...)
+
+  - id: machina-no-rust-literal-field-lookup
+    message: >
+      Decode structured payloads with a Serde struct instead of string-literal
+      field lookups so a misspelled key cannot silently read a missing field.
+      Use a named key constant only when a field name is genuinely dynamic.
+    languages: [rust]
+    severity: ERROR
+    paths:
+      include:
+        - "crates/**/src/**"
+        - "apps/**/src/**"
+    options:
+      constant_propagation: false
+    pattern-either:
+      - pattern: '$OBJ["..."]'
+      - pattern: '$OBJ.get("...")'
+      - pattern: '$OBJ.get_mut("...")'
+      - pattern: '$OBJ.pointer("...")'
+
+  - id: machina-no-rust-untyped-json-macro
+    message: >
+      Construct JSON payloads with typed #[derive(Serialize)] structs or enums
+      instead of untyped json!(...) macros in production Rust code.
+    languages: [rust]
+    severity: ERROR
+    paths:
+      include:
+        - "crates/**/src/**"
+        - "apps/**/src/**"
+    pattern-either:
+      - pattern: json!(...)
+      - pattern: serde_json::json!(...)
 
   - id: machina-no-rust-unsafe-block
     message: >

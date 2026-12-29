@@ -51,7 +51,19 @@ Every change—human or coding agent—must pass all four static layers before c
    - Runs in `just check`, `just check-diff`, `just verify`, and `fast-checks` on Windows, macOS, and Linux with zero external binaries.
    - Rejects committed `.env` / `.local/` files, unexplained lint/security suppressions (including Rust `#[allow(clippy::unwrap_used)]` / `#[allow(unsafe_code)]`), focused or unconditionally skipped tests (`.only`, `.skip`, bare `#[ignore]`), DOM XSS sinks, `eval`/`new Function`, desktop references to provider secret env vars, interpolated shell `exec`/`execSync` calls, weakened Tauri CSP, and `playwright-core` vs `@playwright/test` version drift.
 4. **Rust Workspace Safety Lints** ([Cargo.toml](../Cargo.toml), [test-clippy.mjs](../scripts/test-clippy.mjs)):
-   - `unsafe_code = "forbid"`, `clippy::all`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, `await_holding_lock` denied; verified by the negative unwrap-rejection fixture on every `just verify`.
+   - `unsafe_code = "forbid"`, `clippy::all`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, `await_holding_lock`, and `wildcard_enum_match_arm` denied; verified by the negative unwrap-rejection fixture on every `just verify`.
+
+### Designing Lint and Guardrail Rules
+
+When adding or changing a lint, Clippy, Oxlint, Semgrep, or policy rule, treat it as harness engineering that improves the environment for every future crate, provider, and agent—not a one-off patch for today's diff:
+
+1. **Solve the root failure class, not the symptom:** Identify *why* the mistake could compile or pass review (for example, untyped JSON construction, string-literal map lookups, or wildcard enum matches) rather than matching today's specific method prefix, field name, or provider with a hardcoded regex.
+2. **Enforce at the strongest structural layer first:**
+   - **Type system & API boundaries:** Typed Serde structs, enums, and validated newtypes so invalid payloads or unknown variants fail to compile.
+   - **Compiler / language linters:** Workspace-wide lints in [Cargo.toml](../Cargo.toml) (`[workspace.lints]`) and [.oxlintrc.json](../.oxlintrc.json) before crate-local attributes.
+   - **Structural AST rules:** Protocol-agnostic patterns in [.semgrep/machina.yml](../.semgrep/machina.yml) or [quality-guard.mjs](../scripts/ci/quality-guard.mjs) (such as banning `json!(...)` or `$OBJ["..."]` across production code) instead of hardcoded string lists that go stale when new tools or protocols are added.
+3. **Scope to all production code by default:** Target `crates/**/src/**`, `apps/**/src/**`, or `apps/desktop/src/**` so new modules inherit the guardrail automatically, while keeping test files free to express independent wire/fixture assertions.
+4. **Prove both failure and pass cases:** Back every new guardrail with positive (`ruleid:`) and negative (`ok:`) fixtures (or unit tests) and verify it catches the motivating bug without false positives.
 
 ## Security Scanning Policy
 

@@ -21,6 +21,17 @@ test("a domain dependency on Tauri is rejected", () => {
   assert.doesNotThrow(() => checkEdge("machina-review-engine", "machina-domain"));
 });
 
+test("session identity stays independent of wire types and execution adapters", () => {
+  for (const owner of ["machina-ipc-protocol", "machina-daemon"]) {
+    assert.doesNotThrow(() => checkEdge(owner, "machina-domain"));
+    assert.throws(() => checkEdge("machina-domain", owner), /forbidden/);
+  }
+  for (const owner of ["machina-acp-runtime", "machina-persistence"]) {
+    assert.throws(() => checkEdge(owner, "machina-ipc-protocol"), /forbidden/);
+    assert.throws(() => checkEdge(owner, "machina-daemon"), /forbidden/);
+  }
+});
+
 test("daemon and relay cannot acquire desktop credential adapters", () => {
   for (const name of ["machina-daemon", "machina-wsl-relay"]) {
     assert.throws(() => checkEdge(name, "machina-provider-linear"), /forbidden/);
