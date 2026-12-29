@@ -1,10 +1,11 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import process from "node:process";
 import { computeWorkspaceHash, isStageCached, readCache, recordStagePass } from "./check-cache.mjs";
 import {
   buildCrateCheckCommands,
   buildRustStageCommands,
+  collectChangedFiles,
   loadWorkspaceMetadata,
   resolveAffectedRustPackages,
 } from "./rust-scope.mjs";
@@ -48,14 +49,6 @@ const commands = {
     "cargo build --locked -p machina-daemon -p machina-wsl-relay",
   ],
 };
-function changedFiles() {
-  const git = (...args) =>
-    execFileSync("git", args, { encoding: "utf8" }).split("\0").filter(Boolean);
-  return [
-    ...git("diff", "--name-only", "-z", "HEAD"),
-    ...git("ls-files", "--others", "--exclude-standard", "-z"),
-  ];
-}
 function changedTasks(files) {
   const orderedStages = ["policy", "rust", "web", "desktop-tests"];
   const groups = new Set(["policy"]);
@@ -108,7 +101,7 @@ function stages(diffFiles) {
   }
 }
 
-const diffFiles = task === "check-diff" ? changedFiles() : [];
+const diffFiles = task === "check-diff" ? collectChangedFiles() : [];
 const plan = stages(diffFiles);
 const cache = useCache ? readCache() : {};
 if (summary) mkdirSync(".local", { recursive: true });

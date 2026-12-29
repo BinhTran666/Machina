@@ -123,7 +123,7 @@ export function computeWorkspaceHash(stage, root = process.cwd(), env = process.
     stdio: ["ignore", "pipe", "ignore"],
   }).trim();
   hash.update(`head:${head}\0`);
-  const changed = execFileSync("git", ["diff", "--name-only", "-z", "HEAD"], {
+  const changed = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", "HEAD"], {
     cwd: root,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],

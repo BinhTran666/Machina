@@ -13,6 +13,15 @@ const GLOBAL_RUST_FILES = new Set([
   "scripts/rust-scope.mjs",
 ]);
 
+const KNOWN_NON_RUST_ROOT_FILES = new Set([
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  ".oxfmtrc.json",
+  ".oxlintrc.json",
+  "oxlint.design-system.json",
+]);
+
 function normalizePath(filePath) {
   return filePath.replaceAll("\\", "/").replace(/\/+$/, "");
 }
@@ -20,6 +29,15 @@ function normalizePath(filePath) {
 function relativeToWorkspace(manifestPath, workspaceRoot) {
   const manifestDir = path.dirname(manifestPath);
   return normalizePath(path.relative(workspaceRoot, manifestDir));
+}
+
+export function collectChangedFiles(cwd = process.cwd()) {
+  const git = (...args) =>
+    execFileSync("git", args, { cwd, encoding: "utf8" }).split("\0").filter(Boolean);
+  return [
+    ...git("diff", "--name-only", "--no-renames", "-z", "HEAD"),
+    ...git("ls-files", "--others", "--exclude-standard", "-z"),
+  ];
 }
 
 export function loadWorkspaceMetadata(cwd = process.cwd()) {
@@ -36,8 +54,25 @@ export function isWorkspaceGlobalRustFile(file) {
   return (
     GLOBAL_RUST_FILES.has(normalized) ||
     normalized.startsWith(".cargo/") ||
-    normalized.startsWith("tests/guardrails/")
+    normalized.startsWith("tests/")
   );
+}
+
+function isKnownNonRustFile(file) {
+  const normalized = normalizePath(file);
+  if (normalized.endsWith(".md")) return true;
+  if (KNOWN_NON_RUST_ROOT_FILES.has(normalized)) return true;
+  if (
+    normalized.startsWith("docs/") ||
+    normalized.startsWith(".agents/") ||
+    normalized.startsWith(".semgrep/")
+  ) {
+    return true;
+  }
+  if (normalized.startsWith("apps/desktop/") && !normalized.startsWith("apps/desktop/src-tauri/")) {
+    return true;
+  }
+  return false;
 }
 
 export function resolveAffectedRustPackages(changedFiles, metadata) {
@@ -66,7 +101,7 @@ export function resolveAffectedRustPackages(changedFiles, metadata) {
   const direct = new Set();
   for (const rawFile of changedFiles) {
     const file = normalizePath(rawFile);
-    if (!file || file.endsWith(".md")) continue;
+    if (!file) continue;
     if (isWorkspaceGlobalRustFile(file)) {
       return { scope: "workspace", packages: [] };
     }
@@ -74,12 +109,11 @@ export function resolveAffectedRustPackages(changedFiles, metadata) {
       (m) => m.dir.length > 0 && (file === m.dir || file.startsWith(`${m.dir}/`)),
     );
     if (owner) {
-      direct.add(owner.name);
+      if (!file.endsWith(".md")) direct.add(owner.name);
       continue;
     }
-    if (/\.(rs|toml)$/.test(file)) {
-      return { scope: "workspace", packages: [] };
-    }
+    if (isKnownNonRustFile(file)) continue;
+    return { scope: "workspace", packages: [] };
   }
 
   if (direct.size === 0) {

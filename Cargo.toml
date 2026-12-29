@@ -54,3 +54,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+[profile.debug]
+debug = 2
+
+[profile.debug.package."*"]
+debug = 2
