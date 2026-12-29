@@ -404,9 +404,10 @@ function cmdReview(numberArg) {
       "number,title,state,url,body,reviewDecision,statusCheckRollup,author,headRepositoryOwner,isCrossRepository",
     ]) ?? [];
   const prs = [];
+  const [repoOwner] = slug.split("/");
   let skippedPrs = 0;
   for (const pr of rawPrs) {
-    if (evaluatePullRequestAccess(pr, trusted).allowed) prs.push(pr);
+    if (evaluatePullRequestAccess(pr, trusted, { repoOwner }).allowed) prs.push(pr);
     else skippedPrs += 1;
   }
 
