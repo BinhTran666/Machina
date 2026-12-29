@@ -1,6 +1,6 @@
 use crate::{
-    Capabilities, EventOrder, ModelSelection, PermissionDecision, ProtocolVersion, RequestId,
-    SessionScope, ToolCallId, TurnRef,
+    Capabilities, EventOrder, ModelId, ModelSelection, PermissionDecision, ProtocolVersion,
+    RequestId, SessionScope, ToolCallId, TurnRef,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -112,11 +112,31 @@ pub enum TurnUpdate {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadyModelSelection {
+    model_id: ModelId,
+    effort: Option<String>,
+}
+
+fn deserialize_ready_model<'de, D>(deserializer: D) -> Result<Option<ModelSelection>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<ReadyModelSelection>::deserialize(deserializer).map(|opt| {
+        opt.map(|m| ModelSelection {
+            model_id: m.model_id,
+            effort: m.effort,
+        })
+    })
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SessionEvent {
     Ready {
         capabilities: Capabilities,
+        #[serde(default, deserialize_with = "deserialize_ready_model")]
         model: Option<ModelSelection>,
     },
     Turn {

@@ -147,6 +147,7 @@ pub(crate) enum PermissionOutcome<'a> {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(crate) enum ElicitationReply<'a> {
     Accept { content: BTreeMap<&'a str, &'a str> },
+    Decline,
     Cancel,
 }
 
@@ -233,6 +234,11 @@ pub(crate) struct Peer {
     last_id: u64,
 }
 
+pub(crate) struct PreparedRequest {
+    id: u64,
+    bytes: Vec<u8>,
+}
+
 impl Peer {
     pub(crate) fn spawn(program: &Program, dir: &Path, args: &[&str]) -> Result<Self, Failure> {
         let mut child = program.command(dir, args).stdin(Stdio::piped()).spawn()?;
@@ -252,14 +258,30 @@ impl Peer {
         drop(self.child.take());
     }
 
-    pub(crate) async fn request(&mut self, request: AgentRequest<'_>) -> Result<(), Failure> {
-        self.last_id = self.last_id.checked_add(1).ok_or(Failure::Oversized)?;
-        self.send(RequestFrame {
+    pub(crate) fn prepare_request(
+        &self,
+        request: AgentRequest<'_>,
+    ) -> Result<PreparedRequest, Failure> {
+        let id = self.last_id.checked_add(1).ok_or(Failure::Oversized)?;
+        let bytes = self.encode(RequestFrame {
             jsonrpc: JSON_RPC,
-            id: self.last_id,
+            id,
             request,
-        })
-        .await
+        })?;
+        Ok(PreparedRequest { id, bytes })
+    }
+
+    pub(crate) async fn write_prepared(
+        &mut self,
+        prepared: PreparedRequest,
+    ) -> Result<(), Failure> {
+        self.last_id = prepared.id;
+        self.write_encoded(&prepared.bytes).await
+    }
+
+    pub(crate) async fn request(&mut self, request: AgentRequest<'_>) -> Result<(), Failure> {
+        let prepared = self.prepare_request(request)?;
+        self.write_prepared(prepared).await
     }
 
     pub(crate) async fn cancel(&mut self, session_id: &str) -> Result<(), Failure> {
@@ -283,17 +305,29 @@ impl Peer {
         .await
     }
 
-    async fn send(&mut self, frame: impl Serialize) -> Result<(), Failure> {
+    fn encode(&self, frame: impl Serialize) -> Result<Vec<u8>, Failure> {
+        if self.child.is_none() {
+            return Err(Failure::Exited);
+        }
         let mut bytes = serde_json::to_vec(&frame).map_err(|_| Failure::Malformed)?;
         bytes.push(b'\n');
-        // A cancelled write might already have reached the agent. Never reuse this pipe.
-        let child = self.child.take().ok_or(Failure::Exited)?;
         if bytes.len() > MAX_FRAME {
             return Err(Failure::Oversized);
         }
-        self.input.write_all(&bytes).await?;
+        Ok(bytes)
+    }
+
+    async fn write_encoded(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        // A cancelled write might already have reached the agent. Never reuse this pipe.
+        let child = self.child.take().ok_or(Failure::Exited)?;
+        self.input.write_all(bytes).await?;
         self.child = Some(child);
         Ok(())
+    }
+
+    async fn send(&mut self, frame: impl Serialize) -> Result<(), Failure> {
+        let bytes = self.encode(frame)?;
+        self.write_encoded(&bytes).await
     }
 
     pub(crate) async fn receive(&mut self) -> Result<Incoming, Failure> {

@@ -33,13 +33,18 @@ pub struct Diff {
     pub after: String,
 }
 
+pub struct ToolItems {
+    pub output: Vec<String>,
+    pub diffs: Vec<Diff>,
+}
+
 /// A missing field on a tool patch leaves the previous field unchanged.
+/// `content: None` preserves prior tool content; `Some` replaces it (empty clears it).
 pub struct ToolUpdate {
     pub id: ToolCallId,
     pub title: Option<String>,
     pub status: Option<ToolStatus>,
-    pub output: Vec<String>,
-    pub diffs: Vec<Diff>,
+    pub content: Option<ToolItems>,
 }
 
 pub struct Event {
@@ -247,11 +252,14 @@ impl Pending {
                     content: BTreeMap::from([(key.as_str(), value)]),
                 })
             }
+            (Kind::Question { .. }, Answer::Deny) => {
+                ClientReply::Elicitation(ElicitationReply::Decline)
+            }
             (Kind::Question { .. }, Answer::Cancel) => {
                 ClientReply::Elicitation(ElicitationReply::Cancel)
             }
             (Kind::Permission { .. }, Answer::AllowOnce | Answer::Input(_))
-            | (Kind::Question { .. }, Answer::AllowOnce | Answer::Deny | Answer::Input(_)) => {
+            | (Kind::Question { .. }, Answer::AllowOnce | Answer::Input(_)) => {
                 return Err(Failure::Unsupported);
             }
         };
@@ -336,39 +344,47 @@ enum ToolContent {
 
 impl ToolFields {
     fn into_update(self) -> Result<Update, Failure> {
-        let mut item = ToolUpdate {
+        let content = match self.content {
+            None => None,
+            Some(blocks) => {
+                let mut items = ToolItems {
+                    output: Vec::new(),
+                    diffs: Vec::new(),
+                };
+                for block in blocks {
+                    match block {
+                        ToolContent::Diff {
+                            path,
+                            old_text,
+                            new_text,
+                        } => {
+                            if !path.is_absolute() {
+                                return Err(Failure::Malformed);
+                            }
+                            items.diffs.push(Diff {
+                                path,
+                                before: old_text,
+                                after: new_text,
+                            });
+                        }
+                        ToolContent::Content {
+                            content: Content::Text { text },
+                        } => items.output.push(text),
+                        ToolContent::Content {
+                            content: Content::Other,
+                        }
+                        | ToolContent::Other => {}
+                    }
+                }
+                Some(items)
+            }
+        };
+        Ok(Update::Tool(ToolUpdate {
             id: ToolCallId::new(self.tool_call_id).map_err(|_| Failure::Malformed)?,
             title: self.title,
             status: self.status,
-            output: Vec::new(),
-            diffs: Vec::new(),
-        };
-        for block in self.content.unwrap_or_default() {
-            match block {
-                ToolContent::Diff {
-                    path,
-                    old_text,
-                    new_text,
-                } => {
-                    if !path.is_absolute() {
-                        return Err(Failure::Malformed);
-                    }
-                    item.diffs.push(Diff {
-                        path,
-                        before: old_text,
-                        after: new_text,
-                    });
-                }
-                ToolContent::Content {
-                    content: Content::Text { text },
-                } => item.output.push(text),
-                ToolContent::Content {
-                    content: Content::Other,
-                }
-                | ToolContent::Other => {}
-            }
-        }
-        Ok(Update::Tool(item))
+            content,
+        }))
     }
 }
 

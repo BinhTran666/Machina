@@ -82,6 +82,53 @@ fn reject_invalid_or_incompatible_mutations() -> Result<(), serde_json::Error> {
 }
 
 #[test]
+fn ready_model_ignores_descriptive_additions_while_commands_stay_strict()
+-> Result<(), serde_json::Error> {
+    let traces: Value = serde_json::from_str(TRACE)?;
+    let scope = &traces["rich"]["scope"];
+    let ready_raw = json!({
+        "protocolVersion": 1,
+        "scope": scope,
+        "sequence": 1,
+        "event": {
+            "kind": "ready",
+            "capabilities": {},
+            "model": { "modelId": "m", "effort": null, "displayName": "M" }
+        }
+    });
+    let frame: EventFrame = from_value(ready_raw)?;
+    assert!(matches!(
+        &frame.event,
+        SessionEvent::Ready {
+            model: Some(ModelSelection { model_id, effort: None }),
+            ..
+        } if model_id.0.as_str() == "m"
+    ));
+    let serialized = to_value(frame)?;
+    assert!(serialized["event"]["model"].get("displayName").is_none());
+
+    for command in [
+        json!({
+            "kind": "selectModel",
+            "model": { "modelId": "m", "effort": null, "displayName": "M" }
+        }),
+        json!({
+            "kind": "start",
+            "model": { "modelId": "m", "effort": null, "displayName": "M" },
+            "mcpServers": []
+        }),
+    ] {
+        let cmd_raw = json!({
+            "protocolVersion": 1,
+            "scope": scope,
+            "command": command
+        });
+        assert!(from_value::<CommandFrame>(cmd_raw).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn narrowing_can_only_remove_authority() {
     let adapter = Capabilities {
         permissions: true,

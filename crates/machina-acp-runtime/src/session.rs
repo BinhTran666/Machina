@@ -14,7 +14,9 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{path::Path, time::Duration};
 use updates::Pending;
-pub use updates::{Answer, Diff, Event, Request, StopReason, ToolStatus, ToolUpdate, Update};
+pub use updates::{
+    Answer, Diff, Event, Request, StopReason, ToolItems, ToolStatus, ToolUpdate, Update,
+};
 
 pub struct Connection {
     peer: Peer,
@@ -180,40 +182,68 @@ impl Connection {
         })
     }
 
-    async fn control(&mut self, mut operation: Control<'_>) -> Result<Value, Failure> {
-        let mut models = Models::default();
-        let mut announced = None;
-        for _ in 0..256 {
-            match self.peer.receive().await? {
-                Incoming::Response(value) => {
-                    if let Some(id) = announced {
-                        check_session(&value, &id)?;
-                    }
-                    return Ok(value);
+    async fn control(&mut self, operation: Control<'_>) -> Result<Value, Failure> {
+        control_peer(&mut self.peer, operation).await
+    }
+}
+
+async fn control_peer(peer: &mut Peer, mut operation: Control<'_>) -> Result<Value, Failure> {
+    let mut models = Models::default();
+    let mut announced = None;
+    for _ in 0..256 {
+        match peer.receive().await? {
+            Incoming::Response(value) => {
+                if let Some(id) = announced {
+                    check_session(&value, &id)?;
                 }
-                Incoming::Call { id, method, params } => {
-                    if params.get(SESSION_ID).is_some() {
-                        operation.check(&params, &mut announced)?;
-                    }
-                    self.peer.decline(id, method).await?;
-                }
-                Incoming::Extension => {}
-                Incoming::SessionUpdate(params) => {
+                return Ok(value);
+            }
+            Incoming::Call { id, method, params } => {
+                if params.get(SESSION_ID).is_some() {
                     operation.check(&params, &mut announced)?;
-                    match updates::decode(&params, &mut models)? {
-                        // Session metadata may arrive before the setup response.
-                        None | Some(Update::ModelsChanged) => {}
-                        Some(update) => {
-                            let Control::Load(_, history) = &mut operation else {
-                                return Err(Failure::Malformed);
-                            };
-                            history.push(update);
-                        }
+                }
+                peer.decline(id, method).await?;
+            }
+            Incoming::Extension => {}
+            Incoming::SessionUpdate(params) => {
+                operation.check(&params, &mut announced)?;
+                match updates::decode(&params, &mut models)? {
+                    // Session metadata may arrive before the setup response.
+                    None | Some(Update::ModelsChanged) => {}
+                    Some(update) => {
+                        let Control::Load(_, history) = &mut operation else {
+                            return Err(Failure::Malformed);
+                        };
+                        history.push(update);
                     }
                 }
             }
         }
-        Err(Failure::Oversized)
+    }
+    Err(Failure::Oversized)
+}
+
+/// Retires the peer if an async request/response exchange is dropped mid-flight.
+struct PendingOp<'a> {
+    peer: &'a mut Peer,
+    armed: bool,
+}
+
+impl<'a> PendingOp<'a> {
+    fn new(peer: &'a mut Peer) -> Self {
+        Self { peer, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PendingOp<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.peer.retire();
+        }
     }
 }
 
@@ -277,21 +307,24 @@ impl Session {
         if !self.models.available.contains(model) {
             return Err(Failure::Unsupported);
         }
+        let config_id = self
+            .models
+            .config_id
+            .as_deref()
+            .ok_or(Failure::Unsupported)?;
+        let prepared = self
+            .connection
+            .peer
+            .prepare_request(AgentRequest::SetConfigOption {
+                session_id: self.id.as_str(),
+                config_id,
+                value: model.as_str(),
+            })?;
         let result = limit(self.connection.budget, async {
-            let config_id = self
-                .models
-                .config_id
-                .as_deref()
-                .ok_or(Failure::Unsupported)?;
-            self.connection
-                .peer
-                .request(AgentRequest::SetConfigOption {
-                    session_id: self.id.as_str(),
-                    config_id,
-                    value: model.as_str(),
-                })
-                .await?;
-            let result = self.connection.control(Control::Existing(&self.id)).await?;
+            let mut op = PendingOp::new(&mut self.connection.peer);
+            op.peer.write_prepared(prepared).await?;
+            let result = control_peer(op.peer, Control::Existing(&self.id)).await?;
+            op.disarm();
             self.models = Models::from_response(&result)?;
             if self.models.current.as_ref() != Some(model) {
                 return Err(Failure::Rejected);
@@ -308,12 +341,13 @@ impl Session {
             return Err(Failure::Busy);
         }
         let blocks = prompt.blocks(&self.connection.negotiated.capabilities)?;
+        let prepared = self.connection.peer.prepare_request(AgentRequest::Prompt {
+            session_id: self.id.as_str(),
+            prompt: blocks,
+        })?;
         let result = limit(
             self.connection.budget,
-            self.connection.peer.request(AgentRequest::Prompt {
-                session_id: self.id.as_str(),
-                prompt: blocks,
-            }),
+            self.connection.peer.write_prepared(prepared),
         )
         .await;
         self.finish_io(result)?;

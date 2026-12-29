@@ -16,6 +16,7 @@ import {
   list,
   oneOf,
   ordinal,
+  readySelection,
   selection,
   text,
   turnRef,
@@ -191,7 +192,7 @@ function sessionEvent(value: unknown): SessionEvent {
       return {
         kind,
         capabilities: capabilities(v.capabilities),
-        model: v.model == null ? null : selection(v.model),
+        model: v.model == null ? null : readySelection(v.model),
       };
     case "error":
       return { kind, error: errorCode(v.error) };

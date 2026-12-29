@@ -63,6 +63,36 @@ async fn two_turns(agent: &'static Agent) -> Result<(), Failure> {
     Ok(())
 }
 
+async fn check_questions(session: &mut Session) -> Result<(), Failure> {
+    let Update::Question {
+        request, choices, ..
+    } = session.next().await?.update
+    else {
+        return Err(Failure::Malformed);
+    };
+    assert_eq!(choices, ["short", "long"]);
+    assert_eq!(
+        session.answer(&request, Answer::Input("other")).await,
+        Err(Failure::Unsupported)
+    );
+    session.answer(&request, Answer::Input("short")).await?;
+    let Update::Question {
+        request: declined,
+        choices: freeform,
+        ..
+    } = session.next().await?.update
+    else {
+        return Err(Failure::Malformed);
+    };
+    assert!(freeform.is_empty());
+    session.answer(&declined, Answer::Deny).await?;
+    assert_eq!(
+        session.answer(&declined, Answer::Cancel).await,
+        Err(Failure::StaleRequest)
+    );
+    Ok(())
+}
+
 async fn interactions() -> Result<(), Failure> {
     let fixture = Fixture::new(OPENCODE, "live-tools")?;
     let mut session = fixture.first().await?;
@@ -84,8 +114,11 @@ async fn interactions() -> Result<(), Failure> {
         return Err(Failure::Malformed);
     };
     assert_eq!(tool.status, Some(ToolStatus::InProgress));
-    assert!(tool.diffs[0].path.ends_with("note.txt"));
-    assert_eq!(tool.diffs[0].after, "hello");
+    let Some(tool_items) = tool.content else {
+        return Err(Failure::Malformed);
+    };
+    assert!(tool_items.diffs[0].path.ends_with("note.txt"));
+    assert_eq!(tool_items.diffs[0].after, "hello");
     let Update::Permission {
         request,
         can_allow_once: true,
@@ -109,19 +142,27 @@ async fn interactions() -> Result<(), Failure> {
         return Err(Failure::Malformed);
     };
     assert_eq!(tool.id, done.id);
-    assert_eq!(done.output, ["Skipped"]);
-    let Update::Question {
-        request, choices, ..
-    } = session.next().await?.update
-    else {
+    let Some(done_items) = done.content else {
         return Err(Failure::Malformed);
     };
-    assert_eq!(choices, ["short", "long"]);
-    assert_eq!(
-        session.answer(&request, Answer::Input("other")).await,
-        Err(Failure::Unsupported)
-    );
-    session.answer(&request, Answer::Input("short")).await?;
+    assert_eq!(done_items.output, ["Skipped"]);
+    let Update::Tool(retained) = session.next().await?.update else {
+        return Err(Failure::Malformed);
+    };
+    assert_eq!(tool.id, retained.id);
+    assert_eq!(retained.status, Some(ToolStatus::InProgress));
+    assert!(retained.content.is_none());
+    let Update::Tool(cleared) = session.next().await?.update else {
+        return Err(Failure::Malformed);
+    };
+    assert_eq!(tool.id, cleared.id);
+    assert_eq!(cleared.status, Some(ToolStatus::Completed));
+    let Some(cleared_items) = cleared.content else {
+        return Err(Failure::Malformed);
+    };
+    assert!(cleared_items.output.is_empty());
+    assert!(cleared_items.diffs.is_empty());
+    check_questions(&mut session).await?;
     assert!(matches!(
         session.next().await?.update,
         Update::Completed(StopReason::EndTurn)
@@ -204,9 +245,28 @@ async fn options() -> Result<(), Failure> {
             .await,
         Err(Failure::Unsupported)
     );
+    oversized_prompts_keep_session_healthy(&mut session).await?;
+    model_edge_cases(&model).await
+}
+
+async fn oversized_prompts_keep_session_healthy(session: &mut Session) -> Result<(), Failure> {
     assert_eq!(
         session
             .prompt(turn("first")?, Prompt::text(&"x".repeat(262145)))
+            .await,
+        Err(Failure::Oversized)
+    );
+    // Envelope and JSON escaping can push an accepted raw length over MAX_FRAME.
+    // Both rejections must happen before any write and leave the session healthy.
+    assert_eq!(
+        session
+            .prompt(turn("first")?, Prompt::text(&"x".repeat(262144)))
+            .await,
+        Err(Failure::Oversized)
+    );
+    assert_eq!(
+        session
+            .prompt(turn("first")?, Prompt::text(&"\"".repeat(150_000)))
             .await,
         Err(Failure::Oversized)
     );
@@ -219,7 +279,54 @@ async fn options() -> Result<(), Failure> {
             .await,
         Err(Failure::Busy)
     );
-    assert!(matches!(session.next().await?.update, Update::Text(_)));
+    assert!(matches!(session.next().await?.update, Update::Text(ref s) if s == "one"));
+    assert!(matches!(
+        session.next().await?.update,
+        Update::Completed(StopReason::EndTurn)
+    ));
+    Ok(())
+}
+
+async fn model_edge_cases(model: &ModelId) -> Result<(), Failure> {
+    // Multiple distinct category="model" selectors are valid in ACP v1; keep the first.
+    let multi = Fixture::new(OPENCODE, "live-multi-model")?;
+    let mut multi_session = multi.session().await?;
+    assert_eq!(
+        multi_session.models().current.as_ref().map(ModelId::as_str),
+        Some("small")
+    );
+    assert_eq!(
+        multi_session
+            .models()
+            .available
+            .iter()
+            .map(ModelId::as_str)
+            .collect::<Vec<_>>(),
+        ["small", "large"]
+    );
+    multi_session.select_model(model).await?;
+    assert_eq!(multi_session.models().current.as_ref(), Some(model));
+
+    // Dropping select_model after its request write must retire the peer.
+    let slow = Fixture::new(CODEX, "live-slow-model")?;
+    let mut slow_session = slow.session().await?;
+    let marker = slow.dir.path().join("model-received");
+    tokio::select! {
+        _ = slow_session.select_model(model) => {
+            return Err(Failure::Malformed);
+        }
+        () = async {
+            while !marker.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        } => {}
+    }
+    assert_eq!(
+        slow_session
+            .prompt(turn("after-drop")?, Prompt::text("after-drop"))
+            .await,
+        Err(Failure::Exited)
+    );
     Ok(())
 }
 

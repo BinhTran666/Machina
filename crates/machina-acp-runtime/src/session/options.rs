@@ -153,8 +153,12 @@ impl Models {
             if option[CATEGORY] != "model" || option[TYPE] != "select" {
                 continue;
             }
+            // ACP v1 allows multiple options in the same category; array order sets priority.
+            if models.config_id.is_some() {
+                continue;
+            }
             let selector = ModelSelector::deserialize(option).map_err(|_| Failure::Malformed)?;
-            if models.config_id.is_some() || selector.id.is_empty() {
+            if selector.id.is_empty() {
                 return Err(Failure::Malformed);
             }
             models.config_id = Some(selector.id);

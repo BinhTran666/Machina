@@ -54,6 +54,10 @@ fn exercise_tools(cwd: &str) -> io::Result<()> {
         json!({"sessionUpdate":"tool_call_update","toolCallId":"t","status":"completed",
         "content":[{"type":"content","content":{"type":"text","text":"Skipped"}}]}),
     );
+    update(json!({"sessionUpdate":"tool_call_update","toolCallId":"t","status":"in_progress"}));
+    update(
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"t","status":"completed","content":[]}),
+    );
     println!(
         "{}",
         json!({"jsonrpc":"2.0","id":41,"method":"elicitation/create",
@@ -63,6 +67,16 @@ fn exercise_tools(cwd: &str) -> io::Result<()> {
     assert_eq!(
         read()?,
         json!({"jsonrpc":"2.0","id":41,"result":{"action":"accept","content":{"length":"short"}}})
+    );
+    println!(
+        "{}",
+        json!({"jsonrpc":"2.0","id":43,"method":"elicitation/create",
+      "params":{"sessionId":"peer-7","mode":"form","message":"Optional note?",
+        "requestedSchema":{"type":"object","properties":{"note":{"type":"string"}}}}})
+    );
+    assert_eq!(
+        read()?,
+        json!({"jsonrpc":"2.0","id":43,"result":{"action":"decline"}})
     );
     println!(
         "{}",
@@ -172,6 +186,46 @@ fn capabilities(mode: &str) -> Value {
         "authMethods":[{"id":"existing","name":"Use existing"},{"id":"terminal","name":"Interactive","type":"terminal"}]})
 }
 
+fn multi_model() -> io::Result<()> {
+    let two_models = |current: &str| {
+        json!([
+            {"type":"select","id":"primary","name":"Model","category":"model","currentValue":current,
+             "options":[{"name":"Small","value":"small"},{"name":"Large","value":"large"}]},
+            {"type":"select","id":"secondary","name":"Fallback","category":"model","currentValue":"mini",
+             "options":[{"name":"Mini","value":"mini"}]}
+        ])
+    };
+    result(
+        2,
+        json!({"sessionId":"peer-7","configOptions":two_models("small")}),
+    );
+    let select = read()?;
+    assert_eq!(
+        select,
+        json!({"jsonrpc":"2.0","id":3,"method":"session/set_config_option",
+               "params":{"sessionId":"peer-7","configId":"primary","value":"large"}})
+    );
+    result(3, json!({"configOptions":two_models("large")}));
+    Ok(())
+}
+
+fn slow_model(cwd: &str) -> io::Result<()> {
+    result(
+        2,
+        json!({"sessionId":"peer-7","configOptions":models("small")}),
+    );
+    let select = read()?;
+    assert_eq!(
+        select,
+        json!({"jsonrpc":"2.0","id":3,"method":"session/set_config_option",
+               "params":{"sessionId":"peer-7","configId":"engine","value":"large"}})
+    );
+    std::fs::write(Path::new(cwd).join("model-received"), b"ok")?;
+    // Wait for EOF; abandoning select_model must retire the peer without another request.
+    assert!(read().is_err());
+    Ok(())
+}
+
 pub(super) fn serve(mode: &str) -> io::Result<()> {
     let init = read()?;
     assert_eq!(init["method"], "initialize");
@@ -222,6 +276,12 @@ pub(super) fn serve(mode: &str) -> io::Result<()> {
     if mode == "live-wrong-start" {
         result(2, json!({"sessionId":"other"}));
         return Ok(());
+    }
+    if mode == "live-multi-model" {
+        return multi_model();
+    }
+    if mode == "live-slow-model" {
+        return slow_model(cwd);
     }
     result(2, json!({"sessionId":"peer-7"}));
     for (id, prompt, reply) in [(3, "first", "one"), (4, "second", "two")] {

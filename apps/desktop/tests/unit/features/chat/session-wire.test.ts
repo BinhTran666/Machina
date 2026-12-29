@@ -107,6 +107,54 @@ it("rejects incompatible or malformed requests without reflecting their content"
   }
 });
 
+it("accepts and discards descriptive fields in ready.model while rejecting them in commands", () => {
+  const ready = decodeEventFrame({
+    protocolVersion,
+    scope,
+    sequence: 1,
+    event: {
+      kind: "ready",
+      capabilities: {},
+      model: { modelId: "m", effort: null, displayName: "M" },
+    },
+  });
+  expect(ready.event).toEqual({
+    kind: "ready",
+    capabilities: {
+      resume: false,
+      queue: false,
+      steer: false,
+      permissions: false,
+      input: false,
+      attachments: false,
+      mcp: false,
+      modelSelection: false,
+      effort: false,
+      plans: false,
+      context: false,
+      childWork: false,
+    },
+    model: { modelId: "m", effort: null },
+  });
+  if (ready.event.kind !== "ready" || ready.event.model === null) {
+    throw new Error("Expected ready event with model");
+  }
+  expect(ready.event.model).not.toHaveProperty("displayName");
+
+  for (const command of [
+    { kind: "selectModel", model: { modelId: "m", effort: null, displayName: "M" } },
+    {
+      kind: "start",
+      model: { modelId: "m", effort: null, displayName: "M" },
+      mcpServers: [],
+    },
+  ]) {
+    expect(() => decodeCommandFrame({ protocolVersion, scope, command })).toThrow(
+      "Invalid agent session message",
+    );
+  }
+});
+
 it("keeps different wire ID roles non-interchangeable", () => {
   expectTypeOf<SessionId>().not.toMatchTypeOf<RequestId>();
   expectTypeOf<TurnId>().not.toMatchTypeOf<SubmissionId>();

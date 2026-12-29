@@ -115,6 +115,11 @@ export function selection(value: unknown): ModelSelection {
   return { modelId: id(v.modelId), effort: v.effort == null ? null : text(v.effort) };
 }
 
+export function readySelection(value: unknown): ModelSelection {
+  const v = fields(value);
+  return { modelId: id(v.modelId), effort: v.effort == null ? null : text(v.effort) };
+}
+
 export function capabilities(value: unknown): Capabilities {
   const v = fields(value);
   function enabled(key: keyof Capabilities) {
