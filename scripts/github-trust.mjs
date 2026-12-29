@@ -59,13 +59,19 @@ export function evaluateIssueAccess(issue, trusted) {
   return { allowed: true, stateLabels };
 }
 
-export function evaluatePullRequestAccess(pr, trusted) {
+export function evaluatePullRequestAccess(pr, trusted, { repoOwner } = {}) {
   const author = pr.author?.login;
   if (!isTrustedAuthor(author, trusted)) {
     return { allowed: false, reason: `PR author "${author ?? "unknown"}" is not allowlisted` };
   }
   const headOwner = pr.headRepositoryOwner?.login;
-  if (pr.isCrossRepository !== false || !isTrustedAuthor(headOwner, trusted)) {
+  const expectedOwner = typeof repoOwner === "string" ? repoOwner.trim().toLowerCase() : "";
+  const headMatchesOwner =
+    typeof headOwner === "string" &&
+    (repoOwner === undefined
+      ? isTrustedAuthor(headOwner, trusted)
+      : expectedOwner.length > 0 && headOwner.toLowerCase() === expectedOwner);
+  if (pr.isCrossRepository !== false || !headMatchesOwner) {
     return {
       allowed: false,
       reason: "external fork or unverified head repository owner",
@@ -261,7 +267,7 @@ export function fetchSanitizedPrReviews({ slug, prNumber, ghJson, trusted }) {
     }
     const pr = response?.data?.repository?.pullRequest;
     cursor = nextPage(pr?.reviewThreads, seenCursors);
-    const access = evaluatePullRequestAccess(pr, trusted);
+    const access = evaluatePullRequestAccess(pr, trusted, { repoOwner: owner });
     if (!access.allowed) {
       throw new Error(`Refusing PR #${prNumber}: ${access.reason}`);
     }
