@@ -3,6 +3,7 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -208,8 +209,8 @@ jobs:
           node scripts/ci/workflow-policy.mjs
       - name: Verify secret policy on synthetic fixture and scan commits (redacted)
         env:
-          SCAN_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          SCAN_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SCAN_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          SCAN_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: node scripts/ci/secret-scan.mjs --run --require-binary
       - name: Setup pinned uv for credential-free local Semgrep OSS
         uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8.0.0

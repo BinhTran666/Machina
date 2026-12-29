@@ -107,6 +107,99 @@ test("missing PR provenance and forks owned by a maintainer are denied", () => {
   }
 });
 
+test("organization-owned same-repo PRs match repoOwner without allowlisting the org", () => {
+  const author = { login: "BinhTran666" };
+  assert.equal(
+    evaluatePullRequestAccess(
+      {
+        author,
+        headRepositoryOwner: { login: "Machina-corp" },
+        isCrossRepository: false,
+      },
+      TRUSTED,
+      { repoOwner: "machina-corp" },
+    ).allowed,
+    true,
+  );
+  for (const [pr, options] of [
+    [
+      { author, headRepositoryOwner: { login: "Machina-corp" }, isCrossRepository: true },
+      { repoOwner: "Machina-corp" },
+    ],
+    [
+      { author, headRepositoryOwner: { login: "BinhTran666" }, isCrossRepository: false },
+      { repoOwner: "Machina-corp" },
+    ],
+    [
+      { author, headRepositoryOwner: { login: "evil-fork" }, isCrossRepository: false },
+      { repoOwner: "Machina-corp" },
+    ],
+    [
+      { author, headRepositoryOwner: { login: "Machina-corp" }, isCrossRepository: false },
+      { repoOwner: "" },
+    ],
+    [
+      { author, headRepositoryOwner: { login: "Machina-corp" }, isCrossRepository: false },
+      { repoOwner: "   " },
+    ],
+    [
+      { author, headRepositoryOwner: { login: "Machina-corp" }, isCrossRepository: false },
+      undefined,
+    ],
+  ]) {
+    assert.equal(evaluatePullRequestAccess(pr, TRUSTED, options).allowed, false);
+  }
+
+  const orgReport = fetchSanitizedPrReviews({
+    slug: "Machina-corp/Machina",
+    prNumber: 12,
+    trusted: TRUSTED,
+    ghJson: () => ({
+      data: {
+        repository: {
+          pullRequest: {
+            number: 12,
+            title: "Org transfer follow-up",
+            state: "OPEN",
+            url: "https://github.com/Machina-corp/Machina/pull/12",
+            headRefOid: "def456",
+            isCrossRepository: false,
+            author,
+            headRepositoryOwner: { login: "Machina-corp" },
+            reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          },
+        },
+      },
+    }),
+  });
+  assert.equal(orgReport.pr.number, 12);
+
+  assert.throws(
+    () =>
+      fetchSanitizedPrReviews({
+        slug: "Machina-corp/Machina",
+        prNumber: 13,
+        trusted: TRUSTED,
+        ghJson: () => ({
+          data: {
+            repository: {
+              pullRequest: {
+                number: 13,
+                state: "OPEN",
+                headRefOid: "ghi789",
+                isCrossRepository: false,
+                author,
+                headRepositoryOwner: { login: "BinhTran666" },
+                reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+              },
+            },
+          },
+        }),
+      }),
+    /Refusing PR #13/,
+  );
+});
+
 test("just rejects nonnumeric GitHub targets before invoking the shell", () => {
   for (const recipe of ["issue", "review", "pr-reviews"]) {
     const result = spawnSync("just", ["--dry-run", recipe, "1; echo unexpected"], {
