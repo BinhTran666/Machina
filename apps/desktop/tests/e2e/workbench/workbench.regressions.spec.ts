@@ -95,7 +95,9 @@ test.describe("PR #7 CodeRabbit regression suite", () => {
     openFixture,
   }) => {
     const { page, assertNoErrors } = await openFixture("workbench/Workbench:Interactive");
-    await page.clock.install();
+    const frozenAt = new Date("2026-01-01T00:00:00.000Z");
+    await page.clock.install({ time: frozenAt });
+    await page.clock.pauseAt(frozenAt);
     await page
       .locator('[data-slot="session-row"][data-worktree-id="pine"][data-session-id="main"]')
       .click();
@@ -120,7 +122,9 @@ test.describe("PR #7 CodeRabbit regression suite", () => {
     openFixture,
   }) => {
     const { page, assertNoErrors } = await openFixture("workbench/Workbench:Interactive");
-    await page.clock.install();
+    const frozenAt = new Date("2026-01-01T00:00:00.000Z");
+    await page.clock.install({ time: frozenAt });
+    await page.clock.pauseAt(frozenAt);
     await page
       .locator('[data-slot="session-row"][data-worktree-id="pine"][data-session-id="main"]')
       .click();
