@@ -1,0 +1,8 @@
+# Portable per-target defaults using toolchain-bundled linkers only.
+# Machine-specific overrides (e.g., mold, build.build-dir, build.jobs) belong in gitignored .cargo/local.toml.
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+
+[target.aarch64-pc-windows-msvc]
+linker = "rust-lld.exe"

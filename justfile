@@ -51,6 +51,10 @@ test-desktop-browsers:
 check:
     @node scripts/tasks.mjs check
 
+# Fast inner-loop clippy (--no-deps) and tests for one Rust workspace crate.
+check-crate package:
+    @node scripts/tasks.mjs check-crate {{package}}
+
 # Check the affected workspace areas, including new files.
 check-diff:
     @node scripts/tasks.mjs check-diff

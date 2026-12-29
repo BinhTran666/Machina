@@ -1,0 +1,4 @@
+include = [
+  { path = "defaults.toml" },
+  { path = "local.toml", optional = true },
+]
