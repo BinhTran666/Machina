@@ -451,10 +451,11 @@ fn concurrent_writer_loss_preserves_contiguous_journal() -> TestResult {
     let db_b = db.clone();
     let s1_a = s1.clone();
     let s2_b = s2.clone();
+    let (taken_over, takeover) = std::sync::mpsc::channel();
+    let (checked, stale_check) = std::sync::mpsc::channel();
 
-    let writer_a = thread::spawn(move || -> Result<(u64, bool), String> {
+    let writer_a = thread::spawn(move || -> Result<u64, String> {
         let mut committed = 0_u64;
-        let mut lost = false;
         b1.wait();
         for i in 0..40_u32 {
             match store_a.commit_intent(
@@ -468,14 +469,24 @@ fn concurrent_writer_loss_preserves_contiguous_journal() -> TestResult {
                     assert!(receipt.offset().0 > 0);
                     committed += 1;
                 }
-                Err(PersistenceError::StaleGeneration) => {
-                    lost = true;
-                    break;
-                }
+                Err(PersistenceError::StaleGeneration) => break,
                 Err(err) => return Err(format!("unexpected writer A error: {err}")),
             }
         }
-        Ok((committed, lost))
+        // A may finish every write before B runs. Always probe the old lease after takeover.
+        takeover.recv().map_err(|e| e.to_string())?;
+        assert_eq!(
+            store_a.commit_intent(
+                &lease_a,
+                &s1_a,
+                &JournalIntent::SaveDraft {
+                    text: "stale".to_owned()
+                },
+            ),
+            Err(PersistenceError::StaleGeneration)
+        );
+        checked.send(()).map_err(|e| e.to_string())?;
+        Ok(committed)
     });
 
     let writer_b = thread::spawn(move || -> Result<u64, String> {
@@ -483,6 +494,7 @@ fn concurrent_writer_loss_preserves_contiguous_journal() -> TestResult {
             SessionJournalStore::open(&db_b, StoreConfig::default()).map_err(|e| e.to_string())?;
         b2.wait();
         let lease_b = store_b.claim_takeover(&s2_b).map_err(|e| e.to_string())?;
+        taken_over.send(()).map_err(|e| e.to_string())?;
         for i in 0..20_u32 {
             let receipt = store_b
                 .commit_intent(
@@ -495,16 +507,14 @@ fn concurrent_writer_loss_preserves_contiguous_journal() -> TestResult {
                 .map_err(|e| e.to_string())?;
             assert!(receipt.offset().0 > 0);
         }
+        // Keep B active until A has checked the stale lease.
+        stale_check.recv().map_err(|e| e.to_string())?;
         store_b.release(lease_b).map_err(|e| e.to_string())?;
         Ok(20)
     });
 
-    let (a_committed, a_lost) = writer_a.join().map_err(|_| "writer A panicked")??;
+    let a_committed = writer_a.join().map_err(|_| "writer A panicked")??;
     let b_committed = writer_b.join().map_err(|_| "writer B panicked")??;
-    assert!(
-        a_lost,
-        "writer A must observe StaleGeneration after takeover"
-    );
     assert_eq!(b_committed, 20);
 
     let reopened = SessionJournalStore::open(&db, StoreConfig::default())?;
