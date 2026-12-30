@@ -67,6 +67,7 @@ impl RecordedHost {
 struct TestHostServer {
     stop_tx: watch::Sender<bool>,
     task: tokio::task::JoinHandle<()>,
+    conns: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
     recorder: Arc<RecordedHost>,
     endpoint: LocalEndpoint,
 }
@@ -75,6 +76,19 @@ impl TestHostServer {
     async fn shutdown(self) {
         self.stop_tx.send_replace(true);
         self.task.abort();
+        if self.task.await.is_err() {
+            // Listener task cancelled during shutdown.
+        }
+        let conns = self
+            .conns
+            .lock()
+            .map(|mut guard| std::mem::take(&mut *guard))
+            .unwrap_or_default();
+        for conn in conns {
+            if conn.await.is_err() {
+                // Connection task already aborted.
+            }
+        }
     }
 }
 
@@ -90,6 +104,8 @@ fn spawn_recording_server(
     let rec_bg = Arc::clone(&recorder);
     let (stop_tx, mut stop_rx) = watch::channel(false);
     let conn_stop = stop_tx.clone();
+    let conns = Arc::new(Mutex::new(Vec::new()));
+    let conns_bg = Arc::clone(&conns);
     let task = tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -110,9 +126,12 @@ fn spawn_recording_server(
                     let rec = Arc::clone(&rec_bg);
                     let h = host.clone();
                     let mut rx = conn_stop.subscribe();
-                    tokio::spawn(async move {
+                    let conn = tokio::spawn(async move {
                         serve_conn(stream, h, rec, &mut rx).await;
                     });
+                    if let Ok(mut guard) = conns_bg.lock() {
+                        guard.push(conn);
+                    }
                 }
             }
         }
@@ -120,6 +139,7 @@ fn spawn_recording_server(
     Ok(TestHostServer {
         stop_tx,
         task,
+        conns,
         recorder,
         endpoint,
     })
@@ -136,7 +156,11 @@ async fn serve_conn(
     let cancels: Arc<Mutex<HashMap<u64, oneshot::Sender<()>>>> =
         Arc::new(Mutex::new(HashMap::new()));
     loop {
+        if *stop_rx.borrow() {
+            break;
+        }
         let pkt = tokio::select! {
+            biased;
             _ = stop_rx.changed() => break,
             res = read_request_packet(&mut reader, DEFAULT_MAX_FRAME_BYTES) => {
                 let Ok(pkt) = res else { break };

@@ -1,13 +1,16 @@
 use machina_ipc_protocol::SessionError;
 use machina_platform::{
     AuthSecret, ClientRole, DEFAULT_MAX_FRAME_BYTES, DistroId, ExecutionHost,
-    HANDSHAKE_MAX_FRAME_BYTES, HandshakeConfig, LocalEndpoint, LocalListener, LocalStream,
+    HANDSHAKE_MAX_FRAME_BYTES, HandshakeConfig, IoPair, LocalEndpoint, LocalListener, LocalStream,
     MuxConfig, PacketClient, PacketStatus, RequestPacket, ResponsePacket, RpcOperation,
     ServerHandshakeConfig, TransportError, client_handshake, read_frame, read_request_packet,
     read_response_packet, server_handshake, write_frame, write_json_frame, write_request_packet,
     write_response_packet,
 };
-use machina_wsl_relay::{LocalEndpointUpstream, RelayConfig, SubprocessBridgeUpstream, WslRelay};
+use machina_wsl_relay::{
+    LocalEndpointUpstream, RelayConfig, SubprocessBridgeUpstream, UpstreamConnector, WslLaunchSpec,
+    WslRelay,
+};
 use serde_json::{Value, json};
 use std::{
     process::Command,
@@ -739,4 +742,329 @@ async fn ac4_relay_loss_prevents_fallback_stale_cursor_and_submission_replay() -
     ubu_task.abort();
     win_task.abort();
     Ok(())
+}
+
+#[test]
+fn wsl_launch_spec_uses_exec_and_preserves_dollar_sign_secret_path() -> Result<()> {
+    let secret_path = "/tmp/machina-$HOME.key";
+    let spec = WslLaunchSpec {
+        distro: distro("Ubuntu")?,
+        bridge_binary: "/usr/local/bin/machina-wsl-relay".to_owned(),
+        upstream_endpoint: "/run/machina/s.sock".to_owned(),
+        secret_file: secret_path.to_owned(),
+    };
+    let args = spec.args()?;
+    assert_eq!(args.get(2).map(String::as_str), Some("--exec"));
+    assert_eq!(
+        args.get(3).map(String::as_str),
+        Some("/usr/local/bin/machina-wsl-relay")
+    );
+    assert_eq!(args.get(9).map(String::as_str), Some("--secret-file"));
+    assert_eq!(args.last().map(String::as_str), Some(secret_path));
+    Ok(())
+}
+
+fn canonical_next_payload(distro_name: &str) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&json!({
+        "scope": {
+            "host": { "kind": "wsl", "distro": distro_name },
+            "worktreeId": "Oak/n",
+            "providerId": "sample",
+            "profileId": 7,
+            "sessionId": "main",
+            "attemptId": "a1"
+        },
+        "after": 0
+    }))?)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_forwards_canonical_next_payload_and_rejects_wrong_host_or_version() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let up_ep = LocalEndpoint::ephemeral(dir.path(), "nextup")?;
+    let relay_ep = LocalEndpoint::ephemeral(dir.path(), "nextrl")?;
+    let secret = AuthSecret::from_bytes([0x33; 32]);
+    let recorder = Arc::new(UpstreamRecorder::new());
+    let up_task = spawn_recording_upstream(
+        up_ep.clone(),
+        wsl_host("Ubuntu")?,
+        secret.clone(),
+        vec![ClientRole::Relay],
+        Arc::clone(&recorder),
+    )?;
+    let relay = WslRelay::bind_local(
+        relay_ep.clone(),
+        relay_cfg("Ubuntu", secret.clone(), secret.clone())?,
+        Arc::new(LocalEndpointUpstream::new(up_ep)),
+    )?;
+
+    let mut stream = connect_shell(&relay_ep, wsl_host("Ubuntu")?, secret).await?;
+    let ubuntu_next = canonical_next_payload("Ubuntu")?;
+    write_request_packet(
+        &mut stream,
+        &RequestPacket {
+            protocol_version: 1,
+            request_id: 1,
+            host: wsl_host("Ubuntu")?,
+            operation: RpcOperation::Next,
+            payload: ubuntu_next.clone(),
+        },
+        4096,
+    )
+    .await?;
+    let ok = read_response_packet(&mut stream, 4096).await?;
+    assert_eq!(ok.status, PacketStatus::Ok);
+    assert_eq!(ok.payload, ubuntu_next);
+    assert_eq!(recorder.count(), 1);
+    assert_eq!(
+        recorder.take_payloads(),
+        vec![(RpcOperation::Next, ubuntu_next)]
+    );
+
+    let debian_next = canonical_next_payload("Debian")?;
+    write_request_packet(
+        &mut stream,
+        &RequestPacket {
+            protocol_version: 1,
+            request_id: 2,
+            host: wsl_host("Ubuntu")?,
+            operation: RpcOperation::Next,
+            payload: debian_next.clone(),
+        },
+        4096,
+    )
+    .await?;
+    let wrong_host = read_response_packet(&mut stream, 4096).await?;
+    assert_eq!(wrong_host.status, PacketStatus::Error);
+    assert_eq!(
+        serde_json::from_slice::<SessionError>(&wrong_host.payload)?,
+        SessionError::Stale
+    );
+    assert_eq!(recorder.count(), 1);
+
+    write_request_packet(
+        &mut stream,
+        &RequestPacket {
+            protocol_version: 2,
+            request_id: 3,
+            host: wsl_host("Ubuntu")?,
+            operation: RpcOperation::Next,
+            payload: debian_next,
+        },
+        4096,
+    )
+    .await?;
+    let wrong_ver = read_response_packet(&mut stream, 4096).await?;
+    assert_eq!(wrong_ver.status, PacketStatus::Error);
+    assert_eq!(
+        serde_json::from_slice::<SessionError>(&wrong_ver.payload)?,
+        SessionError::Unsupported
+    );
+    assert_eq!(recorder.count(), 1);
+
+    relay.shutdown().await;
+    up_task.abort();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stdio_bridge_exits_after_daemon_disconnect_while_stdin_stays_open() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let up_ep = LocalEndpoint::ephemeral(dir.path(), "bexit")?;
+    let secret = AuthSecret::from_bytes([0x5a; 32]);
+    let secret_file = dir.path().join("bridge-secret.hex");
+    secret.write_private_file(&secret_file)?;
+
+    let mut listener = LocalListener::bind(&up_ep)?;
+    let up_secret = secret.clone();
+    let up_task = tokio::spawn(async move {
+        let mut stream = listener.accept().await?;
+        let scfg = ServerHandshakeConfig {
+            protocol_version: 1,
+            bound_host: wsl_host("Ubuntu")?,
+            server_id: "bridge-exit-srv".into(),
+            secret: up_secret,
+            allowed_roles: vec![ClientRole::Relay],
+            timeout: TIMEOUT,
+        };
+        server_handshake(&mut stream, &scfg).await?;
+        drop(stream);
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    });
+
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_machina-wsl-relay"))
+        .args([
+            "bridge",
+            "--distro",
+            "Ubuntu",
+            "--endpoint",
+            up_ep.as_str(),
+            "--secret-file",
+        ])
+        .arg(&secret_file)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdin = child.stdin.take().ok_or("missing child stdin")?;
+    let stdout = child.stdout.take().ok_or("missing child stdout")?;
+    let mut io = IoPair::new(stdout, stdin);
+    client_handshake(
+        &mut io,
+        &HandshakeConfig {
+            protocol_version: 1,
+            expected_host: wsl_host("Ubuntu")?,
+            secret,
+            role: ClientRole::Relay,
+            timeout: TIMEOUT,
+        },
+    )
+    .await?;
+    let (_stdout, held_stdin) = io.into_parts();
+    up_task.await??;
+
+    let status = tokio::time::timeout(TIMEOUT, child.wait()).await??;
+    assert!(status.success(), "bridge exited with {status}");
+    drop(held_stdin);
+    Ok(())
+}
+
+struct GatedConnector {
+    entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
+impl UpstreamConnector for GatedConnector {
+    fn connect(
+        &self,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = std::result::Result<
+                        machina_wsl_relay::BoxedRelayStream,
+                        TransportError,
+                    >,
+                > + Send
+                + '_,
+        >,
+    > {
+        let tx = self.entered.lock().ok().and_then(|mut g| g.take());
+        Box::pin(async move {
+            if let Some(sender) = tx
+                && sender.send(()).is_err()
+            {
+                // Observer dropped.
+            }
+            std::future::pending().await
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_shutdown_cancels_pending_upstream_connect_and_closes_client_socket() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let relay_ep = LocalEndpoint::ephemeral(dir.path(), "gatedrl")?;
+    let secret = AuthSecret::from_bytes([0x6b; 32]);
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let relay = WslRelay::bind_local(
+        relay_ep.clone(),
+        relay_cfg("Ubuntu", secret.clone(), secret.clone())?,
+        Arc::new(GatedConnector {
+            entered: Mutex::new(Some(entered_tx)),
+        }),
+    )?;
+
+    let mut client = connect_shell(&relay_ep, wsl_host("Ubuntu")?, secret).await?;
+    tokio::time::timeout(TIMEOUT, entered_rx).await??;
+    tokio::time::timeout(TIMEOUT, relay.shutdown()).await?;
+    let read_res = tokio::time::timeout(
+        Duration::from_millis(200),
+        read_response_packet(&mut client, 4096),
+    )
+    .await?;
+    assert!(read_res.is_err(), "expected client socket to close");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn ac5_wsl_relay_recovers_after_unix_descriptor_exhaustion() -> Result<()> {
+    if std::env::var_os("MACHINA_TEST_RELAY_EMFILE_CHILD").is_none() {
+        let exe = std::env::current_exe()?;
+        let status = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "ulimit -Sn 128 2>/dev/null || true; exec \"$@\"",
+                "--",
+            ])
+            .arg(exe)
+            .args([
+                "--exact",
+                "ac5_wsl_relay_recovers_after_unix_descriptor_exhaustion",
+                "--nocapture",
+            ])
+            .env("MACHINA_TEST_RELAY_EMFILE_CHILD", "1")
+            .status()?;
+        assert!(status.success(), "EMFILE subprocess exited with {status}");
+        return Ok(());
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let dir = tempfile::tempdir()?;
+        let up_ep = LocalEndpoint::ephemeral(dir.path(), "remup")?;
+        let relay_ep = LocalEndpoint::ephemeral(dir.path(), "remrl")?;
+        let secret = AuthSecret::from_bytes([0x9c; 32]);
+        let recorder = Arc::new(UpstreamRecorder::new());
+        let up_task = spawn_recording_upstream(
+            up_ep.clone(),
+            wsl_host("Ubuntu")?,
+            secret.clone(),
+            vec![ClientRole::Relay],
+            Arc::clone(&recorder),
+        )?;
+        let relay = WslRelay::bind_local(
+            relay_ep.clone(),
+            relay_cfg("Ubuntu", secret.clone(), secret.clone())?,
+            Arc::new(LocalEndpointUpstream::new(up_ep)),
+        )?;
+
+        let mut held_files = Vec::new();
+        let mut hit_emfile = false;
+        for _ in 0..2048 {
+            match std::fs::File::open("/dev/null") {
+                Ok(file) => held_files.push(file),
+                Err(err) if err.raw_os_error() == Some(24) => {
+                    hit_emfile = true;
+                    break;
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+        assert!(hit_emfile, "expected EMFILE while exhausting descriptors");
+        drop(held_files.pop());
+        let pending_dummy = std::os::unix::net::UnixStream::connect(relay_ep.as_str())?;
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        drop(pending_dummy);
+        held_files.clear();
+
+        let mut client = connect_shell(&relay_ep, wsl_host("Ubuntu")?, secret).await?;
+        let resp = send_submit_bytes(
+            &mut client,
+            wsl_host("Ubuntu")?,
+            save_draft_payload(
+                json!({ "kind": "wsl", "distro": "Ubuntu" }),
+                "Oak/em",
+                1,
+                "recovered",
+            )?,
+        )
+        .await?;
+        assert_eq!(resp.status, PacketStatus::Ok);
+        assert_eq!(recorder.count(), 1);
+        relay.shutdown().await;
+        up_task.abort();
+        Ok(())
+    })
 }

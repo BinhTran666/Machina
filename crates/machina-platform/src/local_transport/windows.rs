@@ -15,7 +15,13 @@ use tokio::{
 
 const PIPE_PREFIX: &str = r"\\.\pipe\";
 const ERROR_FILE_NOT_FOUND: i32 = 2;
+const ERROR_NOT_ENOUGH_MEMORY: i32 = 8;
+const ERROR_OUTOFMEMORY: i32 = 14;
+const ERROR_BROKEN_PIPE: i32 = 109;
 const ERROR_PIPE_BUSY: i32 = 231;
+const ERROR_NO_DATA: i32 = 232;
+const ERROR_PIPE_NOT_CONNECTED: i32 = 233;
+const ERROR_NO_SYSTEM_RESOURCES: i32 = 1450;
 const CONNECT_MAX_ATTEMPTS: usize = 40;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(5);
 
@@ -77,11 +83,36 @@ impl PlatformListener {
     }
 
     pub(super) async fn accept(&mut self) -> Result<PlatformStream, TransportError> {
-        self.next.connect().await.map_err(|_| TransportError::Io)?;
-        let replacement = ServerOptions::new()
+        if let Err(err) = self.next.connect().await {
+            if matches!(
+                err.raw_os_error(),
+                Some(ERROR_BROKEN_PIPE | ERROR_NO_DATA | ERROR_PIPE_NOT_CONNECTED)
+            ) {
+                if self.next.disconnect().is_err() {
+                    // Best-effort reset before retrying listen.
+                }
+                return Err(TransportError::TransientIo);
+            }
+            return Err(TransportError::Io);
+        }
+        let replacement = match ServerOptions::new()
             .reject_remote_clients(true)
             .create(&self.endpoint)
-            .map_err(|_| TransportError::Io)?;
+        {
+            Ok(server) => server,
+            Err(err)
+                if matches!(
+                    err.raw_os_error(),
+                    Some(ERROR_NOT_ENOUGH_MEMORY | ERROR_OUTOFMEMORY | ERROR_NO_SYSTEM_RESOURCES)
+                ) =>
+            {
+                if self.next.disconnect().is_err() {
+                    // Best-effort reset so next returns to listening state.
+                }
+                return Err(TransportError::TransientIo);
+            }
+            Err(_) => return Err(TransportError::Io),
+        };
         let pending = std::mem::replace(&mut self.standby, replacement);
         let connected = std::mem::replace(&mut self.next, pending);
         Ok(PlatformStream::Server(connected))

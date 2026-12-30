@@ -1,9 +1,9 @@
 use machina_platform::{
     AuthSecret, CancelNextPayload, ClientRole, DEFAULT_MAX_FRAME_BYTES, DistroId, ExecutionHost,
-    HANDSHAKE_MAX_FRAME_BYTES, HandshakeConfig, LocalEndpoint, LocalListener, LocalStream,
-    MuxConfig, PacketClient, PacketStatus, RequestPacket, ResponsePacket, RpcOperation,
-    ServerHandshakeConfig, TransportError, client_handshake, constant_time_eq, hmac_sha256,
-    read_frame, read_request_packet, server_handshake, write_frame, write_json_frame,
+    HANDSHAKE_MAX_FRAME_BYTES, HandshakeConfig, HandshakeReceipt, LocalEndpoint, LocalListener,
+    LocalStream, MuxConfig, PacketClient, PacketStatus, RequestPacket, ResponsePacket,
+    RpcOperation, ServerHandshakeConfig, TransportError, client_handshake, constant_time_eq,
+    hmac_sha256, read_frame, read_request_packet, server_handshake, write_frame, write_json_frame,
     write_response_packet,
 };
 use serde_json::json;
@@ -350,5 +350,230 @@ async fn local_endpoint_supports_reconnect_and_packet_multiplex_cancellation()
         .await?;
     assert_eq!(reply.payload, b"reconnected");
     server_task.await??;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn local_listener_rejects_duplicate_bind_and_keeps_first_listener_reachable()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let endpoint = LocalEndpoint::ephemeral(dir.path(), "duplock")?;
+    let mut first = LocalListener::bind(&endpoint)?;
+
+    assert_eq!(
+        LocalListener::bind(&endpoint).err(),
+        Some(TransportError::Io)
+    );
+
+    let accept_task = tokio::spawn(async move {
+        let mut conn = first.accept().await?;
+        let payload = read_frame(&mut conn, 128).await?;
+        write_frame(&mut conn, &payload, 128).await?;
+        drop(conn);
+        Ok::<LocalListener, TransportError>(first)
+    });
+    let mut client = LocalStream::connect(&endpoint).await?;
+    write_frame(&mut client, b"still-first", 128).await?;
+    assert_eq!(read_frame(&mut client, 128).await?, b"still-first");
+    drop(client);
+    let first = accept_task.await??;
+    drop(first);
+
+    let rebound = LocalListener::bind(&endpoint)?;
+    drop(rebound);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn mux_dropping_pending_next_releases_inflight_slot_and_sends_cancel()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (client_io, server_io) = tokio::io::duplex(4096);
+    let host = ExecutionHost::Windows;
+    let client = std::sync::Arc::new(PacketClient::new(
+        client_io,
+        HandshakeReceipt {
+            protocol_version: 1,
+            host: host.clone(),
+            server_id: "mux-abort".into(),
+            client_role: ClientRole::Shell,
+        },
+        MuxConfig {
+            max_frame_bytes: 4096,
+            write_timeout: TIMEOUT,
+            max_in_flight: 1,
+        },
+    ));
+    let (seen_tx, seen_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move {
+        let (mut reader, mut writer) = tokio::io::split(server_io);
+        let next_pkt = read_request_packet(&mut reader, 4096).await?;
+        assert_eq!(next_pkt.operation, RpcOperation::Next);
+        if seen_tx.send(()).is_err() {
+            return Err(TransportError::Cancelled);
+        }
+        let cancel_pkt = read_request_packet(&mut reader, 4096).await?;
+        assert_eq!(cancel_pkt.operation, RpcOperation::CancelNext);
+        let cancel_payload: CancelNextPayload = serde_json::from_slice(&cancel_pkt.payload)
+            .map_err(|_| TransportError::InvalidFrame)?;
+        assert_eq!(cancel_payload.target_request_id, next_pkt.request_id);
+        let discover_pkt = read_request_packet(&mut reader, 4096).await?;
+        assert_eq!(discover_pkt.operation, RpcOperation::Discover);
+        write_response_packet(
+            &mut writer,
+            &ResponsePacket {
+                protocol_version: 1,
+                request_id: discover_pkt.request_id,
+                host,
+                status: PacketStatus::Ok,
+                payload: b"after-abort".to_vec(),
+            },
+            4096,
+        )
+        .await
+    });
+
+    let (_cancel_tx, cancel_rx) = oneshot::channel();
+    let next_task = tokio::spawn({
+        let c = std::sync::Arc::clone(&client);
+        async move {
+            c.request_cancellable(RpcOperation::Next, b"n".to_vec(), cancel_rx)
+                .await
+        }
+    });
+    tokio::time::timeout(TIMEOUT, seen_rx).await??;
+    next_task.abort();
+    assert!(next_task.await.is_err());
+
+    let reply = tokio::time::timeout(
+        TIMEOUT,
+        client.request(RpcOperation::Discover, b"d".to_vec()),
+    )
+    .await??;
+    assert_eq!(reply.payload, b"after-abort");
+    drop(client);
+    tokio::time::timeout(TIMEOUT, server_task).await???;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn mux_failed_reader_closes_stream_while_client_retained()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (mut peer, client_io) = tokio::io::duplex(1024);
+    let client = PacketClient::new(
+        client_io,
+        HandshakeReceipt {
+            protocol_version: 1,
+            host: ExecutionHost::Windows,
+            server_id: "mux-eof".into(),
+            client_role: ClientRole::Shell,
+        },
+        MuxConfig {
+            max_frame_bytes: 1024,
+            write_timeout: TIMEOUT,
+            max_in_flight: 4,
+        },
+    );
+    write_frame(&mut peer, b"invalid-packet", 1024).await?;
+    let mut buf = [0u8; 16];
+    let n =
+        tokio::time::timeout(TIMEOUT, tokio::io::AsyncReadExt::read(&mut peer, &mut buf)).await??;
+    assert_eq!(n, 0);
+    assert!(client.is_closed());
+    drop(client);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_private_file_blocks_inherited_directory_read_access()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::process::Command;
+
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let sys32 = std::path::PathBuf::from(root).join("System32");
+    let icacls = sys32.join("icacls.exe");
+    let whoami = sys32.join("whoami.exe");
+
+    let who_out = Command::new(&whoami)
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()?;
+    assert!(who_out.status.success());
+    let who_text = String::from_utf8(who_out.stdout)?;
+    let (_, raw_sid) = who_text
+        .trim()
+        .rsplit_once(',')
+        .ok_or("missing SID in whoami output")?;
+    let owner_sid = raw_sid.trim().trim_matches('"');
+
+    let dir = tempfile::tempdir()?;
+    let grant_dir = Command::new(&icacls)
+        .arg(dir.path())
+        .args([
+            "/grant",
+            "*S-1-5-32-545:(OI)(CI)(R)",
+            "*S-1-1-0:(OI)(CI)(R)",
+        ])
+        .status()?;
+    assert!(grant_dir.success());
+
+    let secret = AuthSecret::generate()?;
+    let plain_path = dir.path().join("plain.hex");
+    std::fs::write(&plain_path, secret.to_hex())?;
+    assert_eq!(
+        AuthSecret::read_private_file(&plain_path).err(),
+        Some(TransportError::Unauthorized)
+    );
+
+    let private_path = dir.path().join("private.hex");
+    secret.write_private_file(&private_path)?;
+    assert_eq!(
+        AuthSecret::read_private_file(&private_path)?.to_hex(),
+        secret.to_hex()
+    );
+
+    let dump_path = dir.path().join("acl-dump.txt");
+    let saved = Command::new(&icacls)
+        .arg(&private_path)
+        .arg("/save")
+        .arg(&dump_path)
+        .status()?;
+    assert!(saved.success());
+    let bytes = std::fs::read(&dump_path)?;
+    let body = bytes.strip_prefix(&[0xff, 0xfe]).unwrap_or(&bytes);
+    let (pairs, _) = body.as_chunks::<2>();
+    let units: Vec<u16> = pairs
+        .iter()
+        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect();
+    let text = String::from_utf16(&units)?;
+    let sddl = text
+        .lines()
+        .map(str::trim)
+        .nth(1)
+        .ok_or("missing SDDL line")?;
+    assert!(sddl.starts_with("D:P"), "expected protected DACL: {sddl}");
+    assert_eq!(sddl.matches('(').count(), 1, "expected single ACE: {sddl}");
+    assert!(sddl.contains(&format!(";;;{owner_sid})")), "sddl={sddl}");
+    for forbidden in [";;;WD)", ";;;BU)", ";;;AU)", ";;;BA)", ";;;SY)"] {
+        if (forbidden == ";;;SY)" && owner_sid == "S-1-5-18")
+            || (forbidden == ";;;BA)" && owner_sid == "S-1-5-32-544")
+        {
+            continue;
+        }
+        assert!(
+            !sddl.contains(forbidden),
+            "unexpected ACE {forbidden} in {sddl}"
+        );
+    }
+
+    let weaken = Command::new(&icacls)
+        .arg(&private_path)
+        .args(["/grant", "*S-1-5-32-545:(R)"])
+        .status()?;
+    assert!(weaken.success());
+    assert_eq!(
+        AuthSecret::read_private_file(&private_path).err(),
+        Some(TransportError::Unauthorized)
+    );
     Ok(())
 }

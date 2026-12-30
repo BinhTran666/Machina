@@ -19,6 +19,8 @@ use tokio::{
     task::JoinHandle,
 };
 
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(25);
+
 pub trait RelayStream: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> RelayStream for T {}
 
@@ -194,13 +196,11 @@ impl WslRelay {
         let cfg = Arc::new(config);
 
         let accept_task = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
             loop {
                 tokio::select! {
-                    changed = shutdown_rx.changed() => {
-                        if changed.is_err() || *shutdown_rx.borrow() {
-                            break;
-                        }
-                    }
+                    () = wait_for_stop(&mut shutdown_rx) => break,
+                    Some(_) = connections.join_next(), if !connections.is_empty() => {}
                     accepted = listener.accept() => {
                         match accepted {
                             Ok(client_stream) => {
@@ -212,17 +212,39 @@ impl WslRelay {
                                 let up = Arc::clone(&upstream);
                                 let id = relay_id.clone();
                                 let mut stop_rx = conn_stop_tx.subscribe();
-                                tokio::spawn(async move {
+                                connections.spawn(async move {
                                     let _permit = permit;
                                     handle_client(client_stream, cfg, id, up, &mut stop_rx).await;
                                 });
                             }
-                            Err(TransportError::Unauthorized) => continue,
-                            Err(_) => break,
+                            Err(
+                                TransportError::Unauthorized
+                                | TransportError::AuthenticationFailed
+                                | TransportError::Disconnected,
+                            ) => continue,
+                            Err(TransportError::TransientIo) => {
+                                tokio::select! {
+                                    () = wait_for_stop(&mut shutdown_rx) => break,
+                                    () = tokio::time::sleep(ACCEPT_RETRY_DELAY) => {}
+                                }
+                                continue;
+                            }
+                            Err(
+                                TransportError::InvalidFrame
+                                | TransportError::FrameTooLarge
+                                | TransportError::IncompatibleProtocol
+                                | TransportError::HostMismatch
+                                | TransportError::InterruptedInFlight
+                                | TransportError::Timeout
+                                | TransportError::Io
+                                | TransportError::Cancelled,
+                            ) => break,
                         }
                     }
                 }
             }
+            drop(listener);
+            while connections.join_next().await.is_some() {}
         });
 
         Ok(RelayHandle {
@@ -283,6 +305,17 @@ pub async fn serve_stdio_bridge(
     Ok(())
 }
 
+async fn wait_for_stop(stop_rx: &mut watch::Receiver<bool>) {
+    if *stop_rx.borrow() {
+        return;
+    }
+    while stop_rx.changed().await.is_ok() {
+        if *stop_rx.borrow() {
+            return;
+        }
+    }
+}
+
 async fn handle_client<C>(
     mut client: C,
     config: Arc<RelayConfig>,
@@ -296,39 +329,44 @@ async fn handle_client<C>(
         return;
     }
     let bound_host = config.bound_host();
-    if server_handshake(
-        &mut client,
-        &ServerHandshakeConfig {
-            protocol_version: PROTOCOL_VERSION,
-            bound_host: bound_host.clone(),
-            server_id: relay_id,
-            secret: config.client_secret.clone(),
-            allowed_roles: vec![ClientRole::Shell],
-            timeout: config.handshake_timeout,
-        },
-    )
-    .await
-    .is_err()
-    {
+    let server_hs_cfg = ServerHandshakeConfig {
+        protocol_version: PROTOCOL_VERSION,
+        bound_host: bound_host.clone(),
+        server_id: relay_id,
+        secret: config.client_secret.clone(),
+        allowed_roles: vec![ClientRole::Shell],
+        timeout: config.handshake_timeout,
+    };
+    let hs_res = tokio::select! {
+        biased;
+        () = wait_for_stop(stop_rx) => return,
+        res = server_handshake(&mut client, &server_hs_cfg) => res,
+    };
+    if hs_res.is_err() {
         return;
     }
 
-    let Ok(mut upstream) = upstream_connector.connect().await else {
+    let connect_res = tokio::select! {
+        biased;
+        () = wait_for_stop(stop_rx) => return,
+        res = upstream_connector.connect() => res,
+    };
+    let Ok(mut upstream) = connect_res else {
         return;
     };
-    if client_handshake(
-        &mut upstream,
-        &HandshakeConfig {
-            protocol_version: PROTOCOL_VERSION,
-            expected_host: bound_host,
-            secret: config.upstream_secret.clone(),
-            role: ClientRole::Relay,
-            timeout: config.handshake_timeout,
-        },
-    )
-    .await
-    .is_err()
-    {
+    let client_hs_cfg = HandshakeConfig {
+        protocol_version: PROTOCOL_VERSION,
+        expected_host: bound_host,
+        secret: config.upstream_secret.clone(),
+        role: ClientRole::Relay,
+        timeout: config.handshake_timeout,
+    };
+    let up_hs_res = tokio::select! {
+        biased;
+        () = wait_for_stop(stop_rx) => return,
+        res = client_handshake(&mut upstream, &client_hs_cfg) => res,
+    };
+    if up_hs_res.is_err() {
         return;
     }
 
@@ -354,6 +392,9 @@ async fn forward_bidirectional<C, U>(
     C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     U: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    if *stop_rx.borrow() {
+        return;
+    }
     let (mut cl_r, cl_w) = tokio::io::split(client);
     let (mut up_r, mut up_w) = tokio::io::split(upstream);
     let cl_w = Arc::new(tokio::sync::Mutex::new(cl_w));
@@ -367,7 +408,8 @@ async fn forward_bidirectional<C, U>(
         let host = ExecutionHost::Wsl(c2u_distro.clone());
         loop {
             let pkt = tokio::select! {
-                _ = c2u_stop.changed() => break,
+                biased;
+                () = wait_for_stop(&mut c2u_stop) => break,
                 res = read_request_packet(&mut cl_r, max_frame_bytes) => {
                     let Ok(pkt) = res else { break };
                     pkt
@@ -403,7 +445,8 @@ async fn forward_bidirectional<C, U>(
     let u2c = tokio::spawn(async move {
         loop {
             let pkt = tokio::select! {
-                _ = u2c_stop.changed() => break,
+                biased;
+                () = wait_for_stop(&mut u2c_stop) => break,
                 res = read_response_packet(&mut up_r, max_frame_bytes) => {
                     let Ok(pkt) = res else { break };
                     pkt
@@ -426,11 +469,17 @@ async fn forward_bidirectional<C, U>(
     });
 
     tokio::select! {
-        _ = stop_rx.changed() => {}
-        _ = done_rx.changed() => {}
+        () = wait_for_stop(stop_rx) => {}
+        () = wait_for_stop(&mut done_rx) => {}
     }
     c2u.abort();
     u2c.abort();
+    if c2u.await.is_err() {
+        // Forwarding task aborted during shutdown.
+    }
+    if u2c.await.is_err() {
+        // Forwarding task aborted during shutdown.
+    }
 }
 
 fn error_response(request_id: u64, host: &ExecutionHost, error: SessionError) -> ResponsePacket {

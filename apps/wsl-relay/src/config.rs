@@ -45,7 +45,7 @@ impl WslLaunchSpec {
         Ok(vec![
             "-d".to_owned(),
             self.distro.as_str().to_owned(),
-            "--".to_owned(),
+            "--exec".to_owned(),
             self.bridge_binary.clone(),
             "bridge".to_owned(),
             "--distro".to_owned(),

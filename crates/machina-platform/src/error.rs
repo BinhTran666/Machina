@@ -15,6 +15,7 @@ pub enum TransportError {
     InterruptedInFlight,
     Timeout,
     Io,
+    TransientIo,
     Cancelled,
 }
 
@@ -31,6 +32,7 @@ impl TransportError {
             Self::InterruptedInFlight => "transport disconnected while request was in flight",
             Self::Timeout => "transport operation timed out",
             Self::Io => "transport I/O failed",
+            Self::TransientIo => "temporary transport I/O failure",
             Self::Cancelled => "transport request cancelled",
         }
     }

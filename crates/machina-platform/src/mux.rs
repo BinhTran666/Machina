@@ -19,7 +19,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     task::JoinHandle,
 };
 
@@ -43,9 +43,37 @@ pub struct PacketClient {
     max_in_flight: usize,
     next_id: AtomicU64,
     closed: Arc<AtomicBool>,
+    stop_tx: watch::Sender<bool>,
     pending: Arc<Mutex<PendingMap>>,
     writer_tx: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
+}
+
+struct PendingGuard<'a> {
+    client: &'a PacketClient,
+    request_id: u64,
+    cancel_on_drop: bool,
+    enqueued: bool,
+    completed: bool,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        let removed = remove_pending(&self.client.pending, self.request_id).is_some();
+        if removed && self.cancel_on_drop && self.enqueued {
+            self.client.send_cancel_best_effort(self.request_id);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct WorkerShared {
+    closed: Arc<AtomicBool>,
+    stop_tx: watch::Sender<bool>,
+    pending: Arc<Mutex<PendingMap>>,
 }
 
 impl PacketClient {
@@ -53,102 +81,46 @@ impl PacketClient {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        let (mut reader, mut writer) = tokio::io::split(stream);
+        let (reader, writer) = tokio::io::split(stream);
         let max_in_flight = config.max_in_flight.max(1);
-        let (tx, mut rx) = mpsc::channel::<Vec<u8>>(max_in_flight);
+        let (tx, rx) = mpsc::channel::<Vec<u8>>(max_in_flight);
         let closed = Arc::new(AtomicBool::new(false));
+        let (stop_tx, writer_stop_rx) = watch::channel(false);
+        let reader_stop_rx = stop_tx.subscribe();
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
+        let shared = WorkerShared {
+            closed: Arc::clone(&closed),
+            stop_tx: stop_tx.clone(),
+            pending: Arc::clone(&pending),
+        };
 
-        let write_closed = Arc::clone(&closed);
-        let write_pending = Arc::clone(&pending);
-        let max_frame_bytes = config.max_frame_bytes;
-        let write_timeout = config.write_timeout;
-        let writer_task = tokio::spawn(async move {
-            while let Some(frame) = rx.recv().await {
-                let res = tokio::time::timeout(
-                    write_timeout,
-                    write_frame(&mut writer, &frame, max_frame_bytes),
-                )
-                .await;
-                if !matches!(res, Ok(Ok(()))) {
-                    fail_all(
-                        &write_closed,
-                        &write_pending,
-                        TransportError::InterruptedInFlight,
-                    );
-                    break;
-                }
-            }
-            fail_all(
-                &write_closed,
-                &write_pending,
-                TransportError::InterruptedInFlight,
-            );
-        });
-
-        let read_closed = Arc::clone(&closed);
-        let read_pending = Arc::clone(&pending);
-        let expected_version = receipt.protocol_version;
-        let expected_host = receipt.host.clone();
-        let reader_task = tokio::spawn(async move {
-            loop {
-                match read_response_packet(&mut reader, max_frame_bytes).await {
-                    Ok(packet) => {
-                        if packet.protocol_version != expected_version {
-                            fail_all(
-                                &read_closed,
-                                &read_pending,
-                                TransportError::IncompatibleProtocol,
-                            );
-                            break;
-                        }
-                        if packet.host != expected_host {
-                            fail_all(&read_closed, &read_pending, TransportError::HostMismatch);
-                            break;
-                        }
-                        if let Some(waiter) = remove_pending(&read_pending, packet.request_id)
-                            && waiter.send(Ok(packet)).is_err()
-                        {
-                            // Caller cancelled or dropped its receiver before the response arrived.
-                        }
-                    }
-                    Err(err) => {
-                        let mapped = match err {
-                            TransportError::Disconnected | TransportError::Io => {
-                                TransportError::InterruptedInFlight
-                            }
-                            TransportError::InvalidFrame => TransportError::InvalidFrame,
-                            TransportError::FrameTooLarge => TransportError::FrameTooLarge,
-                            TransportError::IncompatibleProtocol => {
-                                TransportError::IncompatibleProtocol
-                            }
-                            TransportError::HostMismatch => TransportError::HostMismatch,
-                            TransportError::AuthenticationFailed => {
-                                TransportError::AuthenticationFailed
-                            }
-                            TransportError::Unauthorized => TransportError::Unauthorized,
-                            TransportError::InterruptedInFlight => {
-                                TransportError::InterruptedInFlight
-                            }
-                            TransportError::Timeout => TransportError::Timeout,
-                            TransportError::Cancelled => TransportError::Cancelled,
-                        };
-                        fail_all(&read_closed, &read_pending, mapped);
-                        break;
-                    }
-                }
-            }
-        });
+        let writer_task = spawn_writer_task(
+            writer,
+            rx,
+            writer_stop_rx,
+            shared.clone(),
+            config.max_frame_bytes,
+            config.write_timeout,
+        );
+        let reader_task = spawn_reader_task(
+            reader,
+            reader_stop_rx,
+            shared,
+            receipt.protocol_version,
+            receipt.host.clone(),
+            config.max_frame_bytes,
+        );
 
         Self {
             protocol_version: receipt.protocol_version,
             bound_host: receipt.host,
             server_id: receipt.server_id,
-            max_frame_bytes,
-            write_timeout,
+            max_frame_bytes: config.max_frame_bytes,
+            write_timeout: config.write_timeout,
             max_in_flight,
             next_id: AtomicU64::new(1),
             closed,
+            stop_tx,
             pending,
             writer_tx: Mutex::new(Some(tx)),
             tasks: Mutex::new(vec![writer_task, reader_task]),
@@ -175,32 +147,48 @@ impl PacketClient {
         operation: RpcOperation,
         payload: Vec<u8>,
     ) -> Result<ResponsePacket, TransportError> {
-        let (request_id, rx) = self.enqueue(operation, payload).await?;
-        rx.await.unwrap_or_else(|_| {
-            remove_pending(&self.pending, request_id);
-            Err(TransportError::InterruptedInFlight)
-        })
+        let (mut guard, rx) = self.enqueue(operation, payload).await?;
+        match rx.await {
+            Ok(res) => {
+                guard.completed = true;
+                res
+            }
+            Err(_) => Err(TransportError::InterruptedInFlight),
+        }
     }
 
     pub async fn request_cancellable(
         &self,
         operation: RpcOperation,
         payload: Vec<u8>,
-        cancel: oneshot::Receiver<()>,
+        mut cancel: oneshot::Receiver<()>,
     ) -> Result<ResponsePacket, TransportError> {
-        let (request_id, rx) = self.enqueue(operation, payload).await?;
+        if cancel.try_recv().is_ok() {
+            return Err(TransportError::Cancelled);
+        }
+        let (mut guard, rx) = self.enqueue(operation, payload).await?;
         tokio::select! {
-            result = rx => result.unwrap_or(Err(TransportError::InterruptedInFlight)),
-            _ = cancel => {
-                remove_pending(&self.pending, request_id);
-                self.send_cancel_best_effort(request_id);
+            result = rx => match result {
+                Ok(res) => {
+                    guard.completed = true;
+                    res
+                }
+                Err(_) => Err(TransportError::InterruptedInFlight),
+            },
+            _ = &mut cancel => {
+                drop(guard);
                 Err(TransportError::Cancelled)
             }
         }
     }
 
     pub fn shutdown(&self) {
-        self.closed.store(true, Ordering::Release);
+        fail_all(
+            &self.closed,
+            &self.stop_tx,
+            &self.pending,
+            TransportError::InterruptedInFlight,
+        );
         if let Ok(mut guard) = self.writer_tx.lock() {
             guard.take();
         }
@@ -209,11 +197,6 @@ impl PacketClient {
                 handle.abort();
             }
         }
-        fail_all(
-            &self.closed,
-            &self.pending,
-            TransportError::InterruptedInFlight,
-        );
     }
 
     async fn enqueue(
@@ -222,7 +205,7 @@ impl PacketClient {
         payload: Vec<u8>,
     ) -> Result<
         (
-            u64,
+            PendingGuard<'_>,
             oneshot::Receiver<Result<ResponsePacket, TransportError>>,
         ),
         TransportError,
@@ -260,16 +243,20 @@ impl PacketClient {
             }
             guard.insert(request_id, resp_tx);
         }
+        let mut pending_guard = PendingGuard {
+            client: self,
+            request_id,
+            cancel_on_drop: operation == RpcOperation::Next,
+            enqueued: false,
+            completed: false,
+        };
         match tokio::time::timeout(self.write_timeout, tx.send(encoded)).await {
-            Ok(Ok(())) => Ok((request_id, resp_rx)),
-            Ok(Err(_)) => {
-                remove_pending(&self.pending, request_id);
-                Err(TransportError::Disconnected)
+            Ok(Ok(())) => {
+                pending_guard.enqueued = true;
+                Ok((pending_guard, resp_rx))
             }
-            Err(_) => {
-                remove_pending(&self.pending, request_id);
-                Err(TransportError::Timeout)
-            }
+            Ok(Err(_)) => Err(TransportError::Disconnected),
+            Err(_) => Err(TransportError::Timeout),
         }
     }
 
@@ -309,6 +296,133 @@ impl Drop for PacketClient {
     }
 }
 
+fn spawn_writer_task<W>(
+    mut writer: W,
+    mut rx: mpsc::Receiver<Vec<u8>>,
+    mut stop_rx: watch::Receiver<bool>,
+    shared: WorkerShared,
+    max_frame_bytes: usize,
+    write_timeout: Duration,
+) -> JoinHandle<()>
+where
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        loop {
+            if *stop_rx.borrow() {
+                break;
+            }
+            let frame = tokio::select! {
+                () = wait_for_stop(&mut stop_rx) => break,
+                maybe_frame = rx.recv() => {
+                    let Some(frame) = maybe_frame else { break };
+                    frame
+                }
+            };
+            let res = tokio::select! {
+                () = wait_for_stop(&mut stop_rx) => break,
+                res = tokio::time::timeout(
+                    write_timeout,
+                    write_frame(&mut writer, &frame, max_frame_bytes),
+                ) => res,
+            };
+            if !matches!(res, Ok(Ok(()))) {
+                break;
+            }
+        }
+        fail_all(
+            &shared.closed,
+            &shared.stop_tx,
+            &shared.pending,
+            TransportError::InterruptedInFlight,
+        );
+    })
+}
+
+fn spawn_reader_task<R>(
+    mut reader: R,
+    mut stop_rx: watch::Receiver<bool>,
+    shared: WorkerShared,
+    expected_version: u16,
+    expected_host: ExecutionHost,
+    max_frame_bytes: usize,
+) -> JoinHandle<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        loop {
+            if *stop_rx.borrow() {
+                break;
+            }
+            let read_res = tokio::select! {
+                () = wait_for_stop(&mut stop_rx) => break,
+                res = read_response_packet(&mut reader, max_frame_bytes) => res,
+            };
+            match read_res {
+                Ok(packet) => {
+                    if packet.protocol_version != expected_version {
+                        fail_all(
+                            &shared.closed,
+                            &shared.stop_tx,
+                            &shared.pending,
+                            TransportError::IncompatibleProtocol,
+                        );
+                        break;
+                    }
+                    if packet.host != expected_host {
+                        fail_all(
+                            &shared.closed,
+                            &shared.stop_tx,
+                            &shared.pending,
+                            TransportError::HostMismatch,
+                        );
+                        break;
+                    }
+                    if let Some(waiter) = remove_pending(&shared.pending, packet.request_id)
+                        && waiter.send(Ok(packet)).is_err()
+                    {
+                        // Caller cancelled or dropped its receiver before the response arrived.
+                    }
+                }
+                Err(err) => {
+                    let mapped = match err {
+                        TransportError::Disconnected
+                        | TransportError::Io
+                        | TransportError::TransientIo => TransportError::InterruptedInFlight,
+                        TransportError::InvalidFrame => TransportError::InvalidFrame,
+                        TransportError::FrameTooLarge => TransportError::FrameTooLarge,
+                        TransportError::IncompatibleProtocol => {
+                            TransportError::IncompatibleProtocol
+                        }
+                        TransportError::HostMismatch => TransportError::HostMismatch,
+                        TransportError::AuthenticationFailed => {
+                            TransportError::AuthenticationFailed
+                        }
+                        TransportError::Unauthorized => TransportError::Unauthorized,
+                        TransportError::InterruptedInFlight => TransportError::InterruptedInFlight,
+                        TransportError::Timeout => TransportError::Timeout,
+                        TransportError::Cancelled => TransportError::Cancelled,
+                    };
+                    fail_all(&shared.closed, &shared.stop_tx, &shared.pending, mapped);
+                    break;
+                }
+            }
+        }
+    })
+}
+
+async fn wait_for_stop(stop_rx: &mut watch::Receiver<bool>) {
+    if *stop_rx.borrow() {
+        return;
+    }
+    while stop_rx.changed().await.is_ok() {
+        if *stop_rx.borrow() {
+            return;
+        }
+    }
+}
+
 fn remove_pending(
     pending: &Arc<Mutex<PendingMap>>,
     request_id: u64,
@@ -319,8 +433,14 @@ fn remove_pending(
         .and_then(|mut guard| guard.remove(&request_id))
 }
 
-fn fail_all(closed: &Arc<AtomicBool>, pending: &Arc<Mutex<PendingMap>>, error: TransportError) {
+fn fail_all(
+    closed: &Arc<AtomicBool>,
+    stop_tx: &watch::Sender<bool>,
+    pending: &Arc<Mutex<PendingMap>>,
+    error: TransportError,
+) {
     closed.store(true, Ordering::Release);
+    stop_tx.send_replace(true);
     if let Ok(mut guard) = pending.lock() {
         for (_, waiter) in guard.drain() {
             if waiter.send(Err(error)).is_err() {

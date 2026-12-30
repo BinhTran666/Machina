@@ -1,0 +1,284 @@
+//! Windows owner-only ACL enforcement and SDDL verification using System32 tools.
+
+#[cfg(windows)]
+use crate::{auth::random_id_hex, error::TransportError};
+#[cfg(windows)]
+use std::{
+    fs,
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::OnceLock,
+};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+pub(super) const FILE_SHARE_READ: u32 = 0x0000_0001;
+
+#[cfg(windows)]
+static OWNER_SID: OnceLock<String> = OnceLock::new();
+
+#[cfg(windows)]
+struct TempFileGuard {
+    path: PathBuf,
+}
+
+#[cfg(windows)]
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if fs::remove_file(&self.path).is_err() {
+            // Best-effort cleanup of temporary icacls dump file.
+        }
+    }
+}
+
+#[cfg(windows)]
+fn system32_tool(name: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    PathBuf::from(root).join("System32").join(name)
+}
+
+#[cfg(windows)]
+fn absolute_tool_path(path: &Path) -> Result<PathBuf, TransportError> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        std::env::current_dir()
+            .map(|dir| dir.join(path))
+            .map_err(|_| TransportError::Io)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn parse_whoami_sid(stdout: &str) -> Option<String> {
+    let line = stdout.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let (_, raw_sid) = line.rsplit_once(',')?;
+    let sid = raw_sid.trim().trim_matches('"');
+    let rest = sid.strip_prefix("S-1-")?;
+    if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+        Some(sid.to_owned())
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn current_user_sid() -> Result<&'static str, TransportError> {
+    if let Some(cached) = OWNER_SID.get() {
+        return Ok(cached.as_str());
+    }
+    let output = Command::new(system32_tool("whoami.exe"))
+        .args(["/user", "/fo", "csv", "/nh"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|_| TransportError::Io)?;
+    if !output.status.success() {
+        return Err(TransportError::Io);
+    }
+    let stdout = String::from_utf8(output.stdout).map_err(|_| TransportError::Io)?;
+    let sid = parse_whoami_sid(&stdout).ok_or(TransportError::Io)?;
+    Ok(OWNER_SID.get_or_init(|| sid).as_str())
+}
+
+#[cfg(windows)]
+pub(super) fn restrict_file_to_owner(path: &Path) -> Result<(), TransportError> {
+    let sid = current_user_sid()?;
+    let abs = absolute_tool_path(path)?;
+    let grant = format!("*{sid}:(F)");
+    let status = Command::new(system32_tool("icacls.exe"))
+        .arg(&abs)
+        .args(["/inheritance:r", "/grant:r"])
+        .arg(grant)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|_| TransportError::Io)?;
+    if !status.success() {
+        return Err(TransportError::Io);
+    }
+    verify_owner_only_acl(&abs)
+}
+
+#[cfg(windows)]
+fn decode_utf16_le(bytes: &[u8]) -> Option<String> {
+    let body = bytes.strip_prefix(&[0xff, 0xfe]).unwrap_or(bytes);
+    if !body.len().is_multiple_of(2) {
+        return None;
+    }
+    let (pairs, _) = body.as_chunks::<2>();
+    let units: Vec<u16> = pairs
+        .iter()
+        .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect();
+    String::from_utf16(&units).ok()
+}
+
+#[cfg(windows)]
+pub(super) fn verify_owner_only_acl(path: &Path) -> Result<(), TransportError> {
+    let abs = absolute_tool_path(path)?;
+    let dump_path = std::env::temp_dir().join(format!("machina-acl-{}.tmp", random_id_hex()?));
+    let _guard = TempFileGuard {
+        path: dump_path.clone(),
+    };
+    let status = Command::new(system32_tool("icacls.exe"))
+        .arg(&abs)
+        .arg("/save")
+        .arg(&dump_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|_| TransportError::Unauthorized)?;
+    if !status.success() {
+        return Err(TransportError::Unauthorized);
+    }
+    let raw = fs::read(&dump_path).map_err(|_| TransportError::Unauthorized)?;
+    let text = decode_utf16_le(&raw).ok_or(TransportError::Unauthorized)?;
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let [_, sddl] = lines.as_slice() else {
+        return Err(TransportError::Unauthorized);
+    };
+    let owner_sid = current_user_sid()?;
+    if validate_windows_owner_only_sddl(sddl, owner_sid) {
+        Ok(())
+    } else {
+        Err(TransportError::Unauthorized)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn dacl_section(sddl: &str) -> Option<&str> {
+    let rest = sddl.strip_prefix("D:")?;
+    let mut depth = 0usize;
+    let bytes = rest.as_bytes();
+    for (idx, byte) in bytes.iter().enumerate() {
+        match *byte {
+            b'(' => depth += 1,
+            b')' => depth = depth.checked_sub(1)?,
+            b'S' | b'O' | b'G' if depth == 0 && bytes.get(idx + 1) == Some(&b':') => {
+                return Some(&rest[..idx]);
+            }
+            _ => {}
+        }
+    }
+    if depth == 0 { Some(rest) } else { None }
+}
+
+#[cfg(any(windows, test))]
+fn trustee_matches_owner(trustee: &str, owner_sid: &str) -> bool {
+    if trustee == owner_sid {
+        return true;
+    }
+    matches!(
+        (trustee, owner_sid),
+        ("SY", "S-1-5-18") | ("BA", "S-1-5-32-544") | ("LS", "S-1-5-19") | ("NS", "S-1-5-20")
+    )
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn validate_windows_owner_only_sddl(sddl: &str, owner_sid: &str) -> bool {
+    let Some(dacl) = dacl_section(sddl) else {
+        return false;
+    };
+    let Some((flags, mut aces)) = dacl.split_once('(') else {
+        return false;
+    };
+    if !flags.contains('P') || flags.contains("NO_ACCESS_CONTROL") {
+        return false;
+    }
+    let mut saw_owner_allow = false;
+    loop {
+        let Some((ace, rest)) = aces.split_once(')') else {
+            return false;
+        };
+        let fields: Vec<&str> = ace.split(';').collect();
+        if fields.len() != 6 {
+            return false;
+        }
+        match fields[0] {
+            "A" => {
+                if !trustee_matches_owner(fields[5], owner_sid) {
+                    return false;
+                }
+                saw_owner_allow = true;
+            }
+            "D" => {}
+            _ => return false,
+        }
+        if rest.is_empty() {
+            break;
+        }
+        let Some(next) = rest.strip_prefix('(') else {
+            return false;
+        };
+        aces = next;
+    }
+    saw_owner_allow
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_whoami_sid, validate_windows_owner_only_sddl};
+
+    const OWNER: &str = "S-1-12-1-3873209187-1194618552-1975961485-402852206";
+
+    #[test]
+    fn parses_valid_whoami_csv_sid_and_rejects_malformed() {
+        assert_eq!(
+            parse_whoami_sid(&format!("\"DOMAIN\\user\",\"{OWNER}\"\r\n")).as_deref(),
+            Some(OWNER)
+        );
+        assert_eq!(parse_whoami_sid("\"user\",\"S-1-\""), None);
+        assert_eq!(parse_whoami_sid("\"user\",\"not-a-sid\""), None);
+    }
+
+    #[test]
+    fn accepts_protected_owner_only_sddl_and_matching_aliases() {
+        assert!(validate_windows_owner_only_sddl(
+            &format!("D:PAI(A;;FA;;;{OWNER})"),
+            OWNER
+        ));
+        assert!(validate_windows_owner_only_sddl(
+            &format!("D:P(D;;FR;;;BU)(A;;FA;;;{OWNER})"),
+            OWNER
+        ));
+        assert!(validate_windows_owner_only_sddl(
+            "D:PAI(A;;FA;;;SY)S:AI(ML;;NW;;;ME)",
+            "S-1-5-18"
+        ));
+        assert!(validate_windows_owner_only_sddl(
+            "D:PAI(A;;FA;;;BA)",
+            "S-1-5-32-544"
+        ));
+    }
+
+    #[test]
+    fn rejects_shared_unprotected_or_malformed_sddl() {
+        for bad in [
+            format!("D:AI(A;;FA;;;{OWNER})"),
+            "D:P".to_owned(),
+            "D:PNO_ACCESS_CONTROL(A;;FA;;;SY)".to_owned(),
+            format!("D:PAI(A;;FR;;;BU)(A;;FA;;;{OWNER})"),
+            format!("D:PAI(A;;FR;;;WD)(A;;FA;;;{OWNER})"),
+            format!("D:PAI(A;;FR;;;AU)(A;;FA;;;{OWNER})"),
+            format!("D:PAI(A;;FA;;;BA)(A;;FA;;;{OWNER})"),
+            format!("D:PAI(A;;FA;;;SY)(A;;FA;;;{OWNER})"),
+            format!("D:PAI(A;;FA;;;S-1-5-21-1-2-3-999)(A;;FA;;;{OWNER})"),
+            format!("D:PAI(XA;;FA;;;{OWNER})"),
+            format!("D:PAI(A;;FA;;;{OWNER})garbage"),
+            format!("D:PAI(A;;FA;{OWNER})"),
+        ] {
+            assert!(!validate_windows_owner_only_sddl(&bad, OWNER), "bad={bad}");
+        }
+    }
+}

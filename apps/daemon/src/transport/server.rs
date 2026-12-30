@@ -23,6 +23,8 @@ use tokio::{
     task::JoinHandle,
 };
 
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(25);
+
 #[derive(Clone)]
 pub struct TransportServerConfig {
     pub bound_host: ExecutionHost,
@@ -133,8 +135,32 @@ impl TransportServer {
                                     .await;
                                 });
                             }
-                            Err(TransportError::Unauthorized) => continue,
-                            Err(_) => break,
+                            Err(
+                                TransportError::Unauthorized
+                                | TransportError::AuthenticationFailed
+                                | TransportError::Disconnected,
+                            ) => continue,
+                            Err(TransportError::TransientIo) => {
+                                tokio::select! {
+                                    changed = shutdown_rx.changed() => {
+                                        if changed.is_err() || *shutdown_rx.borrow() {
+                                            break;
+                                        }
+                                    }
+                                    () = tokio::time::sleep(ACCEPT_RETRY_DELAY) => {}
+                                }
+                                continue;
+                            }
+                            Err(
+                                TransportError::InvalidFrame
+                                | TransportError::FrameTooLarge
+                                | TransportError::IncompatibleProtocol
+                                | TransportError::HostMismatch
+                                | TransportError::InterruptedInFlight
+                                | TransportError::Timeout
+                                | TransportError::Io
+                                | TransportError::Cancelled,
+                            ) => break,
                         }
                     }
                 }

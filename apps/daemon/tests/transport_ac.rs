@@ -9,8 +9,10 @@ use machina_ipc_protocol::*;
 use machina_platform::{
     AuthSecret, CancelNextPayload, ClientRole, DEFAULT_MAX_FRAME_BYTES, DistroId,
     ExecutionHost as PlatformHost, HANDSHAKE_MAX_FRAME_BYTES, HandshakeConfig, LocalEndpoint,
-    LocalStream, PacketStatus, RequestPacket, RpcOperation, TransportError, client_handshake,
-    read_frame, read_response_packet, write_frame, write_json_frame, write_request_packet,
+    LocalListener, LocalStream, PacketStatus, RequestPacket, ResponsePacket, RpcOperation,
+    ServerHandshakeConfig, TransportError, client_handshake, read_frame, read_request_packet,
+    read_response_packet, server_handshake, write_frame, write_json_frame, write_request_packet,
+    write_response_packet,
 };
 use serde_json::{Value, from_value, json};
 use std::{
@@ -95,6 +97,7 @@ struct RecordingService {
     catalog: CatalogReply,
     discover_calls: AtomicUsize,
     submit_calls: AtomicUsize,
+    next_calls: AtomicUsize,
     submitted: Mutex<Vec<CommandFrame>>,
     queues: Mutex<HashMap<String, VecDeque<std::result::Result<EventFrame, SessionError>>>>,
     consumed: Mutex<HashMap<String, usize>>,
@@ -110,6 +113,7 @@ impl RecordingService {
             catalog,
             discover_calls: AtomicUsize::new(0),
             submit_calls: AtomicUsize::new(0),
+            next_calls: AtomicUsize::new(0),
             submitted: Mutex::new(Vec::new()),
             queues: Mutex::new(HashMap::new()),
             consumed: Mutex::new(HashMap::new()),
@@ -118,6 +122,10 @@ impl RecordingService {
             submit_gate: Mutex::new(None),
             submit_release: Mutex::new(None),
         }
+    }
+
+    fn next_count(&self) -> usize {
+        self.next_calls.load(Ordering::SeqCst)
     }
 
     async fn wait_consumed(&self, scope: &SessionScope, expected: usize) {
@@ -215,6 +223,7 @@ impl HostChannel for RecordingService {
         scope: &SessionScope,
         _after: u32,
     ) -> std::result::Result<EventFrame, SessionError> {
+        self.next_calls.fetch_add(1, Ordering::SeqCst);
         loop {
             let notified = self.notify.notified();
             if let Ok(mut guard) = self.queues.lock()
@@ -778,39 +787,26 @@ async fn ac4_isolates_windows_ubuntu_debian_and_refuses_fallback_and_stale_clien
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn ac5_handles_slow_readers_slow_consumers_and_cancellation_without_cross_session_loss()
--> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let endpoint = LocalEndpoint::ephemeral(dir.path(), "ac5")?;
-    let host = platform_ubuntu()?;
-    let secret = AuthSecret::from_bytes([0x55; 32]);
-    let service = Arc::new(RecordingService::new(sample_catalog(&host)?));
-    let mut cfg = server_config(host.clone(), secret.clone());
-    cfg.write_timeout = Duration::from_millis(80);
-    cfg.max_outbound_queue = 2;
-    let handle = TransportServer::bind_local(endpoint.clone(), cfg, Arc::clone(&service))?;
-
-    let s_a = scope_for(
-        ExecutionHost::Wsl {
-            distro: machina_ipc_protocol::DistroId(
-                DistroId::new("Ubuntu").map_err(|_| TransportError::InvalidFrame)?,
-            ),
-        },
-        "Oak/a",
-        "alpha",
-        "a1",
-    )?;
-    let s_b = scope_for(s_a.host.clone(), "Oak/b", "beta", "a1")?;
-
-    // Slow socket reader stops draining while sending many Discover requests.
-    let mut slow_sock = LocalStream::connect(&endpoint).await?;
+async fn assert_slow_reader_closes_on_backpressure(
+    cfg: TransportServerConfig,
+    host: PlatformHost,
+    secret: AuthSecret,
+    wire_host: ExecutionHost,
+    service: Arc<RecordingService>,
+) -> Result<()> {
+    let (slow_srv_io, mut slow_client_io) = tokio::io::duplex(512);
+    let slow_srv = tokio::spawn(TransportServer::serve_stream(
+        slow_srv_io,
+        cfg,
+        "slow-srv".into(),
+        service,
+    ));
     let _receipt = client_handshake(
-        &mut slow_sock,
+        &mut slow_client_io,
         &HandshakeConfig {
             protocol_version: 1,
             expected_host: host.clone(),
-            secret: secret.clone(),
+            secret,
             role: ClientRole::Shell,
             timeout: TIMEOUT,
         },
@@ -818,13 +814,13 @@ async fn ac5_handles_slow_readers_slow_consumers_and_cancellation_without_cross_
     .await?;
     let query_bytes = serde_json::to_vec(&json!({
         "protocolVersion": 1,
-        "host": s_a.host,
+        "host": wire_host,
         "worktreeId": "Oak/a",
         "attemptId": "p1"
     }))?;
-    for req_id in 1..=12u64 {
+    for req_id in 1..=4u64 {
         if write_request_packet(
-            &mut slow_sock,
+            &mut slow_client_io,
             &RequestPacket {
                 protocol_version: 1,
                 request_id: req_id,
@@ -840,6 +836,55 @@ async fn ac5_handles_slow_readers_slow_consumers_and_cancellation_without_cross_
             break;
         }
     }
+    tokio::time::timeout(TIMEOUT, slow_srv).await??;
+    let mut observed_eof = false;
+    for _ in 0..8 {
+        match read_response_packet(&mut slow_client_io, 4096).await {
+            Ok(_) => {}
+            Err(TransportError::Disconnected) => {
+                observed_eof = true;
+                break;
+            }
+            Err(other) => return Err(other.into()),
+        }
+    }
+    assert!(observed_eof, "expected stalled connection to reach EOF");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ac5_handles_slow_readers_slow_consumers_and_cancellation_without_cross_session_loss()
+-> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let endpoint = LocalEndpoint::ephemeral(dir.path(), "ac5")?;
+    let host = platform_ubuntu()?;
+    let secret = AuthSecret::from_bytes([0x55; 32]);
+    let service = Arc::new(RecordingService::new(sample_catalog(&host)?));
+    let mut cfg = server_config(host.clone(), secret.clone());
+    cfg.write_timeout = Duration::from_millis(80);
+    cfg.max_outbound_queue = 2;
+    let handle = TransportServer::bind_local(endpoint.clone(), cfg.clone(), Arc::clone(&service))?;
+
+    let s_a = scope_for(
+        ExecutionHost::Wsl {
+            distro: machina_ipc_protocol::DistroId(
+                DistroId::new("Ubuntu").map_err(|_| TransportError::InvalidFrame)?,
+            ),
+        },
+        "Oak/a",
+        "alpha",
+        "a1",
+    )?;
+    let s_b = scope_for(s_a.host.clone(), "Oak/b", "beta", "a1")?;
+
+    assert_slow_reader_closes_on_backpressure(
+        cfg,
+        host.clone(),
+        secret.clone(),
+        s_a.host.clone(),
+        Arc::clone(&service),
+    )
+    .await?;
 
     // Healthy client cancels one session's next() while sibling session keeps delivering.
     let healthy = Arc::new(connect_client(endpoint, host, secret).await?);
@@ -868,7 +913,6 @@ async fn ac5_handles_slow_readers_slow_consumers_and_cancellation_without_cross_
         Err(SessionError::Stale)
     ));
 
-    drop(slow_sock);
     handle.shutdown().await;
     Ok(())
 }
@@ -1069,4 +1113,229 @@ async fn ac5_cancel_next_immediately_after_next_without_delay_cancels_reliably()
     assert_eq!(ok_session(healthy.next(&s_b, 0).await)?.sequence.0.get(), 1);
     handle.shutdown().await;
     Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ac5_event_hub_rejects_next_after_shutdown_without_restarting_pump() -> Result<()> {
+    let host = platform_ubuntu()?;
+    let service = Arc::new(RecordingService::new(sample_catalog(&host)?));
+    let hub = EventHub::new(Arc::clone(&service), 4, 4);
+    let scope = scope_for(
+        ExecutionHost::Wsl {
+            distro: machina_ipc_protocol::DistroId(
+                DistroId::new("Ubuntu").map_err(|_| TransportError::InvalidFrame)?,
+            ),
+        },
+        "Oak/stop",
+        "main",
+        "a1",
+    )?;
+    hub.shutdown();
+    let before = service.next_count();
+    let res = hub_next(&hub, &scope, 0).await;
+    assert!(matches!(res, Err(SessionError::Unavailable)));
+    tokio::task::yield_now().await;
+    assert_eq!(service.next_count(), before);
+    Ok(())
+}
+
+async fn serve_identity_conn(
+    mut stream: LocalStream,
+    host: PlatformHost,
+    secret: AuthSecret,
+    server_id: String,
+    catalog_template: CatalogReply,
+    barrier: Option<Arc<tokio::sync::Barrier>>,
+) {
+    if let Some(gate) = barrier {
+        gate.wait().await;
+    }
+    let hs = ServerHandshakeConfig {
+        protocol_version: 1,
+        bound_host: host.clone(),
+        server_id: server_id.clone(),
+        secret,
+        allowed_roles: vec![ClientRole::Shell],
+        timeout: TIMEOUT,
+    };
+    if server_handshake(&mut stream, &hs).await.is_err() {
+        return;
+    }
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    while let Ok(pkt) = read_request_packet(&mut reader, 4096).await {
+        if pkt.operation != RpcOperation::Discover {
+            break;
+        }
+        let Ok(query) = serde_json::from_slice::<CatalogQuery>(&pkt.payload) else {
+            break;
+        };
+        let mut reply = catalog_template.clone();
+        reply.query = query;
+        if let Some(entry) = reply.entries.first_mut()
+            && let Ok(provider_id) = serde_json::from_value(json!(server_id))
+        {
+            entry.provider_id = provider_id;
+        }
+        let Ok(payload) = serde_json::to_vec(&reply) else {
+            break;
+        };
+        if write_response_packet(
+            &mut writer,
+            &ResponsePacket {
+                protocol_version: 1,
+                request_id: pkt.request_id,
+                host: host.clone(),
+                status: PacketStatus::Ok,
+                payload,
+            },
+            4096,
+        )
+        .await
+        .is_err()
+        {
+            break;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ac3_concurrent_reconnects_keep_server_id_aligned_with_live_connection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let endpoint = LocalEndpoint::ephemeral(dir.path(), "reconn-id")?;
+    let host = platform_ubuntu()?;
+    let secret = AuthSecret::from_bytes([0x4d; 32]);
+    let catalog = sample_catalog(&host)?;
+    let query = catalog.query.clone();
+    let mut listener = LocalListener::bind(&endpoint)?;
+    let rounds = 10usize;
+    let srv_task = tokio::spawn({
+        let host = host.clone();
+        let secret = secret.clone();
+        async move {
+            if let Ok(init_stream) = listener.accept().await {
+                tokio::spawn(serve_identity_conn(
+                    init_stream,
+                    host.clone(),
+                    secret.clone(),
+                    "daemon-init".into(),
+                    catalog.clone(),
+                    None,
+                ));
+            }
+            for _ in 0..rounds {
+                let barrier = Arc::new(tokio::sync::Barrier::new(2));
+                for id in ["daemon-alpha", "daemon-beta"] {
+                    let Ok(stream) = listener.accept().await else {
+                        return;
+                    };
+                    tokio::spawn(serve_identity_conn(
+                        stream,
+                        host.clone(),
+                        secret.clone(),
+                        id.into(),
+                        catalog.clone(),
+                        Some(Arc::clone(&barrier)),
+                    ));
+                }
+            }
+        }
+    });
+
+    let client = Arc::new(ok_session(
+        TransportClient::connect(
+            endpoint,
+            TransportClientConfig {
+                expected_host: host,
+                secret,
+                role: ClientRole::Shell,
+                max_frame_bytes: 4096,
+                handshake_timeout: TIMEOUT,
+                write_timeout: TIMEOUT,
+                max_in_flight: 4,
+            },
+        )
+        .await,
+    )?);
+    for _ in 0..rounds {
+        let (r1, r2) = tokio::join!(client.reconnect(), client.reconnect());
+        ok_session(r1)?;
+        ok_session(r2)?;
+        let reply = ok_session(client.discover(query.clone()).await)?;
+        assert_eq!(
+            client.server_id().as_deref(),
+            reply
+                .entries
+                .first()
+                .map(|entry| entry.provider_id.0.as_str())
+        );
+    }
+    client.disconnect();
+    srv_task.abort();
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn ac5_daemon_server_recovers_after_unix_descriptor_exhaustion() -> Result<()> {
+    if std::env::var_os("MACHINA_TEST_DAEMON_EMFILE_CHILD").is_none() {
+        let exe = std::env::current_exe()?;
+        let status = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "ulimit -Sn 128 2>/dev/null || true; exec \"$@\"",
+                "--",
+            ])
+            .arg(exe)
+            .args([
+                "--exact",
+                "ac5_daemon_server_recovers_after_unix_descriptor_exhaustion",
+                "--nocapture",
+            ])
+            .env("MACHINA_TEST_DAEMON_EMFILE_CHILD", "1")
+            .status()?;
+        assert!(status.success(), "EMFILE subprocess exited with {status}");
+        return Ok(());
+    }
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let dir = tempfile::tempdir()?;
+        let endpoint = LocalEndpoint::ephemeral(dir.path(), "emfile")?;
+        let host = platform_ubuntu()?;
+        let secret = AuthSecret::from_bytes([0x6c; 32]);
+        let catalog = sample_catalog(&host)?;
+        let query = catalog.query.clone();
+        let service = Arc::new(RecordingService::new(catalog));
+        let handle = TransportServer::bind_local(
+            endpoint.clone(),
+            server_config(host.clone(), secret.clone()),
+            service,
+        )?;
+
+        let mut held_files = Vec::new();
+        let mut hit_emfile = false;
+        for _ in 0..2048 {
+            match std::fs::File::open("/dev/null") {
+                Ok(file) => held_files.push(file),
+                Err(err) if err.raw_os_error() == Some(24) => {
+                    hit_emfile = true;
+                    break;
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+        assert!(hit_emfile, "expected EMFILE while exhausting descriptors");
+        drop(held_files.pop());
+        let pending_dummy = std::os::unix::net::UnixStream::connect(endpoint.as_str())?;
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        drop(pending_dummy);
+        held_files.clear();
+
+        let client = connect_client(endpoint, host, secret).await?;
+        let reply = ok_session(client.discover(query).await)?;
+        assert_eq!(reply.query.attempt_id.0.as_str(), "probe-1");
+        handle.shutdown().await;
+        Ok(())
+    })
 }

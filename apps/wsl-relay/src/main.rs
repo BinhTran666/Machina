@@ -65,14 +65,16 @@ fn main() -> ExitCode {
         eprintln!("Failed to start relay runtime.");
         return ExitCode::FAILURE;
     };
-    match runtime.block_on(serve_stdio_bridge(
+    let result = runtime.block_on(serve_stdio_bridge(
         parsed.distro,
         parsed.endpoint,
         secret,
         DEFAULT_MAX_FRAME_BYTES,
         HANDSHAKE_TIMEOUT,
         WRITE_TIMEOUT,
-    )) {
+    ));
+    runtime.shutdown_background();
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("{err}");

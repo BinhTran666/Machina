@@ -41,12 +41,16 @@ pub struct ReconnectOutcome {
     pub same_server: bool,
 }
 
+struct ClientState {
+    connection: Option<Arc<PacketClient>>,
+    last_server_id: Option<String>,
+}
+
 /// Client bound to one execution host identity. Never replays a mutation automatically.
 pub struct TransportClient {
     endpoint: Option<LocalEndpoint>,
     config: TransportClientConfig,
-    connection: Mutex<Option<Arc<PacketClient>>>,
-    last_server_id: Mutex<Option<String>>,
+    state: Mutex<ClientState>,
 }
 
 impl TransportClient {
@@ -57,8 +61,10 @@ impl TransportClient {
         let client = Self {
             endpoint: Some(endpoint),
             config,
-            connection: Mutex::new(None),
-            last_server_id: Mutex::new(None),
+            state: Mutex::new(ClientState {
+                connection: None,
+                last_server_id: None,
+            }),
         };
         client.reconnect().await?;
         Ok(client)
@@ -96,8 +102,10 @@ impl TransportClient {
         Ok(Self {
             endpoint: None,
             config,
-            connection: Mutex::new(Some(pkt_client)),
-            last_server_id: Mutex::new(Some(server_id)),
+            state: Mutex::new(ClientState {
+                connection: Some(pkt_client),
+                last_server_id: Some(server_id),
+            }),
         })
     }
 
@@ -128,20 +136,12 @@ impl TransportClient {
                 max_in_flight: self.config.max_in_flight,
             },
         ));
-        let same_server = {
-            let mut last = self
-                .last_server_id
-                .lock()
-                .map_err(|_| SessionError::Unavailable)?;
-            let matched = last.as_deref() == Some(server_id.as_str());
-            *last = Some(server_id.clone());
-            matched
+        let (same_server, previous) = {
+            let mut state = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+            let matched = state.last_server_id.as_deref() == Some(server_id.as_str());
+            state.last_server_id = Some(server_id.clone());
+            (matched, state.connection.replace(pkt_client))
         };
-        let previous = self
-            .connection
-            .lock()
-            .map_err(|_| SessionError::Unavailable)?
-            .replace(pkt_client);
         if let Some(old) = previous {
             old.shutdown();
         }
@@ -153,10 +153,10 @@ impl TransportClient {
 
     pub fn disconnect(&self) {
         let previous = self
-            .connection
+            .state
             .lock()
             .ok()
-            .and_then(|mut guard| guard.take());
+            .and_then(|mut state| state.connection.take());
         if let Some(old) = previous {
             old.shutdown();
         }
@@ -164,10 +164,10 @@ impl TransportClient {
 
     #[must_use]
     pub fn server_id(&self) -> Option<String> {
-        self.last_server_id
+        self.state
             .lock()
             .ok()
-            .and_then(|guard| guard.clone())
+            .and_then(|state| state.last_server_id.clone())
     }
 
     pub async fn next_cancellable(
@@ -197,9 +197,10 @@ impl TransportClient {
     }
 
     fn current_connection(&self) -> Result<Arc<PacketClient>, SessionError> {
-        self.connection
+        self.state
             .lock()
             .map_err(|_| SessionError::Unavailable)?
+            .connection
             .clone()
             .filter(|conn| !conn.is_closed())
             .ok_or(SessionError::Unavailable)

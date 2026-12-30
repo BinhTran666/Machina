@@ -327,7 +327,9 @@ fn map_transport_error(err: TransportError) -> SessionError {
         TransportError::AuthenticationFailed | TransportError::Unauthorized => {
             SessionError::AuthenticationRequired
         }
-        TransportError::Disconnected | TransportError::Io => SessionError::Unavailable,
+        TransportError::Disconnected | TransportError::Io | TransportError::TransientIo => {
+            SessionError::Unavailable
+        }
         TransportError::InterruptedInFlight | TransportError::Cancelled => {
             SessionError::Interrupted
         }

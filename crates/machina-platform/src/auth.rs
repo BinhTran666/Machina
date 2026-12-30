@@ -1,5 +1,8 @@
 //! Shared-secret generation, private file storage, HMAC-SHA256, and constant-time compare.
 
+#[cfg(any(windows, test))]
+mod windows_acl;
+
 use crate::error::TransportError;
 use sha2::{Digest, Sha256};
 use std::{
@@ -50,11 +53,32 @@ impl AuthSecret {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(0);
+        }
         let mut file = options.open(path).map_err(|_| TransportError::Io)?;
+        #[cfg(windows)]
+        if let Err(err) = windows_acl::restrict_file_to_owner(path) {
+            drop(file);
+            if fs::remove_file(path).is_err() {
+                // Best-effort cleanup of empty file whose ACL restriction failed.
+            }
+            return Err(err);
+        }
         let hex = self.to_hex();
-        file.write_all(hex.as_bytes())
-            .map_err(|_| TransportError::Io)?;
-        file.sync_all().map_err(|_| TransportError::Io)
+        let write_result = file
+            .write_all(hex.as_bytes())
+            .and_then(|()| file.sync_all());
+        if write_result.is_err() {
+            drop(file);
+            if fs::remove_file(path).is_err() {
+                // Best-effort cleanup of partially written secret file.
+            }
+            return Err(TransportError::Io);
+        }
+        Ok(())
     }
 
     pub fn read_private_file(path: &Path) -> Result<Self, TransportError> {
@@ -72,7 +96,20 @@ impl AuthSecret {
         if meta.len() > MAX_SECRET_FILE_BYTES {
             return Err(TransportError::InvalidFrame);
         }
-        let mut file = fs::File::open(path).map_err(|_| TransportError::Io)?;
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.share_mode(windows_acl::FILE_SHARE_READ);
+        }
+        let mut file = options.open(path).map_err(|_| TransportError::Io)?;
+        let opened_meta = file.metadata().map_err(|_| TransportError::Io)?;
+        if opened_meta.len() > MAX_SECRET_FILE_BYTES {
+            return Err(TransportError::InvalidFrame);
+        }
+        #[cfg(windows)]
+        windows_acl::verify_owner_only_acl(path)?;
         let mut contents = String::new();
         file.read_to_string(&mut contents)
             .map_err(|_| TransportError::InvalidFrame)?;
