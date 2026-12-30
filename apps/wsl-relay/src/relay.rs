@@ -349,9 +349,9 @@ async fn handle_client<C>(
     let connect_res = tokio::select! {
         biased;
         () = wait_for_stop(stop_rx) => return,
-        res = upstream_connector.connect() => res,
+        res = tokio::time::timeout(config.handshake_timeout, upstream_connector.connect()) => res,
     };
-    let Ok(mut upstream) = connect_res else {
+    let Ok(Ok(mut upstream)) = connect_res else {
         return;
     };
     let client_hs_cfg = HandshakeConfig {

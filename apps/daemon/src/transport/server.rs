@@ -9,7 +9,8 @@ use machina_ipc_protocol::{CatalogQuery, CommandFrame, PROTOCOL_VERSION, Session
 use machina_platform::{
     AuthSecret, CancelNextPayload, ClientRole, ExecutionHost, LocalEndpoint, LocalListener,
     PacketStatus, RequestPacket, ResponsePacket, RpcOperation, ServerHandshakeConfig,
-    TransportError, random_id_hex, read_request_packet, server_handshake, write_response_packet,
+    TransportError, encode_response_packet, random_id_hex, read_request_packet, server_handshake,
+    write_frame,
 };
 use serde::Serialize;
 use std::{
@@ -20,7 +21,7 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{Semaphore, mpsc, oneshot, watch},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
 };
 
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(25);
@@ -105,6 +106,7 @@ impl TransportServer {
         let srv_id = server_id.clone();
 
         let accept_task = tokio::spawn(async move {
+            let mut connections = JoinSet::new();
             loop {
                 tokio::select! {
                     changed = shutdown_rx.changed() => {
@@ -112,6 +114,7 @@ impl TransportServer {
                             break;
                         }
                     }
+                    Some(_) = connections.join_next(), if !connections.is_empty() => {}
                     accepted = listener.accept() => {
                         match accepted {
                             Ok(stream) => {
@@ -123,7 +126,7 @@ impl TransportServer {
                                 let hub = Arc::clone(&hub);
                                 let id = srv_id.clone();
                                 let mut conn_stop = conn_shutdown_tx.subscribe();
-                                tokio::spawn(async move {
+                                connections.spawn(async move {
                                     let _permit = permit;
                                     Self::serve_stream_with_hub(
                                         stream,
@@ -165,6 +168,8 @@ impl TransportServer {
                     }
                 }
             }
+            conn_shutdown_tx.send_replace(true);
+            while connections.join_next().await.is_some() {}
         });
 
         Ok(ServerHandle {
@@ -203,23 +208,12 @@ impl TransportServer {
         S: HostChannel + Send + Sync + 'static,
         IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        if *server_stop.borrow() {
-            return;
-        }
-        let hs_cfg = ServerHandshakeConfig {
-            protocol_version: PROTOCOL_VERSION,
-            bound_host: config.bound_host.clone(),
-            server_id,
-            secret: config.secret.clone(),
-            allowed_roles: config.allowed_roles.clone(),
-            timeout: config.handshake_timeout,
-        };
-        if server_handshake(&mut stream, &hs_cfg).await.is_err() {
+        if !authenticate(&mut stream, &config, server_id, server_stop).await {
             return;
         }
 
         let (mut reader, writer) = tokio::io::split(stream);
-        let (out_tx, out_rx) = mpsc::channel::<ResponsePacket>(config.max_outbound_queue.max(1));
+        let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>(config.max_outbound_queue.max(1));
         let (abort_tx, mut reader_abort_rx) = watch::channel(false);
         let max_frame = config.max_frame_bytes;
         let write_timeout = config.write_timeout;
@@ -236,7 +230,10 @@ impl TransportServer {
             Arc::new(Mutex::new(HashMap::new()));
         let in_flight = Arc::new(Semaphore::new(config.max_in_flight_per_connection.max(1)));
 
+        let mut handlers = JoinSet::new();
         loop {
+            // Reap between packets. Cancelling a partial frame read loses bytes.
+            while handlers.try_join_next().is_some() {}
             let packet = tokio::select! {
                 changed = server_stop.changed() => {
                     if changed.is_err() || *server_stop.borrow() {
@@ -262,7 +259,7 @@ impl TransportServer {
             let Ok(permit) = Arc::clone(&in_flight).try_acquire_owned() else {
                 let err_pkt =
                     error_response(packet.request_id, &config.bound_host, SessionError::Timeout);
-                if send_with_timeout(&out_tx, err_pkt, write_timeout)
+                if send_with_timeout(&out_tx, err_pkt, max_frame, write_timeout)
                     .await
                     .is_err()
                 {
@@ -278,7 +275,7 @@ impl TransportServer {
             let task_abort_tx = abort_tx.clone();
             let task_stop = server_stop.clone();
             let request_id = packet.request_id;
-            tokio::spawn(async move {
+            handlers.spawn(async move {
                 let _permit = permit;
                 let _cancel_guard = CancelCleanupGuard {
                     cancels,
@@ -289,7 +286,7 @@ impl TransportServer {
                     return;
                 }
                 let resp = dispatch_packet(packet, &cfg, &hub, cancel_rx).await;
-                if send_with_timeout(&out, resp, cfg.write_timeout)
+                if send_with_timeout(&out, resp, max_frame, cfg.write_timeout)
                     .await
                     .is_err()
                 {
@@ -303,6 +300,50 @@ impl TransportServer {
         writer_task.abort();
         if let Ok(mut guard) = cancels.lock() {
             guard.clear();
+        }
+        drop(reader);
+        drain_handlers(handlers, server_stop).await;
+    }
+}
+
+async fn authenticate<IO: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut IO,
+    config: &TransportServerConfig,
+    server_id: String,
+    server_stop: &mut watch::Receiver<bool>,
+) -> bool {
+    if *server_stop.borrow() {
+        return false;
+    }
+    let hs_cfg = ServerHandshakeConfig {
+        protocol_version: PROTOCOL_VERSION,
+        bound_host: config.bound_host.clone(),
+        server_id,
+        secret: config.secret.clone(),
+        allowed_roles: config.allowed_roles.clone(),
+        timeout: config.handshake_timeout,
+    };
+
+    tokio::select! {
+        _ = server_stop.changed() => false,
+        result = server_handshake(stream, &hs_cfg) => result.is_ok(),
+    }
+}
+
+async fn drain_handlers(mut handlers: JoinSet<()>, server_stop: &mut watch::Receiver<bool>) {
+    // Keep the connection permit until admitted writes finish, even after EOF.
+    // Only server shutdown can interrupt a submit with unknown delivery.
+    while !handlers.is_empty() {
+        if *server_stop.borrow() {
+            handlers.shutdown().await;
+            break;
+        }
+        tokio::select! {
+            _ = server_stop.changed() => {
+                handlers.shutdown().await;
+                break;
+            }
+            _ = handlers.join_next() => {}
         }
     }
 }
@@ -323,7 +364,7 @@ fn register_cancel_slot(
 
 fn spawn_writer_task<W>(
     mut writer: W,
-    mut out_rx: mpsc::Receiver<ResponsePacket>,
+    mut out_rx: mpsc::Receiver<Vec<u8>>,
     mut writer_stop: watch::Receiver<bool>,
     abort_tx: watch::Sender<bool>,
     max_frame: usize,
@@ -350,7 +391,7 @@ where
                     let Some(pkt) = maybe_pkt else { break };
                     let res = tokio::time::timeout(
                         write_timeout,
-                        write_response_packet(&mut writer, &pkt, max_frame),
+                        write_frame(&mut writer, &pkt, max_frame),
                     )
                     .await;
                     if !matches!(res, Ok(Ok(()))) {
@@ -493,11 +534,21 @@ where
 }
 
 async fn send_with_timeout(
-    out: &mpsc::Sender<ResponsePacket>,
+    out: &mpsc::Sender<Vec<u8>>,
     packet: ResponsePacket,
+    max_frame: usize,
     timeout: Duration,
 ) -> Result<(), ()> {
-    match tokio::time::timeout(timeout, out.send(packet)).await {
+    // Stale tells a reader to resync when a replay frame cannot fit the wire.
+    let encoded = match encode_response_packet(&packet, max_frame) {
+        Ok(bytes) => bytes,
+        Err(TransportError::FrameTooLarge) => {
+            let error = error_response(packet.request_id, &packet.host, SessionError::Stale);
+            encode_response_packet(&error, max_frame).map_err(|_| ())?
+        }
+        Err(_) => return Err(()),
+    };
+    match tokio::time::timeout(timeout, out.send(encoded)).await {
         Ok(Ok(())) => Ok(()),
         Ok(Err(_)) | Err(_) => Err(()),
     }

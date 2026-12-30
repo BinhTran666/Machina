@@ -1068,3 +1068,36 @@ fn ac5_wsl_relay_recovers_after_unix_descriptor_exhaustion() -> Result<()> {
         Ok(())
     })
 }
+
+#[tokio::test]
+async fn relay_reclaims_slot_after_stalled_connector_deadline() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let endpoint = LocalEndpoint::ephemeral(dir.path(), "deadline")?;
+    let secret = AuthSecret::generate()?;
+    let mut cfg = relay_cfg("Ubuntu", secret.clone(), secret.clone())?;
+    cfg.max_connections = 1;
+    cfg.handshake_timeout = Duration::from_millis(200);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let relay = WslRelay::bind_local(
+        endpoint.clone(),
+        cfg,
+        Arc::new(GatedConnector {
+            entered: Mutex::new(Some(tx)),
+        }),
+    )?;
+    let first = connect_shell(&endpoint, wsl_host("Ubuntu")?, secret.clone()).await?;
+    tokio::time::timeout(TIMEOUT, rx).await??;
+    drop(first);
+    let host = wsl_host("Ubuntu")?;
+    let _second = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            if let Ok(shell) = connect_shell(&endpoint, host.clone(), secret.clone()).await {
+                break shell;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    relay.shutdown().await;
+    Ok(())
+}

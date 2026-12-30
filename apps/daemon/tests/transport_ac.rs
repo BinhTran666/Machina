@@ -1339,3 +1339,107 @@ fn ac5_daemon_server_recovers_after_unix_descriptor_exhaustion() -> Result<()> {
         Ok(())
     })
 }
+
+#[tokio::test]
+async fn event_timeout_preserves_cursor_but_gap_and_interruption_end_delivery() -> Result<()> {
+    let service = Arc::new(RecordingService::new(sample_catalog(
+        &PlatformHost::Windows,
+    )?));
+    let hub = EventHub::new(Arc::clone(&service), 4, 2);
+    let scope = scope_for(ExecutionHost::Windows {}, "Oak/a", "main", "a1")?;
+    service.push_event(&scope, Ok(event_frame(&scope, 1, "first")?));
+    service.push_event(&scope, Err(SessionError::Timeout));
+    service.push_event(&scope, Ok(event_frame(&scope, 2, "second")?));
+    assert_eq!(
+        ok_session(hub_next(&hub, &scope, 0).await)?
+            .sequence
+            .0
+            .get(),
+        1
+    );
+    assert_eq!(
+        ok_session(tokio::time::timeout(TIMEOUT, hub_next(&hub, &scope, 1)).await?)?
+            .sequence
+            .0
+            .get(),
+        2
+    );
+    service.push_event(&scope, Ok(event_frame(&scope, 4, "gap")?));
+    service.push_event(&scope, Ok(event_frame(&scope, 3, "late")?));
+    for _ in 0..2 {
+        assert!(matches!(
+            hub_next(&hub, &scope, 2).await,
+            Err(SessionError::Stale)
+        ));
+    }
+    let other = scope_for(ExecutionHost::Windows {}, "Oak/b", "other", "a1")?;
+    service.push_event(&other, Err(SessionError::Interrupted));
+    service.push_event(&other, Ok(event_frame(&other, 1, "late")?));
+    for _ in 0..2 {
+        assert!(matches!(
+            hub_next(&hub, &other, 0).await,
+            Err(SessionError::Interrupted)
+        ));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_event_requires_resync_without_disconnecting_peer_session() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let endpoint = LocalEndpoint::ephemeral(dir.path(), "oversize")?;
+    let host = PlatformHost::Windows;
+    let secret = AuthSecret::generate()?;
+    let service = Arc::new(RecordingService::new(sample_catalog(&host)?));
+    let handle = TransportServer::bind_local(
+        endpoint.clone(),
+        server_config(host.clone(), secret.clone()),
+        Arc::clone(&service),
+    )?;
+    let client = connect_client(endpoint, host, secret).await?;
+    let large = scope_for(ExecutionHost::Windows {}, "Oak/a", "main", "a1")?;
+    let small = scope_for(ExecutionHost::Windows {}, "Oak/b", "other", "a1")?;
+    service.push_event(&large, Ok(event_frame(&large, 1, &"a".repeat(5000))?));
+    service.push_event(&small, Ok(event_frame(&small, 1, "ok")?));
+    assert!(matches!(
+        client.next(&large, 0).await,
+        Err(SessionError::Stale)
+    ));
+    assert_eq!(
+        ok_session(client.next(&small, 0).await)?.sequence.0.get(),
+        1
+    );
+    handle.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn disconnected_submit_holds_capacity_until_completion_or_shutdown() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let endpoint = LocalEndpoint::ephemeral(dir.path(), "stalled")?;
+    let host = PlatformHost::Windows;
+    let secret = AuthSecret::generate()?;
+    let service = Arc::new(RecordingService::new(sample_catalog(&host)?));
+    let mut cfg = server_config(host.clone(), secret.clone());
+    cfg.max_connections = 1;
+    cfg.max_in_flight_per_connection = 1;
+    let handle = TransportServer::bind_local(endpoint.clone(), cfg, Arc::clone(&service))?;
+    let client = Arc::new(connect_client(endpoint.clone(), host.clone(), secret.clone()).await?);
+    let (entered, mut release) = service.arm_submit_gate();
+    let command = decode(json!({
+        "protocolVersion": 1,
+        "scope": scope_for(ExecutionHost::Windows {}, "Oak/a", "main", "a1")?,
+        "command": { "kind": "saveDraft", "text": "once" }
+    }))?;
+    let submitter = Arc::clone(&client);
+    let task = tokio::spawn(async move { submitter.submit(command).await });
+    tokio::time::timeout(TIMEOUT, entered).await??;
+    client.disconnect();
+    assert_eq!(task.await?, Err(SessionError::Interrupted));
+    assert!(connect_client(endpoint, host, secret).await.is_err());
+    assert!(!release.is_closed());
+    tokio::time::timeout(TIMEOUT, handle.shutdown()).await?;
+    tokio::time::timeout(TIMEOUT, release.closed()).await?;
+    assert_eq!(service.submit_count(), 1);
+    Ok(())
+}

@@ -356,6 +356,11 @@ async fn run_pump<S>(
                 }
                 slot.notify.notify_waiters();
             }
+            // An idle read can time out without ending the attempt. Retry the
+            // same cursor with backoff, even if the service fails immediately.
+            Err(SessionError::Timeout) => {
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
             Err(err) => {
                 let order = term_seq.fetch_add(1, Ordering::Relaxed);
                 slot.fail_and_notify(err, order);

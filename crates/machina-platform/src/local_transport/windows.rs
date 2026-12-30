@@ -126,23 +126,31 @@ pub(super) enum PlatformStream {
 
 impl PlatformStream {
     pub(super) async fn connect(endpoint: &str) -> Result<Self, TransportError> {
-        for attempt in 0..CONNECT_MAX_ATTEMPTS {
-            match ClientOptions::new().open(endpoint) {
-                Ok(client) => return Ok(Self::Client(client)),
-                Err(err)
-                    if err.raw_os_error() == Some(ERROR_PIPE_BUSY)
-                        && attempt + 1 < CONNECT_MAX_ATTEMPTS =>
-                {
-                    tokio::time::sleep(CONNECT_RETRY_DELAY).await;
-                }
-                Err(err) if err.raw_os_error() == Some(ERROR_FILE_NOT_FOUND) => {
-                    return Err(TransportError::Disconnected);
-                }
-                Err(_) => return Err(TransportError::Io),
-            }
-        }
-        Err(TransportError::Timeout)
+        connect_with_retry(|| ClientOptions::new().open(endpoint))
+            .await
+            .map(Self::Client)
     }
+}
+
+async fn connect_with_retry<T>(
+    mut open: impl FnMut() -> io::Result<T>,
+) -> Result<T, TransportError> {
+    for attempt in 0..CONNECT_MAX_ATTEMPTS {
+        match open() {
+            Ok(client) => return Ok(client),
+            Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                if attempt + 1 == CONNECT_MAX_ATTEMPTS {
+                    break;
+                }
+                tokio::time::sleep(CONNECT_RETRY_DELAY).await;
+            }
+            Err(err) if err.raw_os_error() == Some(ERROR_FILE_NOT_FOUND) => {
+                return Err(TransportError::Disconnected);
+            }
+            Err(_) => return Err(TransportError::Io),
+        }
+    }
+    Err(TransportError::Timeout)
 }
 
 impl AsyncRead for PlatformStream {
@@ -181,6 +189,35 @@ impl AsyncWrite for PlatformStream {
         match self.get_mut() {
             Self::Server(pipe) => Pin::new(pipe).poll_shutdown(cx),
             Self::Client(pipe) => Pin::new(pipe).poll_shutdown(cx),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CONNECT_MAX_ATTEMPTS, ERROR_PIPE_BUSY, TransportError, connect_with_retry};
+    #[tokio::test]
+    async fn busy_pipe_exhaustion_and_last_attempt_success() {
+        for success in [true, false] {
+            let mut attempts = 0;
+            let result = connect_with_retry(|| {
+                attempts += 1;
+                if success && attempts == CONNECT_MAX_ATTEMPTS {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::from_raw_os_error(ERROR_PIPE_BUSY))
+                }
+            })
+            .await;
+            assert_eq!(attempts, CONNECT_MAX_ATTEMPTS);
+            assert_eq!(
+                result,
+                if success {
+                    Ok(())
+                } else {
+                    Err(TransportError::Timeout)
+                }
+            );
         }
     }
 }

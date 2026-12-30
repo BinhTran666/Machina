@@ -498,7 +498,7 @@ fn windows_private_file_blocks_inherited_directory_read_access()
         .args(["/user", "/fo", "csv", "/nh"])
         .output()?;
     assert!(who_out.status.success());
-    let who_text = String::from_utf8(who_out.stdout)?;
+    let who_text = String::from_utf8_lossy(&who_out.stdout);
     let (_, raw_sid) = who_text
         .trim()
         .rsplit_once(',')
@@ -604,7 +604,7 @@ fn windows_private_file_strips_explicit_default_dacl_in_non_inheritable_dir()
         .args(["/user", "/fo", "csv", "/nh"])
         .output()?;
     assert!(who_out.status.success());
-    let who_text = String::from_utf8(who_out.stdout)?;
+    let who_text = String::from_utf8_lossy(&who_out.stdout);
     let (_, raw_sid) = who_text
         .trim()
         .rsplit_once(',')
@@ -626,5 +626,88 @@ fn windows_private_file_strips_explicit_default_dacl_in_non_inheritable_dir()
         AuthSecret::read_private_file(&path)?.to_hex(),
         secret.to_hex()
     );
+    Ok(())
+}
+
+fn mux_fixture(limit: usize) -> (PacketClient, tokio::io::DuplexStream) {
+    let (io, peer) = tokio::io::duplex(4096);
+    let client = PacketClient::new(
+        io,
+        HandshakeReceipt {
+            protocol_version: 1,
+            host: ExecutionHost::Windows,
+            server_id: "mux".into(),
+            client_role: ClientRole::Shell,
+        },
+        MuxConfig {
+            max_frame_bytes: 4096,
+            write_timeout: TIMEOUT,
+            max_in_flight: limit,
+        },
+    );
+    (client, peer)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn mux_cancel_before_writer_runs() -> Result<(), Box<dyn std::error::Error>> {
+    for explicit in [false, true] {
+        let (client, mut peer) = mux_fixture(1);
+        let (tx, rx) = oneshot::channel();
+        let mut request = Box::pin(client.request_cancellable(RpcOperation::Next, vec![], rx));
+        tokio::select! {
+            biased;
+            result = &mut request => return Err(format!("unexpected result {result:?}").into()),
+            () = std::future::ready(()) => {}
+        }
+        if explicit {
+            tx.send(()).map_err(|()| TransportError::Disconnected)?;
+            assert!(matches!(request.await, Err(TransportError::Cancelled)));
+        } else {
+            drop(request);
+        }
+        let next = tokio::time::timeout(TIMEOUT, read_request_packet(&mut peer, 4096)).await??;
+        assert_eq!(next.operation, RpcOperation::Next);
+        let cancel = tokio::time::timeout(TIMEOUT, read_request_packet(&mut peer, 4096)).await??;
+        assert_eq!(cancel.operation, RpcOperation::CancelNext);
+        assert_eq!(
+            serde_json::from_slice::<CancelNextPayload>(&cancel.payload)?.target_request_id,
+            next.request_id
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mux_wrong_host_fails_all_pending_requests() -> Result<(), Box<dyn std::error::Error>> {
+    let (client, mut peer) = mux_fixture(2);
+    let wrong_host = async {
+        let first = read_request_packet(&mut peer, 4096).await?;
+        read_request_packet(&mut peer, 4096).await?;
+        write_response_packet(
+            &mut peer,
+            &ResponsePacket {
+                protocol_version: 1,
+                request_id: first.request_id,
+                host: ExecutionHost::Linux,
+                status: PacketStatus::Ok,
+                payload: vec![],
+            },
+            4096,
+        )
+        .await
+    };
+    tokio::time::timeout(TIMEOUT, async {
+        let (a, b, sent) = tokio::join!(
+            client.request(RpcOperation::Discover, vec![]),
+            client.request(RpcOperation::Next, vec![]),
+            wrong_host
+        );
+        sent?;
+        for result in [a, b] {
+            assert!(matches!(result, Err(TransportError::HostMismatch)));
+        }
+        Ok::<_, TransportError>(())
+    })
+    .await??;
     Ok(())
 }

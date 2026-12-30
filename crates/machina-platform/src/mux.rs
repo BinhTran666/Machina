@@ -52,8 +52,7 @@ pub struct PacketClient {
 struct PendingGuard<'a> {
     client: &'a PacketClient,
     request_id: u64,
-    cancel_on_drop: bool,
-    enqueued: bool,
+    cancel_slot: Option<mpsc::OwnedPermit<Vec<u8>>>,
     completed: bool,
 }
 
@@ -63,8 +62,8 @@ impl Drop for PendingGuard<'_> {
             return;
         }
         let removed = remove_pending(&self.client.pending, self.request_id).is_some();
-        if removed && self.cancel_on_drop && self.enqueued {
-            self.client.send_cancel_best_effort(self.request_id);
+        if removed && let Some(slot) = self.cancel_slot.take() {
+            self.client.send_cancel(self.request_id, slot);
         }
     }
 }
@@ -83,7 +82,13 @@ impl PacketClient {
     {
         let (reader, writer) = tokio::io::split(stream);
         let max_in_flight = config.max_in_flight.max(1);
-        let (tx, rx) = mpsc::channel::<Vec<u8>>(max_in_flight);
+        // Each Next reserves a second slot so dropping its future can enqueue
+        // CancelNext synchronously behind it, even before the writer runs.
+        let (tx, rx) = mpsc::channel::<Vec<u8>>(
+            max_in_flight
+                .saturating_mul(2)
+                .min(tokio::sync::Semaphore::MAX_PERMITS),
+        );
         let closed = Arc::new(AtomicBool::new(false));
         let (stop_tx, writer_stop_rx) = watch::channel(false);
         let reader_stop_rx = stop_tx.subscribe();
@@ -246,21 +251,32 @@ impl PacketClient {
         let mut pending_guard = PendingGuard {
             client: self,
             request_id,
-            cancel_on_drop: operation == RpcOperation::Next,
-            enqueued: false,
+            cancel_slot: None,
             completed: false,
         };
-        match tokio::time::timeout(self.write_timeout, tx.send(encoded)).await {
-            Ok(Ok(())) => {
-                pending_guard.enqueued = true;
-                Ok((pending_guard, resp_rx))
-            }
-            Ok(Err(_)) => Err(TransportError::Disconnected),
-            Err(_) => Err(TransportError::Timeout),
-        }
+        let enqueue = async {
+            let slot = if operation == RpcOperation::Next {
+                Some(
+                    tx.clone()
+                        .reserve_owned()
+                        .await
+                        .map_err(|_| TransportError::Disconnected)?,
+                )
+            } else {
+                None
+            };
+            tx.send(encoded)
+                .await
+                .map_err(|_| TransportError::Disconnected)?;
+            Ok::<_, TransportError>(slot)
+        };
+        pending_guard.cancel_slot = tokio::time::timeout(self.write_timeout, enqueue)
+            .await
+            .map_err(|_| TransportError::Timeout)??;
+        Ok((pending_guard, resp_rx))
     }
 
-    fn send_cancel_best_effort(&self, target_request_id: u64) {
+    fn send_cancel(&self, target_request_id: u64, slot: mpsc::OwnedPermit<Vec<u8>>) {
         if self.is_closed() {
             return;
         }
@@ -278,15 +294,7 @@ impl PacketClient {
         let Ok(encoded) = encode_request_packet(&packet, self.max_frame_bytes) else {
             return;
         };
-        let tx = match self.writer_tx.lock() {
-            Ok(guard) => guard.clone(),
-            Err(_) => return,
-        };
-        if let Some(sender) = tx
-            && sender.try_send(encoded).is_err()
-        {
-            // Backpressure or closed channel: caller already observed Cancelled.
-        }
+        drop(slot.send(encoded));
     }
 }
 
@@ -439,8 +447,9 @@ fn fail_all(
     pending: &Arc<Mutex<PendingMap>>,
     error: TransportError,
 ) {
-    closed.store(true, Ordering::Release);
-    stop_tx.send_replace(true);
+    if closed.swap(true, Ordering::AcqRel) {
+        return;
+    }
     if let Ok(mut guard) = pending.lock() {
         for (_, waiter) in guard.drain() {
             if waiter.send(Err(error)).is_err() {
@@ -448,4 +457,5 @@ fn fail_all(
             }
         }
     }
+    stop_tx.send_replace(true);
 }

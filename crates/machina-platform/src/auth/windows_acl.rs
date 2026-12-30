@@ -51,7 +51,8 @@ fn absolute_tool_path(path: &Path) -> Result<PathBuf, TransportError> {
 }
 
 #[cfg(any(windows, test))]
-fn parse_whoami_sid(stdout: &str) -> Option<String> {
+fn parse_whoami_sid(bytes: &[u8]) -> Option<String> {
+    let stdout = String::from_utf8_lossy(bytes);
     let line = stdout.lines().map(str::trim).find(|l| !l.is_empty())?;
     let (_, raw_sid) = line.rsplit_once(',')?;
     let sid = raw_sid.trim().trim_matches('"');
@@ -78,8 +79,7 @@ pub(super) fn current_user_sid() -> Result<&'static str, TransportError> {
     if !output.status.success() {
         return Err(TransportError::Io);
     }
-    let stdout = String::from_utf8(output.stdout).map_err(|_| TransportError::Io)?;
-    let sid = parse_whoami_sid(&stdout).ok_or(TransportError::Io)?;
+    let sid = parse_whoami_sid(&output.stdout).ok_or(TransportError::Io)?;
     Ok(OWNER_SID.get_or_init(|| sid).as_str())
 }
 
@@ -328,11 +328,16 @@ mod tests {
     #[test]
     fn parses_valid_whoami_csv_sid_and_rejects_malformed() {
         assert_eq!(
-            parse_whoami_sid(&format!("\"DOMAIN\\user\",\"{OWNER}\"\r\n")).as_deref(),
+            parse_whoami_sid(format!("\"DOMAIN\\user\",\"{OWNER}\"\r\n").as_bytes()).as_deref(),
             Some(OWNER)
         );
-        assert_eq!(parse_whoami_sid("\"user\",\"S-1-\""), None);
-        assert_eq!(parse_whoami_sid("\"user\",\"not-a-sid\""), None);
+        assert_eq!(
+            parse_whoami_sid(b"\"us\x82r\",\"S-1-5-21\"").as_deref(),
+            Some("S-1-5-21")
+        );
+        assert_eq!(parse_whoami_sid(b"\"user\",\"S-1-5-\x82\""), None);
+        assert_eq!(parse_whoami_sid(b"\"user\",\"S-1-\""), None);
+        assert_eq!(parse_whoami_sid(b"\"user\",\"not-a-sid\""), None);
     }
 
     #[test]
