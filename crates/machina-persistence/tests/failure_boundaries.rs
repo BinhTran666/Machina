@@ -1,4 +1,4 @@
-//! AC3: Exercise failures before intent commit, after commit, after dispatch,
+//! Exercise failures before intent commit, after commit, after dispatch,
 //! and after acknowledgement. Distinguish proven failure, acknowledged work,
 //! and ambiguity. A failed transaction must never yield a dispatchable receipt.
 

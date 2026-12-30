@@ -1,4 +1,4 @@
-//! AC5 — Recover from all documented submission boundaries, reconcile only with
+//! Recover from all documented submission boundaries, reconcile only with
 //! affirmative evidence, distinguish host loss from desktop loss, prove a new
 //! client cannot revive an old approval, and replay scripted failure fixtures.
 
@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 const FAILURE_FIXTURES: &str = include_str!("../fixtures/agent_sessions_failures.json");
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac5_recovers_all_submission_boundaries_and_deduplicates_events() -> TestResult<()> {
+async fn recovers_all_submission_boundaries_and_deduplicates_events() -> TestResult<()> {
     let raw: Value = serde_json::from_str(FAILURE_FIXTURES)?;
     let cases = raw["boundaries"]
         .as_array()
@@ -106,7 +106,7 @@ async fn ac5_recovers_all_submission_boundaries_and_deduplicates_events() -> Tes
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac5_distinguishes_desktop_loss_from_host_loss_and_blocks_old_approval() -> TestResult<()> {
+async fn distinguishes_desktop_loss_from_host_loss_and_blocks_old_approval() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let a1 = rich_scope("a1")?;
     let a2 = rich_scope("a2")?;
@@ -198,8 +198,8 @@ async fn ac5_distinguishes_desktop_loss_from_host_loss_and_blocks_old_approval()
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac5_reconcile_confirmed_delivered_and_new_client_cannot_revive_old_approval()
--> TestResult<()> {
+async fn reconcile_confirmed_delivered_and_new_client_cannot_revive_old_approval() -> TestResult<()>
+{
     let entry = rich_catalog_entry()?;
     let (a1, a2) = (rich_scope("a1")?, rich_scope("a2")?);
     let turn_ref: TurnRef = decode(json!({ "turnId": "t1", "submissionId": "s1" }))?;

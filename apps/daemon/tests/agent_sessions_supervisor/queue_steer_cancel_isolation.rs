@@ -1,4 +1,4 @@
-//! AC4 — Queue follow-ups, steer only when explicitly supported, stop one turn,
+//! Queue follow-ups, steer only when explicitly supported, stop one turn,
 //! pause on failure, isolate other agents, and verify late completions,
 //! duplicate sequences, cancellation timeout, and failed journal writes.
 
@@ -16,7 +16,7 @@ use serde_json::json;
 use std::time::Duration;
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac4_queues_follow_ups_promotes_on_end_turn_and_pauses_on_failure() -> TestResult<()> {
+async fn queues_follow_ups_promotes_on_end_turn_and_pauses_on_failure() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
     let conv = Owner::from(&scope).conversation;
@@ -104,7 +104,7 @@ async fn ac4_queues_follow_ups_promotes_on_end_turn_and_pauses_on_failure() -> T
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac4_steer_requires_capability_running_turn_and_unique_submission() -> TestResult<()> {
+async fn steer_requires_capability_running_turn_and_unique_submission() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
     let mut no_steer = full_caps();
@@ -179,7 +179,7 @@ async fn ac4_steer_requires_capability_running_turn_and_unique_submission() -> T
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac4_cancels_one_session_and_times_out_without_disrupting_peer() -> TestResult<()> {
+async fn cancels_one_session_and_times_out_without_disrupting_peer() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let s1 = scope_with("alpha", 7, "a1")?;
     let s2 = scope_with("beta", 7, "b1")?;
@@ -284,7 +284,7 @@ async fn ac4_cancels_one_session_and_times_out_without_disrupting_peer() -> Test
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac4_rejects_duplicate_and_gap_sequences_and_isolates_journal_failures() -> TestResult<()> {
+async fn rejects_duplicate_and_gap_sequences_and_isolates_journal_failures() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let s1 = scope_with("alpha", 7, "a1")?;
     let s2 = scope_with("beta", 7, "b1")?;
@@ -387,7 +387,7 @@ async fn ac4_rejects_duplicate_and_gap_sequences_and_isolates_journal_failures()
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac4_intent_failure_rollback_preserves_pending_and_running_turn() -> TestResult<()> {
+async fn intent_failure_rollback_preserves_pending_and_running_turn() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
     let conv = Owner::from(&scope).conversation;
@@ -443,7 +443,7 @@ async fn ac4_intent_failure_rollback_preserves_pending_and_running_turn() -> Tes
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac4_queue_cancel_race_and_same_attempt_late_completion_are_safe() -> TestResult<()> {
+async fn queue_cancel_race_and_same_attempt_late_completion_are_safe() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
     let conv = Owner::from(&scope).conversation;
@@ -534,7 +534,7 @@ async fn ac4_queue_cancel_race_and_same_attempt_late_completion_are_safe() -> Te
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac4_failed_promotion_intent_rolls_back_queued_item_and_pauses() -> TestResult<()> {
+async fn failed_promotion_intent_rolls_back_queued_item_and_pauses() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
     let conv = Owner::from(&scope).conversation;

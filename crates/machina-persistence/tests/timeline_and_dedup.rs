@@ -1,4 +1,4 @@
-//! AC2: Persist ordered turns, incremental tools, requests, resolved receipts,
+//! Persist ordered turns, incremental tools, requests, resolved receipts,
 //! drafts, queued work and terminal outcomes; reject or deduplicate duplicate
 //! and out-of-order events without duplicating text or decisions.
 

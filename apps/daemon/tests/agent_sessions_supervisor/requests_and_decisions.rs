@@ -1,4 +1,4 @@
-//! AC3 — Route each permission or structured question to its current request
+//! Route each permission or structured question to its current request
 //! once. Verify allow-once, deny, dismiss, cancel, duplicate, stale, wrong-host,
 //! and turn-close settlement, plus full compatibility trace replay.
 
@@ -34,7 +34,7 @@ fn perm_cmd(
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac3_permission_and_input_route_once_and_reject_stale_and_concurrent_duplicates()
+async fn permission_and_input_route_once_and_reject_stale_and_concurrent_duplicates()
 -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
@@ -140,7 +140,7 @@ async fn ac3_permission_and_input_route_once_and_reject_stale_and_concurrent_dup
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac3_turn_close_settles_unanswered_permission() -> TestResult<()> {
+async fn turn_close_settles_unanswered_permission() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
     let h = TestHarness::new(SupervisorConfig::for_host(scope.host.clone()), vec![entry]);
@@ -195,7 +195,7 @@ async fn ac3_turn_close_settles_unanswered_permission() -> TestResult<()> {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac3_cancel_immediately_invalidates_and_settles_unanswered_input() -> TestResult<()> {
+async fn cancel_immediately_invalidates_and_settles_unanswered_input() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
     let conv = Owner::from(&scope).conversation;
@@ -269,7 +269,7 @@ async fn ac3_cancel_immediately_invalidates_and_settles_unanswered_input() -> Te
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac3_replays_rich_and_minimal_compatibility_traces_through_supervisor() -> TestResult<()> {
+async fn replays_rich_and_minimal_compatibility_traces_through_supervisor() -> TestResult<()> {
     let trace = load_compat_trace()?;
     let catalog_reply: CatalogReply = decode(trace["catalog"].clone())?;
     let rich_entry = catalog_reply

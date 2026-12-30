@@ -1,4 +1,4 @@
-//! AC1 — Disconnect after dispatch before acknowledgement, then reconnect twice.
+//! Disconnect after dispatch before acknowledgement, then reconnect twice.
 //! Prove only one driver call occurred and no retry becomes available until
 //! non-delivery is affirmatively established.
 
@@ -59,7 +59,7 @@ fn count_submit_calls(h: &TestHarness) -> TestResult<usize> {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac1_disconnect_after_dispatch_and_two_reconnects_emit_one_driver_call() -> TestResult<()> {
+async fn disconnect_after_dispatch_and_two_reconnects_emit_one_driver_call() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let (a1, a2, a3, a4) = (
         rich_scope("a1")?,
@@ -154,7 +154,7 @@ async fn ac1_disconnect_after_dispatch_and_two_reconnects_emit_one_driver_call()
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac1_host_loss_while_awaiting_ack_locks_retry_until_non_delivery() -> TestResult<()> {
+async fn host_loss_while_awaiting_ack_locks_retry_until_non_delivery() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let (a1, a2) = (rich_scope("a1")?, rich_scope("a2")?);
     let turn_ref: TurnRef = decode(json!({ "turnId": "t1", "submissionId": "s1" }))?;

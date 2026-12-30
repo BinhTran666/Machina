@@ -1,4 +1,4 @@
-//! AC4: Race two writers, recover after ownership loss, reject stale
+//! Race two writers, recover after ownership loss, reject stale
 //! generations, conflicting host/profile bindings, expired approvals, and
 //! verify isolation across similarly named worktrees and hosts.
 

@@ -1,4 +1,4 @@
-//! AC1: Committing a submission intent and crashing before acknowledgement
+//! Committing a submission intent and crashing before acknowledgement
 //! leaves the submission unconfirmed with no automatic resend or false completion.
 
 use machina_domain::session::{

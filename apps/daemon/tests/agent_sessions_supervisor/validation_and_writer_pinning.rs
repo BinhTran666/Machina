@@ -1,4 +1,4 @@
-//! AC2 — Validate host, worktree, account, agent, writer, session, and attempt
+//! Validate host, worktree, account, agent, writer, session, and attempt
 //! before every mutation. Persist intent before dispatch, refuse competing
 //! writers, and keep active sessions pinned across profile changes.
 
@@ -20,7 +20,7 @@ use serde_json::json;
 use std::{collections::HashSet, num::NonZeroU32};
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac2_persists_intent_before_dispatch_and_claims_before_intent() -> TestResult<()> {
+async fn persists_intent_before_dispatch_and_claims_before_intent() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
     let owner = Owner::from(&scope);
@@ -87,7 +87,7 @@ async fn refresh_catalog(
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac2_rejects_mismatched_host_worktree_account_model_and_stale_catalog() -> TestResult<()> {
+async fn rejects_mismatched_host_worktree_account_model_and_stale_catalog() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
     let mut cfg = SupervisorConfig::for_host(scope.host.clone());
@@ -156,7 +156,7 @@ async fn ac2_rejects_mismatched_host_worktree_account_model_and_stale_catalog() 
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac2_rejects_unready_account_adapter_and_unknown_model_or_effort() -> TestResult<()> {
+async fn rejects_unready_account_adapter_and_unknown_model_or_effort() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope = rich_scope("a1")?;
     let h = TestHarness::new(
@@ -215,7 +215,7 @@ async fn ac2_rejects_unready_account_adapter_and_unknown_model_or_effort() -> Te
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac2_refuses_competing_writers_externally_and_in_process() -> TestResult<()> {
+async fn refuses_competing_writers_externally_and_in_process() -> TestResult<()> {
     let entry = rich_catalog_entry()?;
     let scope_a = rich_scope("a1")?;
     let scope_b = rich_scope("a2")?;
@@ -260,7 +260,7 @@ async fn ac2_refuses_competing_writers_externally_and_in_process() -> TestResult
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn ac2_keeps_active_session_pinned_across_profile_changes() -> TestResult<()> {
+async fn keeps_active_session_pinned_across_profile_changes() -> TestResult<()> {
     let p7_entry = rich_catalog_entry()?;
     let mut p8_entry = p7_entry.clone();
     p8_entry.profile_id = ProfileId(NonZeroU32::new(8).ok_or_else(|| TestError::msg("bad id"))?);
