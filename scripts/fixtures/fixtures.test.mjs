@@ -185,7 +185,7 @@ test("processJsonRpcLine rejects non-object frames without breaking later reques
   assert.deepEqual(frames[2], { jsonrpc: "2.0", id: 7, result: {} });
 });
 
-test("justfile keeps workflow recipes and desktop AGENTS uses positional theme args", () => {
+test("justfile keeps workflow recipes and desktop examples select one positional theme", () => {
   const summary = execFileSync("just", ["--summary"], { encoding: "utf8" }).trim().split(/\s+/);
   for (const recipe of [
     "backlog",
@@ -202,7 +202,15 @@ test("justfile keeps workflow recipes and desktop AGENTS uses positional theme a
     assert.ok(summary.includes(recipe), `Missing just recipe: ${recipe}`);
   }
   const desktopAgents = readFileSync("apps/desktop/AGENTS.md", "utf8");
-  assert.match(desktopAgents, /just fixtures-shot <id\|glob> both/);
-  assert.match(desktopAgents, /just fixtures-compare <machina-id> <ref-png-or-id> both/);
-  assert.doesNotMatch(desktopAgents, /--theme both/);
+  const examples = [...desktopAgents.matchAll(/`just (fixtures-(?:shot|compare)) ([^`]+)`/g)];
+  for (const [recipe, inputs] of [
+    ["fixtures-shot", 1],
+    ["fixtures-compare", 2],
+  ]) {
+    const example = examples.find(([, name]) => name === recipe);
+    assert.ok(example, `Missing desktop example for ${recipe}`);
+    const args = example[2].trim().split(/\s+/);
+    assert.equal(args.length, inputs + 1, example[0]);
+    assert.equal(resolveThemes(args[inputs]).length, 1, example[0]);
+  }
 });

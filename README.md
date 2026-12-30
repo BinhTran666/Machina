@@ -34,7 +34,7 @@ For headless inspection and PNG captures written to `.local/fixtures/actual/`:
 
 ```sh
 just fixtures-list
-just fixtures-shot "*" both
+just fixtures-shot "design-system/primitives/Button:variants" dark
 ```
 
 `just setup` does not download browsers automatically. To run Playwright E2E specs locally, install the pinned Chromium binary once:
@@ -61,10 +61,10 @@ just test-desktop-browsers
 | Change | Start here | Focused check |
 | --- | --- | --- |
 | Native shell entry & diagnostics | [main.tsx](apps/desktop/src/main.tsx) and [ShellCheck.tsx](apps/desktop/src/app/ShellCheck.tsx) | `corepack pnpm --filter @machina/desktop build` |
-| Theme tokens & UI primitives | [tokens.css](apps/desktop/src/design-system/tokens.css), [primitives](apps/desktop/src/design-system/primitives/index.ts), and [style guide](docs/styleguide.md) | `just fixtures-shot "design-system/*" both` |
-| Workbench shell | [workbench/index.ts](apps/desktop/src/workbench/index.ts) | `just fixtures-shot "workbench/*" both` |
-| Worktrees & source control UI | [worktrees/index.ts](apps/desktop/src/features/worktrees/index.ts) | `just fixtures-shot "features/worktrees/*" both` |
-| Agent chat UI (simulated) | [chat/index.ts](apps/desktop/src/features/chat/index.ts) | `just fixtures-shot "features/chat/*" both` |
+| Theme tokens & UI primitives | [tokens.css](apps/desktop/src/design-system/tokens.css), [primitives](apps/desktop/src/design-system/primitives/index.ts), and [style guide](docs/styleguide.md) | [Capture one affected fixture](apps/desktop/AGENTS.md#component-fixture--visual-review-loop) |
+| Workbench shell | [workbench/index.ts](apps/desktop/src/workbench/index.ts) | [Capture one affected fixture](apps/desktop/AGENTS.md#component-fixture--visual-review-loop) |
+| Worktrees & source control UI | [worktrees/index.ts](apps/desktop/src/features/worktrees/index.ts) | [Capture one affected fixture](apps/desktop/AGENTS.md#component-fixture--visual-review-loop) |
+| Agent chat UI (simulated) | [chat/index.ts](apps/desktop/src/features/chat/index.ts) | [Capture one affected fixture](apps/desktop/AGENTS.md#component-fixture--visual-review-loop) |
 | Component fixtures & capture runner | [define-fixture.ts](apps/desktop/src/component-fixtures/define-fixture.ts), [fixtures-shot.mjs](scripts/fixtures/fixtures-shot.mjs), and [desktop rules](apps/desktop/AGENTS.md) | `just fixtures-list` and `node --test scripts/fixtures/fixtures.test.mjs` |
 | Desktop tests | [testing guide](docs/testing.md) and [desktop rules](apps/desktop/AGENTS.md) | `just test-desktop` |
 | Native commands & permissions | [Tauri entry](apps/desktop/src-tauri/src/main.rs) and [capability](apps/desktop/src-tauri/capabilities/shell.json) | `just dev` |

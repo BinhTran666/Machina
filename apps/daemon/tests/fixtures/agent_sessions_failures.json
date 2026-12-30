@@ -1,0 +1,206 @@
+{
+  "description": "Independently scripted recovery boundary traces for Machina #24 daemon session supervision.",
+  "boundaries": [
+    {
+      "name": "pre-persist-not-sent",
+      "scope": {
+        "host": { "kind": "wsl", "distro": "Ubuntu" },
+        "worktreeId": "Oak/a",
+        "providerId": "sample",
+        "profileId": 7,
+        "sessionId": "b1",
+        "attemptId": "a1"
+      },
+      "turn": { "turnId": "t1", "submissionId": "s1" },
+      "records": [
+        {
+          "record": "intent",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b1", "attemptId": "a1" },
+            "command": { "kind": "saveDraft", "text": "Retryable draft" }
+          }
+        },
+        {
+          "record": "intent",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b1", "attemptId": "a1" },
+            "command": { "kind": "submit", "turn": { "turnId": "t1", "submissionId": "s1" }, "mode": "send", "text": "Try", "attachments": [] }
+          }
+        },
+        {
+          "record": "event",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b1", "attemptId": "a1" },
+            "sequence": 1,
+            "event": { "kind": "turn", "turn": { "turnId": "t1", "submissionId": "s1" }, "update": { "kind": "delivery", "state": "notSent" } }
+          }
+        }
+      ],
+      "expectedOutcome": "notSent",
+      "expectedCanRetry": true,
+      "expectedDraft": "Retryable draft",
+      "expectedExpiredCount": 0
+    },
+    {
+      "name": "post-persist-pre-dispatch-unconfirmed",
+      "scope": {
+        "host": { "kind": "wsl", "distro": "Ubuntu" },
+        "worktreeId": "Oak/a",
+        "providerId": "sample",
+        "profileId": 7,
+        "sessionId": "b2",
+        "attemptId": "a1"
+      },
+      "turn": { "turnId": "t1", "submissionId": "s1" },
+      "records": [
+        {
+          "record": "intent",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b2", "attemptId": "a1" },
+            "command": { "kind": "submit", "turn": { "turnId": "t1", "submissionId": "s1" }, "mode": "send", "text": "Write", "attachments": [] }
+          }
+        }
+      ],
+      "expectedOutcome": "unconfirmed",
+      "expectedCanRetry": false,
+      "expectedDraft": "",
+      "expectedExpiredCount": 0
+    },
+    {
+      "name": "post-dispatch-pre-ack-unconfirmed",
+      "scope": {
+        "host": { "kind": "wsl", "distro": "Ubuntu" },
+        "worktreeId": "Oak/a",
+        "providerId": "sample",
+        "profileId": 7,
+        "sessionId": "b3",
+        "attemptId": "a1"
+      },
+      "turn": { "turnId": "t1", "submissionId": "s1" },
+      "records": [
+        {
+          "record": "intent",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b3", "attemptId": "a1" },
+            "command": { "kind": "submit", "turn": { "turnId": "t1", "submissionId": "s1" }, "mode": "send", "text": "Write", "attachments": [] }
+          }
+        },
+        {
+          "record": "event",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b3", "attemptId": "a1" },
+            "sequence": 1,
+            "event": { "kind": "turn", "turn": { "turnId": "t1", "submissionId": "s1" }, "update": { "kind": "delivery", "state": "unconfirmed" } }
+          }
+        }
+      ],
+      "expectedOutcome": "unconfirmed",
+      "expectedCanRetry": false,
+      "expectedDraft": "",
+      "expectedExpiredCount": 0
+    },
+    {
+      "name": "post-ack-pre-completion-interrupted-with-expired-approval",
+      "scope": {
+        "host": { "kind": "wsl", "distro": "Ubuntu" },
+        "worktreeId": "Oak/a",
+        "providerId": "sample",
+        "profileId": 7,
+        "sessionId": "b4",
+        "attemptId": "a1"
+      },
+      "turn": { "turnId": "t1", "submissionId": "s1" },
+      "records": [
+        {
+          "record": "intent",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b4", "attemptId": "a1" },
+            "command": { "kind": "submit", "turn": { "turnId": "t1", "submissionId": "s1" }, "mode": "send", "text": "Edit", "attachments": [] }
+          }
+        },
+        {
+          "record": "event",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b4", "attemptId": "a1" },
+            "sequence": 1,
+            "event": { "kind": "turn", "turn": { "turnId": "t1", "submissionId": "s1" }, "update": { "kind": "delivery", "state": "acknowledged" } }
+          }
+        },
+        {
+          "record": "event",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b4", "attemptId": "a1" },
+            "sequence": 2,
+            "event": { "kind": "turn", "turn": { "turnId": "t1", "submissionId": "s1" }, "update": { "kind": "permissionRequested", "requestId": "req-open", "toolCallId": "tool1", "action": "edit", "target": "a.rs" } }
+          }
+        },
+        {
+          "record": "event",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b4", "attemptId": "a1" },
+            "sequence": 2,
+            "event": { "kind": "turn", "turn": { "turnId": "t1", "submissionId": "s1" }, "update": { "kind": "permissionRequested", "requestId": "req-open", "toolCallId": "tool1", "action": "edit", "target": "a.rs" } }
+          }
+        }
+      ],
+      "expectedOutcome": "interruptedAfterAck",
+      "expectedCanRetry": false,
+      "expectedDraft": "",
+      "expectedExpiredCount": 1,
+      "expectedHistoryLen": 2
+    },
+    {
+      "name": "post-completion-settled-and-queued-not-dispatched",
+      "scope": {
+        "host": { "kind": "wsl", "distro": "Ubuntu" },
+        "worktreeId": "Oak/a",
+        "providerId": "sample",
+        "profileId": 7,
+        "sessionId": "b5",
+        "attemptId": "a1"
+      },
+      "turn": { "turnId": "t1", "submissionId": "s1" },
+      "records": [
+        {
+          "record": "intent",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b5", "attemptId": "a1" },
+            "command": { "kind": "submit", "turn": { "turnId": "t1", "submissionId": "s1" }, "mode": "send", "text": "Done", "attachments": [] }
+          }
+        },
+        {
+          "record": "event",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b5", "attemptId": "a1" },
+            "sequence": 1,
+            "event": { "kind": "turn", "turn": { "turnId": "t1", "submissionId": "s1" }, "update": { "kind": "completed", "reason": "endTurn" } }
+          }
+        },
+        {
+          "record": "intent",
+          "frame": {
+            "protocolVersion": 1,
+            "scope": { "host": { "kind": "wsl", "distro": "Ubuntu" }, "worktreeId": "Oak/a", "providerId": "sample", "profileId": 7, "sessionId": "b5", "attemptId": "a1" },
+            "command": { "kind": "submit", "turn": { "turnId": "t2", "submissionId": "s2" }, "mode": "queue", "text": "Later", "attachments": [] }
+          }
+        }
+      ],
+      "expectedOutcome": "completed",
+      "expectedCanRetry": false,
+      "expectedDraft": "",
+      "expectedExpiredCount": 0
+    }
+  ]
+}

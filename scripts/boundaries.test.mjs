@@ -62,16 +62,28 @@ test("window-wide and remote capabilities must fail", () => {
   const shell = {
     identifier: "shell",
     webviews: ["shell"],
-    permissions: ["allow-shell-info", "allow-open-system-link"],
+    permissions: [
+      "allow-shell-info",
+      "allow-open-system-link",
+      "allow-agent-host-discover",
+      "allow-agent-host-submit",
+      "allow-agent-host-next",
+      "allow-agent-host-cancel-next",
+    ],
   };
+  checkCapability({ identifier: "shell", webviews: ["shell"], permissions: ["allow-shell-info"] });
   checkCapability(shell);
   for (const extra of [
     { windows: ["*"] },
     { webviews: ["preview"] },
+    { webviews: ["shell", "preview"] },
     { remote: { urls: ["http://localhost:*"] } },
+    { local: false },
     { permissions: ["core:default"] },
     { permissions: [...shell.permissions, "opener:default"] },
-    { webviews: ["shell", "preview"] },
+    { permissions: ["allow-shell-info", "allow-unreviewed"] },
+    { permissions: ["allow-shell-info", "allow-shell-info"] },
+    { permissions: ["allow-agent-host-submit"] },
   ]) {
     assert.throws(() => checkCapability({ ...shell, ...extra }), /capability/);
   }

@@ -1,4 +1,4 @@
-use tauri::{Url, Webview};
+use tauri::{Runtime, Url, Webview};
 
 fn destination(label: &str, raw: &str) -> Result<Url, &'static str> {
     if label != "shell" {
@@ -16,7 +16,10 @@ fn destination(label: &str, raw: &str) -> Result<Url, &'static str> {
 }
 
 #[tauri::command]
-pub(crate) async fn open_system_link(webview: Webview, href: String) -> Result<(), &'static str> {
+pub(crate) async fn open_system_link<R: Runtime>(
+    webview: Webview<R>,
+    href: String,
+) -> Result<(), &'static str> {
     let url = destination(webview.label(), &href)?;
     open::that_detached(url.as_str()).map_err(|_| "Could not open link")
 }

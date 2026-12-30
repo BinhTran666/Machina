@@ -1,6 +1,13 @@
 {
   "identifier": "shell",
-  "description": "The local shell can read build information and open validated web and email links.",
+  "description": "The local desktop shell can read build information, open validated web and email links, and relay typed session requests.",
   "webviews": ["shell"],
-  "permissions": ["allow-shell-info", "allow-open-system-link"]
+  "permissions": [
+    "allow-shell-info",
+    "allow-open-system-link",
+    "allow-agent-host-discover",
+    "allow-agent-host-submit",
+    "allow-agent-host-next",
+    "allow-agent-host-cancel-next"
+  ]
 }
