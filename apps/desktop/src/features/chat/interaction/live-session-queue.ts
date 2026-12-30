@@ -9,13 +9,18 @@ import { isBlankMessage } from "../keyboard-submission";
 import type { ChatReply, ChatView } from "../session-contract";
 import { isSameSession, toConversationKey, toSessionKey } from "../session-identity";
 import type { LiveChatAction } from "./live-session-actions";
-import { formatSessionError, isUncertainDeliveryError } from "./live-session-errors";
 import type {
   ConversationDraftState,
   LiveChatStoreState,
   LiveSessionState,
 } from "./live-session-types";
-import { createEmptyLiveSession, pauseQueuedItems, recordTurnIdentities } from "./live-turn-state";
+import { applyQueueItemSubmitFailure } from "./live-turn-delivery";
+import {
+  createEmptyLiveSession,
+  createEmptyTurn,
+  pauseQueuedItems,
+  recordTurnIdentities,
+} from "./live-turn-state";
 
 export const EMPTY_DRAFT: ConversationDraftState = {
   draft: "",
@@ -222,9 +227,24 @@ export function reduceQueueAndDraftAction(
       return nextStore;
     }
     case "mark_queue_item_submitting": {
+      const queueItem = state.queuedFollowUps.find((item) => item.id === action.id);
+      if (!queueItem) return store;
       const recorded = recordTurnIdentities(state, action.turn);
+      const turns = recorded.turns.some((t) => t.turn.turnId === action.turn.turnId)
+        ? recorded.turns
+        : [
+            ...recorded.turns,
+            createEmptyTurn(
+              action.turn,
+              "queue",
+              queueItem.text,
+              queueItem.attachments,
+              "submitting",
+            ),
+          ];
       return withSession(store, action.scope, {
         ...recorded,
+        turns,
         queuedFollowUps: recorded.queuedFollowUps.map((item) =>
           item.id === action.id
             ? { ...item, turn: action.turn, status: "submitting", error: null }
@@ -233,27 +253,8 @@ export function reduceQueueAndDraftAction(
       });
     }
     case "queue_item_submit_failed": {
-      const reason = formatSessionError(action.error);
-      const itemText = state.queuedFollowUps.find((i) => i.id === action.id)?.text ?? "";
-      const notice = isUncertainDeliveryError(action.error)
-        ? {
-            kind: "uncertain_delivery" as const,
-            uncertainTurnId: action.id,
-            messageText: itemText,
-            reason,
-          }
-        : { kind: "session_failed" as const, error: action.error, reason };
-      const next = pauseQueuedItems(
-        {
-          ...state,
-          queuedFollowUps: state.queuedFollowUps.map((item) =>
-            item.id === action.id ? { ...item, status: "failed", error: action.error } : item,
-          ),
-          notice,
-        },
-        reason,
-      );
-      return withSession(store, action.scope, next);
+      const next = applyQueueItemSubmitFailure(state, action);
+      return next ? withSession(store, action.scope, next) : store;
     }
     case "pause_queue":
       return withSession(store, action.scope, pauseQueuedItems(state, action.reason));

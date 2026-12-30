@@ -15,7 +15,7 @@ import type {
 } from "./conversation-types";
 import { LiveAttachmentBar, LiveQueueStrip } from "./interaction/ComposerLiveControls";
 import type { DraftSelection, MessageComposerLiveControls } from "./interaction/live-session-types";
-import { LiveNoticeBanner } from "./interaction/LiveNoticeBanner";
+import { LiveNoticeBanner, StaleResyncBar } from "./interaction/LiveNoticeBanner";
 import {
   classifyComposerKeyDown,
   classifyLiveComposerKeyDown,
@@ -242,6 +242,12 @@ export function MessageComposer({
     liveControls.notice.kind !== "uncertain_delivery"
       ? liveControls.notice
       : null;
+  const showStaleRecoveryBar =
+    liveControls !== undefined &&
+    liveControls.connectionStatus === "stale" &&
+    liveControls.onResync !== undefined &&
+    liveControls.canResync !== false &&
+    liveNotice?.kind !== "stale";
 
   return (
     <section
@@ -266,6 +272,9 @@ export function MessageComposer({
             onResync={liveControls.onResync}
             onDismissNotice={onDismissNotice}
           />
+        )}
+        {showStaleRecoveryBar && liveControls.onResync && (
+          <StaleResyncBar onResync={liveControls.onResync} />
         )}
         {liveControls && (
           <LiveQueueStrip

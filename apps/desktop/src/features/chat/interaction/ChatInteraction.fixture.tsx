@@ -1,5 +1,6 @@
 import type { RequestId, SubmissionId, TurnId, TurnRef } from "../../../bindings/bindings";
 import { defineFixture } from "../../../component-fixtures/define-fixture";
+import { selection } from "../session-codec";
 import { decodeCommandFrame, decodeEventFrame } from "../session-frames";
 import { EMPTY_CAPABILITIES } from "./live-session-errors";
 import {
@@ -75,6 +76,24 @@ export const StaleAndPausedQueue390 = defineFixture({
             event: { kind: "turn", turn, update: { kind: "text", delta: "GAP" } },
           }),
         );
+        client.setSnapshot(WSL_SCOPE, {
+          scope: WSL_SCOPE,
+          resumeAfter: 5,
+          capabilities: FULL_LIVE_CAPS,
+          model: selection({ modelId: "local-fast", effort: "low" }),
+          records: [
+            ...(submitted ? [{ kind: "intent" as const, frame: submitted }] : []),
+            {
+              kind: "event",
+              frame: decodeEventFrame({
+                protocolVersion: 1,
+                scope: WSL_SCOPE,
+                sequence: 2,
+                event: { kind: "turn", turn, update: { kind: "failed", error: "unavailable" } },
+              }),
+            },
+          ],
+        });
         controller.setDraft(WSL_SCOPE, "Restored unsent follow-up draft");
       }}
     />

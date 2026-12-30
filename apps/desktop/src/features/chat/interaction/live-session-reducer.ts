@@ -1,7 +1,8 @@
 import { isBlankMessage } from "../keyboard-submission";
 import type { ChatReply } from "../session-contract";
+import { isSameSession, toConversationKey, toSessionKey } from "../session-identity";
 import type { LiveChatAction } from "./live-session-actions";
-import { formatSessionError, isUncertainDeliveryError } from "./live-session-errors";
+import { formatSessionError } from "./live-session-errors";
 import {
   canMutateLiveSession,
   isSupersededScope,
@@ -16,17 +17,18 @@ import {
   withDraft,
   withSession,
 } from "./live-session-queue";
-import type { LiveChatStoreState, LiveSessionState, LiveTurnState } from "./live-session-types";
+import type { LiveChatStoreState, LiveSessionState } from "./live-session-types";
 import {
   applyDisconnectSession,
   applyLiveEventFrame,
   foldSessionSnapshot,
 } from "./live-snapshot-folding";
+import { applySubmitFailure } from "./live-turn-delivery";
 import {
   closePendingAsReceipt,
   createEmptyTurn,
-  pauseQueuedItems,
   recordTurnIdentities,
+  transferUnsentFollowUps,
 } from "./live-turn-state";
 
 export {
@@ -64,22 +66,29 @@ export function reduceLiveChatStore(
   if (handled !== null) return handled;
 
   switch (action.type) {
-    case "ensure_session":
-      return withSession(
-        store,
-        action.scope,
-        {
-          ...state,
-          scope: action.scope,
-          ...(action.connectionStatus !== undefined
-            ? { connectionStatus: action.connectionStatus }
-            : {}),
-          ...(action.capabilities !== undefined ? { capabilities: action.capabilities } : {}),
-          ...(action.model !== undefined ? { model: action.model } : {}),
-          ...(action.modelOptions !== undefined ? { modelOptions: action.modelOptions } : {}),
-        },
-        { activate: true },
-      );
+    case "ensure_session": {
+      const baseNext: LiveSessionState = {
+        ...state,
+        scope: action.scope,
+        ...(action.connectionStatus !== undefined
+          ? { connectionStatus: action.connectionStatus }
+          : {}),
+        ...(action.capabilities !== undefined ? { capabilities: action.capabilities } : {}),
+        ...(action.model !== undefined ? { model: action.model } : {}),
+        ...(action.modelOptions !== undefined ? { modelOptions: action.modelOptions } : {}),
+      };
+      const prevActive = store.activeScopesByConversation[toConversationKey(action.scope)];
+      if (prevActive && !isSameSession(prevActive, action.scope)) {
+        const prevKey = toSessionKey(prevActive);
+        const { prev, next } = transferUnsentFollowUps(store.sessions[prevKey], baseNext);
+        const nextStore =
+          prev && prev !== store.sessions[prevKey]
+            ? { ...store, sessions: { ...store.sessions, [prevKey]: prev } }
+            : store;
+        return withSession(nextStore, action.scope, next, { activate: true });
+      }
+      return withSession(store, action.scope, baseNext, { activate: true });
+    }
     case "set_connection_status":
       return withSession(store, action.scope, {
         ...state,
@@ -127,6 +136,7 @@ export function reduceLiveChatStore(
         ...closePendingAsReceipt(state, "expired"),
         connectionStatus: "stale",
         resyncRequired: true,
+        canResync: action.canResync,
         sessionError: "stale",
         notice: { kind: "stale", reason: action.reason, canResync: action.canResync },
       });
@@ -159,7 +169,25 @@ export function reduceLiveChatStore(
               ),
             ]
           : state.turns.map((t, i) =>
-              i === idx ? { ...t, latestSubmissionId: action.turn.submissionId } : t,
+              i === idx
+                ? {
+                    ...t,
+                    latestSubmissionId: action.turn.submissionId,
+                    submissions: t.submissions.some(
+                      (s) => s.submissionId === action.turn.submissionId,
+                    )
+                      ? t.submissions
+                      : [
+                          ...t.submissions,
+                          {
+                            submissionId: action.turn.submissionId,
+                            mode: action.mode,
+                            text: action.text,
+                            attachments: action.attachments,
+                          },
+                        ],
+                  }
+                : t,
             );
       const clearNotice =
         state.notice.kind === "known_failure" || state.notice.kind === "unsupported";
@@ -180,47 +208,13 @@ export function reduceLiveChatStore(
       return nextStore;
     }
     case "submit_failed": {
-      const uncertain = isUncertainDeliveryError(action.error);
-      const reason = formatSessionError(action.error);
-      const turns: readonly LiveTurnState[] = state.turns.map((t) =>
-        t.turn.turnId === action.turn.turnId
-          ? {
-              ...t,
-              status: uncertain ? "uncertain_delivery" : "failed",
-              delivery: uncertain ? "unconfirmed" : "notSent",
-              error: action.error,
-              sealed: action.mode !== "steer",
-            }
-          : t,
-      );
-      const activeTurn =
-        action.mode === "steer" || state.activeTurn?.turnId !== action.turn.turnId
-          ? state.activeTurn
-          : null;
-      const notice = uncertain
-        ? {
-            kind: "uncertain_delivery" as const,
-            uncertainTurnId: action.turn.turnId,
-            messageText: action.text,
-            reason,
-          }
-        : {
-            kind: "known_failure" as const,
-            failedTurnId: action.turn.turnId,
-            messageText: action.text,
-            attachments: action.attachments,
-            reason,
-            error: action.error,
-            retryCount: 0,
-          };
-      let nextStore = withSession(
-        store,
-        action.scope,
-        pauseQueuedItems({ ...state, turns, activeTurn, stopPending: false, notice }, reason),
-      );
-      if (!uncertain && action.mode !== "queue") {
+      const outcome = applySubmitFailure(state, action);
+      if (!outcome) return store;
+      let nextStore = withSession(store, action.scope, outcome.state);
+      if (outcome.restoredDraft !== undefined) {
+        const text = outcome.restoredDraft;
         nextStore = withDraft(nextStore, action.scope, (cur) =>
-          isBlankMessage(cur.draft) ? { ...cur, draft: action.text, selection: null } : cur,
+          isBlankMessage(cur.draft) ? { ...cur, draft: text, selection: null } : cur,
         );
       }
       return nextStore;

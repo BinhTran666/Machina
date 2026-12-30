@@ -172,7 +172,13 @@ export async function dispatchNextQueuedItem(
   });
   if (ctx.isDisposed() || isSupersededScope(ctx.getStore(), scope)) return;
   if (!res.ok) {
-    ctx.dispatch({ type: "queue_item_submit_failed", scope, id: nextItem.id, error: res.error });
+    ctx.dispatch({
+      type: "queue_item_submit_failed",
+      scope,
+      id: nextItem.id,
+      turn,
+      error: res.error,
+    });
   }
 }
 

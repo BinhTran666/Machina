@@ -89,6 +89,7 @@ export type LiveChatAction =
       readonly type: "queue_item_submit_failed";
       readonly scope: SessionScope;
       readonly id: string;
+      readonly turn?: TurnRef | undefined;
       readonly error: SessionError;
     }
   | { readonly type: "pause_queue"; readonly scope: SessionScope; readonly reason: string }

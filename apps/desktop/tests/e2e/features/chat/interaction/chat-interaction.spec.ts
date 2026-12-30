@@ -332,4 +332,50 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
       }
     }
   });
+
+  test("Finding 8: keeps Resync available after Dismiss and Escape and recovers stale session", async ({
+    openFixture,
+  }) => {
+    const STALE = "features/chat/interaction/ChatInteraction:StaleAndPausedQueue390";
+    for (const method of ["dismiss", "escape"] as const) {
+      const { page, context, assertNoErrors } = await openFixture(STALE, {
+        theme: "dark",
+        viewport: { width: 1024, height: 960 },
+      });
+      try {
+        const staleBanner = page.locator('[data-chat-live-notice="stale"]');
+        await staleBanner.waitFor();
+        if (method === "dismiss") {
+          await staleBanner.getByRole("button", { name: "Dismiss" }).click();
+        } else {
+          await staleBanner.locator("[data-chat-resync]").focus();
+          await page.keyboard.press("Escape");
+        }
+
+        await expect(staleBanner).toHaveCount(0);
+        await expect(page.locator('[data-chat-connection-status="stale"]')).toHaveCount(1);
+        await expect(page.locator("[data-chat-send]")).toBeDisabled();
+
+        const recoveryBar = page.locator("[data-chat-stale-recovery]");
+        const resyncBtn = recoveryBar.locator("[data-chat-resync]");
+        await expect(recoveryBar).toBeVisible();
+        await expect(resyncBtn).toBeEnabled();
+
+        const overflow = await page.evaluate(() => {
+          const pane = document.querySelector("[data-chat-pane]");
+          return pane ? pane.scrollWidth - pane.clientWidth : 999;
+        });
+        expect(overflow, `overflow after ${method}: ${overflow}`).toBeLessThanOrEqual(1);
+
+        await resyncBtn.click();
+        await expect(page.locator('[data-chat-connection-status="ready"]')).toHaveCount(1);
+        await expect(recoveryBar).toHaveCount(0);
+        await expect(page.locator("[data-chat-send]")).toBeEnabled();
+        await expect(page.locator("[data-chat-queue-strip]")).toContainText("Follow-up two");
+        assertNoErrors();
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });

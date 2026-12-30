@@ -111,9 +111,18 @@ export type LiveTurnStatus =
   | "failed"
   | "uncertain_delivery";
 
+export type LiveTurnSubmission = {
+  readonly submissionId: SubmissionId;
+  readonly mode: SendMode;
+  readonly text: string;
+  readonly attachments: readonly AttachmentId[];
+};
+
 export type LiveTurnState = {
   readonly turn: TurnRef;
   readonly latestSubmissionId: SubmissionId;
+  readonly submissions: readonly LiveTurnSubmission[];
+  readonly resolvedSubmissionIds: readonly SubmissionId[];
   readonly prompt: string;
   readonly attachments: readonly AttachmentId[];
   readonly mode: SendMode;
@@ -180,6 +189,7 @@ export type LiveSessionState = {
   readonly seenTurnIds: readonly TurnId[];
   readonly seenSubmissionIds: readonly SubmissionId[];
   readonly resyncRequired: boolean;
+  readonly canResync: boolean;
   readonly turns: readonly LiveTurnState[];
   readonly activeTurn: TurnRef | null;
   readonly pending: LivePendingRequest | null;
@@ -224,6 +234,7 @@ export type MessageComposerLiveControls = {
   readonly onRestoreQueuedFollowUp: (id: string) => void;
   readonly stopPending: boolean;
   readonly notice: LiveComposerNotice;
+  readonly canResync?: boolean | undefined;
   readonly onResync?: (() => void) | undefined;
   readonly hostLabel?: string | undefined;
   readonly providerLabel?: string | undefined;

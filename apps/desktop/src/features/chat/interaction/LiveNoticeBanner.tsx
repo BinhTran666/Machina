@@ -13,6 +13,27 @@ export type LiveNoticeBannerProps = {
   readonly onDismissNotice: () => void;
 };
 
+export function StaleResyncBar({ onResync }: { readonly onResync: () => void }) {
+  return (
+    <div
+      role="status"
+      data-chat-stale-recovery
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning bg-elevated px-3 py-2 text-xs text-fg"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <AlertTriangle aria-hidden className="size-3.5 shrink-0 text-warning" />
+        <span className="min-w-0 break-words text-fg-muted">
+          Session out of sync. Resynchronize to continue.
+        </span>
+      </div>
+      <Button variant="default" size="sm" data-chat-resync onClick={onResync}>
+        <RefreshCw aria-hidden />
+        Resync session
+      </Button>
+    </div>
+  );
+}
+
 /** Displays live session stale, cancelled, failed, and unsupported notices. */
 export function LiveNoticeBanner({ notice, onResync, onDismissNotice }: LiveNoticeBannerProps) {
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

@@ -743,4 +743,57 @@ describe("live session reducer AC1-AC5", () => {
     expect(fifth.turns[0]?.text).toBe("Hello back");
     expect(fifth.turns[0]?.status).toBe("completed");
   });
+
+  it("Finding 7: steering notSent keeps the running turn open, restores steer text, and accepts later text", () => {
+    const [t1, steerRef] = [makeTurn("t1", "s1"), makeTurn("t1", "s2")];
+    const turnEv = (seq: number, turn: TurnRef, update: unknown) =>
+      makeEvent(WIN_SCOPE, seq, { kind: "turn", turn, update });
+    const submit = (
+      s: ReturnType<typeof createLiveChatStore>,
+      turn: TurnRef,
+      mode: "send" | "steer",
+      text: string,
+      attachments: readonly AttachmentId[],
+    ) =>
+      reduceLiveChatStore(s, {
+        type: "begin_submit",
+        scope: WIN_SCOPE,
+        turn,
+        mode,
+        text,
+        attachments,
+        clearDraft: true,
+      });
+    let store = applyEvents(createLiveChatStore(), WIN_SCOPE, [makeReady(WIN_SCOPE, 1, FULL_CAPS)]);
+    store = submit(store, t1, "send", "Original prompt", []);
+    store = applyEvents(store, WIN_SCOPE, [
+      turnEv(2, t1, { kind: "delivery", state: "acknowledged" }),
+    ]);
+    store = submit(store, steerRef, "steer", "Steer text", [asAttachment("doc-1")]);
+    store = applyEvents(store, WIN_SCOPE, [
+      turnEv(3, steerRef, { kind: "delivery", state: "notSent" }),
+    ]);
+    const st = selectLiveSessionState(store, WIN_SCOPE);
+    expect(st.turns[0]).toMatchObject({
+      sealed: false,
+      status: "streaming",
+      delivery: "acknowledged",
+    });
+    expect(st.activeTurn).toEqual(t1);
+    expect(st.notice).toMatchObject({
+      kind: "known_failure",
+      messageText: "Steer text",
+      attachments: ["doc-1"],
+    });
+    expect(selectConversationDraft(store, WIN_SCOPE).draft).toBe("Steer text");
+    store = applyEvents(store, WIN_SCOPE, [
+      turnEv(4, t1, { kind: "text", delta: "Still streaming" }),
+      turnEv(5, t1, { kind: "completed", reason: "endTurn" }),
+    ]);
+    expect(selectLiveSessionState(store, WIN_SCOPE).rejectedEventCount).toBe(0);
+    expect(selectLiveSessionState(store, WIN_SCOPE).turns[0]).toMatchObject({
+      text: "Still streaming",
+      status: "completed",
+    });
+  });
 });

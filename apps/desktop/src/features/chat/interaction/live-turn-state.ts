@@ -1,5 +1,6 @@
 import type {
   AttachmentId,
+  CommandFrame,
   ModelOption,
   PermissionDecision,
   SendMode,
@@ -38,6 +39,8 @@ export function createEmptyTurn(
   return {
     turn,
     latestSubmissionId: turn.submissionId,
+    submissions: [{ submissionId: turn.submissionId, mode, text: prompt, attachments }],
+    resolvedSubmissionIds: [],
     prompt,
     attachments,
     mode,
@@ -72,6 +75,7 @@ export function createEmptyLiveSession(
     seenTurnIds: [],
     seenSubmissionIds: [],
     resyncRequired: false,
+    canResync: false,
     turns: [],
     activeTurn: null,
     pending: null,
@@ -202,76 +206,79 @@ export function rejectLiveEvent(state: LiveSessionState, reason: string): FoldOu
   };
 }
 
-export function applyDeliveryUpdate(
-  inputState: LiveSessionState,
-  turn: LiveTurnState,
-  turnRef: TurnRef,
-  delivery: Extract<TurnUpdate, { kind: "delivery" }>["state"],
-  isHistorical: boolean,
-): FoldOutcome {
-  const matchesActive = inputState.activeTurn?.turnId === turnRef.turnId;
-  let state = inputState;
-  if (delivery === "queued") {
-    const status = turn.status === "submitting" ? "queued" : turn.status;
-    state = {
-      ...state,
-      queuedFollowUps: state.queuedFollowUps.map((i) =>
-        i.turn?.turnId === turnRef.turnId ? { ...i, status: "queued" } : i,
-      ),
-    };
-    return { state: { ...state, turns: replaceTurn(state.turns, { ...turn, delivery, status }) } };
+export function recordSnapshotSubmit(
+  state: LiveSessionState,
+  cmd: Extract<CommandFrame["command"], { kind: "submit" }>,
+): LiveSessionState {
+  const existing = state.turns.find((t) => t.turn.turnId === cmd.turn.turnId);
+  if (!existing) {
+    const created = createEmptyTurn(cmd.turn, cmd.mode, cmd.text, cmd.attachments, "submitting");
+    return { ...state, turns: [...state.turns, created] };
   }
-  if (delivery === "acknowledged") {
-    const status =
-      turn.status === "submitting" || turn.status === "queued" ? "streaming" : turn.status;
-    state = removeQueueMatch(state, turnRef.turnId);
-    return { state: { ...state, turns: replaceTurn(state.turns, { ...turn, delivery, status }) } };
-  }
-  if (delivery === "notSent") {
-    if (matchesActive) state = { ...state, activeTurn: null, stopPending: false };
-    if (!isHistorical) {
-      state = pauseQueuedItems(
-        {
-          ...state,
-          notice: {
-            kind: "known_failure",
-            failedTurnId: turnRef.turnId,
-            messageText: turn.prompt,
-            attachments: turn.attachments,
-            reason: "The host reported the message was not sent.",
-            error: null,
-            retryCount: 0,
-          },
-        },
-        "Queue paused because a message was not sent.",
-      );
-    }
-    const next: LiveTurnState = { ...turn, delivery, status: "failed", sealed: true };
-    return {
-      state: { ...state, turns: replaceTurn(state.turns, next) },
-      restoredDraft: isHistorical ? undefined : turn.prompt,
-    };
-  }
-  const next: LiveTurnState = { ...turn, delivery, status: "uncertain_delivery", sealed: true };
-  if (matchesActive) state = { ...state, activeTurn: null, stopPending: false };
-  state = closePendingAsReceipt(
-    { ...state, turns: replaceTurn(state.turns, next) },
-    "interrupted",
-    turnRef.turnId,
-  );
-  if (!isHistorical) {
-    state = pauseQueuedItems(
-      {
-        ...state,
-        notice: {
-          kind: "uncertain_delivery",
-          uncertainTurnId: turnRef.turnId,
-          messageText: turn.prompt,
-          reason: UNCONFIRMED_REASON,
-        },
-      },
-      "Queue paused because delivery outcome is uncertain.",
+  const { submissionId } = cmd.turn;
+  const sub = { submissionId, mode: cmd.mode, text: cmd.text, attachments: cmd.attachments };
+  const hasSub = existing.submissions.some((s) => s.submissionId === submissionId);
+  const submissions = hasSub ? existing.submissions : [...existing.submissions, sub];
+  const updated =
+    existing.prompt === "" && cmd.mode === "send"
+      ? { ...existing, prompt: cmd.text, attachments: cmd.attachments, submissions }
+      : cmd.mode === "steer"
+        ? { ...existing, latestSubmissionId: submissionId, submissions }
+        : null;
+  return updated ? { ...state, turns: replaceTurn(state.turns, updated) } : state;
+}
+
+export function transferUnsentFollowUps(
+  prevState: LiveSessionState | undefined,
+  target: LiveSessionState,
+): { readonly prev: LiveSessionState | undefined; readonly next: LiveSessionState } {
+  const unsent = prevState?.queuedFollowUps.filter((item) => item.turn === null) ?? [];
+  if (!prevState || unsent.length === 0) return { prev: prevState, next: target };
+  const existingIds = new Set(target.queuedFollowUps.map((item) => item.id));
+  const transferred = unsent
+    .filter((item) => !existingIds.has(item.id))
+    .map((item) => ({ ...item, status: "paused" as const, error: null }));
+  const prev: LiveSessionState = {
+    ...prevState,
+    queuedFollowUps: prevState.queuedFollowUps.filter((item) => item.turn !== null),
+  };
+  if (transferred.length === 0) return { prev, next: target };
+  const queuePauseReason =
+    target.queuePauseReason ??
+    prevState.queuePauseReason ??
+    "Queue paused after reconnecting to a new attempt.";
+  return {
+    prev,
+    next: {
+      ...target,
+      queuedFollowUps: [...target.queuedFollowUps, ...transferred],
+      queuePaused: true,
+      queuePauseReason,
+    },
+  };
+}
+
+export function carryOverUnsentFollowUps(
+  existingState: LiveSessionState | undefined,
+  folded: LiveSessionState,
+): LiveSessionState {
+  const unsent = existingState?.queuedFollowUps.filter((item) => item.turn === null) ?? [];
+  if (unsent.length === 0) return folded;
+  const existingIds = new Set(folded.queuedFollowUps.map((item) => item.id));
+  const shouldPause =
+    existingState?.queuePaused === true || folded.notice.kind === "uncertain_delivery";
+  const carried = unsent
+    .filter((item) => !existingIds.has(item.id))
+    .map((item) =>
+      shouldPause && item.status === "waiting" ? { ...item, status: "paused" as const } : item,
     );
-  }
-  return { state };
+  const queuePauseReason = shouldPause
+    ? (existingState?.queuePauseReason ?? folded.queuePauseReason ?? UNCONFIRMED_REASON)
+    : folded.queuePauseReason;
+  return {
+    ...folded,
+    queuedFollowUps: [...folded.queuedFollowUps, ...carried],
+    queuePaused: shouldPause || folded.queuePaused,
+    queuePauseReason,
+  };
 }

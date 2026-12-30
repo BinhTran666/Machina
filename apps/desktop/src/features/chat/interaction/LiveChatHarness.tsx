@@ -146,6 +146,7 @@ function LiveChatHarnessInner({
       },
       stopPending: state.stopPending,
       notice: state.notice,
+      canResync: state.canResync,
       onResync: () => void controller.resyncSession(activeScope),
       hostLabel: formatHostLabel(activeScope.host),
       providerLabel: activeScope.providerId,

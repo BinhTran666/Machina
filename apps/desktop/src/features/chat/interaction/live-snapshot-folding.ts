@@ -12,13 +12,14 @@ import type {
 import { applyTurnUpdate } from "./live-turn-folding";
 import {
   appendReceipt,
+  carryOverUnsentFollowUps,
   closePendingAsReceipt,
   createEmptyLiveSession,
-  createEmptyTurn,
   type FoldOutcome,
   type HistoricalRequest,
   pauseQueuedItems,
   receiptFromRequest,
+  recordSnapshotSubmit,
   recordTurnIdentities,
   rejectLiveEvent,
   replaceTurn,
@@ -102,6 +103,7 @@ export function applyLiveEventFrame(state: LiveSessionState, frame: EventFrame):
         ...stale,
         connectionStatus: "stale",
         resyncRequired: true,
+        canResync: true,
         sessionError: "stale",
         notice: { kind: "stale", reason: formatSessionError("stale"), canResync: true },
         rejectedEventCount: stale.rejectedEventCount + 1,
@@ -117,6 +119,7 @@ export function applyLiveEventFrame(state: LiveSessionState, frame: EventFrame):
           ...advanced,
           connectionStatus: "ready",
           resyncRequired: false,
+          canResync: false,
           sessionError: null,
           capabilities: frame.event.capabilities,
           model: frame.event.model,
@@ -142,6 +145,7 @@ export function applyLiveEventFrame(state: LiveSessionState, frame: EventFrame):
             sessionError: frame.event.error,
             connectionStatus: isStale ? "stale" : closed.connectionStatus,
             resyncRequired: isStale ? true : closed.resyncRequired,
+            canResync: isStale ? true : closed.canResync,
             notice: isStale
               ? { kind: "stale", reason, canResync: true }
               : { kind: "session_failed", error: frame.event.error, reason },
@@ -181,7 +185,7 @@ export function foldSessionSnapshot(
   const seenEvents = new Set<string>();
   const openRequests = new Map<string, HistoricalRequest>();
   const inputAnswers = new Map<string, string>();
-  const consumedDraftByTurn = new Map<string, string>();
+  const consumedDraftBySubmission = new Map<string, string>();
   let snapshotDraft: string | null = snapshot.draft ?? null;
 
   for (const record of snapshot.records) {
@@ -198,28 +202,10 @@ export function foldSessionSnapshot(
       } else if (cmd.kind === "submit") {
         state = recordTurnIdentities(state, cmd.turn);
         if (snapshotDraft !== null && snapshotDraft === cmd.text) {
-          consumedDraftByTurn.set(cmd.turn.turnId, cmd.text);
+          consumedDraftBySubmission.set(cmd.turn.submissionId, cmd.text);
           snapshotDraft = "";
         }
-        const existing = state.turns.find((t) => t.turn.turnId === cmd.turn.turnId);
-        if (!existing) {
-          state = {
-            ...state,
-            turns: [
-              ...state.turns,
-              createEmptyTurn(cmd.turn, cmd.mode, cmd.text, cmd.attachments, "submitting"),
-            ],
-          };
-        } else if (existing.prompt === "" && cmd.mode === "send") {
-          state = {
-            ...state,
-            turns: replaceTurn(state.turns, {
-              ...existing,
-              prompt: cmd.text,
-              attachments: cmd.attachments,
-            }),
-          };
-        }
+        state = recordSnapshotSubmit(state, cmd);
       }
       continue;
     }
@@ -238,7 +224,7 @@ export function foldSessionSnapshot(
       } else if (ev.update.kind === "permissionResolved" || ev.update.kind === "inputResolved") {
         openRequests.delete(`${ev.turn.turnId}\0${ev.update.requestId}`);
       } else if (ev.update.kind === "delivery" && ev.update.state === "notSent") {
-        const consumed = consumedDraftByTurn.get(ev.turn.turnId);
+        const consumed = consumedDraftBySubmission.get(ev.turn.submissionId);
         if (snapshotDraft === "" && consumed !== undefined) {
           snapshotDraft = consumed;
         }
@@ -263,7 +249,7 @@ export function foldSessionSnapshot(
         ...turn,
         delivery: "unconfirmed",
         status: "uncertain_delivery",
-        sealed: true,
+        sealed: !sameAttempt,
       };
       state = {
         ...state,
@@ -277,17 +263,19 @@ export function foldSessionSnapshot(
       };
     }
   }
+  const finalState: LiveSessionState = {
+    ...state,
+    connectionStatus: sameAttempt ? "ready" : "connecting",
+    lastEventSequence: sameAttempt ? snapshot.resumeAfter : 0,
+    journalOffset: snapshot.journalOffset ?? snapshot.records.length,
+    resyncRequired: false,
+    canResync: false,
+    pending: null,
+    activeTurn: null,
+    stopPending: false,
+  };
   return {
-    state: {
-      ...state,
-      connectionStatus: sameAttempt ? "ready" : "connecting",
-      lastEventSequence: sameAttempt ? snapshot.resumeAfter : 0,
-      journalOffset: snapshot.journalOffset ?? snapshot.records.length,
-      resyncRequired: false,
-      pending: null,
-      activeTurn: null,
-      stopPending: false,
-    },
+    state: carryOverUnsentFollowUps(existingState, finalState),
     snapshotDraft,
     rejected: false,
   };

@@ -7,6 +7,10 @@ import {
 import type { LiveSessionState, LiveTurnState } from "./live-session-types";
 import {
   applyDeliveryUpdate,
+  clearUncertainNoticeForTurn,
+  reconcileLiveTurnActivity,
+} from "./live-turn-delivery";
+import {
   closePendingAsReceipt,
   createEmptyTurn,
   decisionStatus,
@@ -54,7 +58,14 @@ function applyTerminalTurnUpdate(
       ? "uncertain_delivery"
       : "failed";
   const nextTurn: LiveTurnState = isCompleted
-    ? { ...turn, status, stopReason: update.reason, sealed: true }
+    ? {
+        ...turn,
+        status,
+        stopReason: update.reason,
+        delivery: turn.delivery === "unconfirmed" ? "acknowledged" : turn.delivery,
+        error: null,
+        sealed: true,
+      }
     : { ...turn, status, error: update.error, sealed: true };
   const closeStatus = isCompleted
     ? update.reason === "cancelled"
@@ -69,6 +80,7 @@ function applyTerminalTurnUpdate(
     turnRef.turnId,
   );
   state = removeQueueMatch(state, turnRef.turnId);
+  if (isCompleted) state = clearUncertainNoticeForTurn(state, turnRef.turnId);
   if (matchesActive) state = { ...state, activeTurn: null, stopPending: false };
   if (isHistorical) return { state };
   if (isCompleted && update.reason === "cancelled") {
@@ -127,11 +139,27 @@ export function applyTurnUpdate(
   }
   let state = recordTurnIdentities(inputState, turnRef);
   const base = existing ?? createEmptyTurn(turnRef, "send", "", [], "streaming");
+  const resolvedSubmissionIds = base.resolvedSubmissionIds.includes(turnRef.submissionId)
+    ? base.resolvedSubmissionIds
+    : [...base.resolvedSubmissionIds, turnRef.submissionId];
   let turn: LiveTurnState = {
     ...base,
     latestSubmissionId: turnRef.submissionId,
+    resolvedSubmissionIds,
     updates: [...base.updates, update],
   };
+
+  if (
+    update.kind !== "delivery" &&
+    update.kind !== "completed" &&
+    update.kind !== "failed" &&
+    update.kind !== "permissionRequested" &&
+    update.kind !== "inputRequested"
+  ) {
+    const rec = reconcileLiveTurnActivity(state, turn, turnRef, options.isHistorical);
+    state = rec.state;
+    turn = rec.turn;
+  }
 
   switch (update.kind) {
     case "delivery":
@@ -141,7 +169,9 @@ export function applyTurnUpdate(
       return applyTerminalTurnUpdate(state, turn, turnRef, update, options.isHistorical);
     case "text": {
       const streaming =
-        turn.status === "submitting" || turn.status === "queued" ? "streaming" : turn.status;
+        options.isHistorical && (turn.status === "submitting" || turn.status === "queued")
+          ? "streaming"
+          : turn.status;
       turn = { ...turn, text: `${turn.text}${update.delta}`, status: streaming };
       break;
     }
@@ -202,23 +232,22 @@ export function applyTurnUpdate(
         update.kind === "permissionRequested"
           ? state.capabilities.permissions
           : state.capabilities.input;
-      turn = {
-        ...turn,
-        status:
-          update.kind === "permissionRequested" ? "waiting_for_permission" : "waiting_for_input",
-      };
+      const waitStatus =
+        update.kind === "permissionRequested" ? "waiting_for_permission" : "waiting_for_input";
       if (!options.isHistorical) {
         if (!allowed) {
           return rejectLiveEvent(state, "Request ignored because capability is disabled.");
         }
+        const rec = reconcileLiveTurnActivity(state, turn, turnRef, false, waitStatus);
         state = closePendingAsReceipt(
-          { ...state, turns: replaceTurn(state.turns, turn) },
+          { ...rec.state, turns: replaceTurn(rec.state.turns, rec.turn) },
           "superseded",
         );
         return {
           state: { ...state, pending: { turn: turnRef, request: update, submitting: false } },
         };
       }
+      turn = { ...turn, status: waitStatus };
       break;
     }
     case "permissionResolved": {
