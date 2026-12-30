@@ -976,3 +976,196 @@ async fn runtime_probe_rejects_foreign_host_without_spawning() -> TestResult {
     assert!(matches!(res, Err(Failure::WrongHost)));
     Ok(())
 }
+
+fn profile_by_tool_probe() -> ScriptedProbe {
+    ScriptedProbe {
+        handler: Arc::new(|req| {
+            let cli_tag = req.tools.cli.to_string_lossy();
+            let model_name = match cli_tag.as_ref() {
+                "probe-a" => "model-a",
+                "probe-b" => "model-b",
+                _ => return Err(Failure::Unsupported),
+            };
+            Ok(ready_observation(
+                "claude-agent-acp",
+                Account::SignedIn,
+                AdapterAuthState::Verified,
+                vec![model_opt(model_name, &["low"])?],
+            ))
+        }),
+    }
+}
+
+fn claude_profile_spec(
+    host: &ExecutionHost,
+    identity: &str,
+    label: &str,
+    tool_tag: &str,
+) -> TestResult<ProfileSpec> {
+    let tools = Tools {
+        cli: std::path::PathBuf::from(tool_tag),
+        adapter: None,
+        adapter_script: None,
+    };
+    Ok(ProfileSpec::new(
+        host.clone(),
+        provider("claude")?,
+        ProfileKind::NamedProfile,
+        identity,
+    )?
+    .with_label(label)
+    .with_tools(tools)
+    .with_policy(full_policy()))
+}
+
+fn select_claude(
+    q: &CatalogQuery,
+    profile_id: ProfileId,
+    chosen_model: &str,
+) -> TestResult<LaunchSelection> {
+    Ok(LaunchSelection {
+        query: q.clone(),
+        provider_id: provider("claude")?,
+        profile_id,
+        model: Some(ModelSelection {
+            model_id: model_id(chosen_model)?,
+            effort: None,
+        }),
+    })
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn profile_handle_never_aliases_b_when_registry_recreated_in_reverse_order() -> TestResult {
+    let host = ExecutionHost::Windows {};
+    let wt = worktree("Oak/a")?;
+    let claude = provider("claude")?;
+
+    // Catalog 1: register A then B.
+    let c1 = HostAgentCatalog::new(profile_by_tool_probe(), Duration::from_secs(5));
+    let spec_a = claude_profile_spec(&host, "SENTINEL_HOME_A", "Alpha", "probe-a")?;
+    let spec_b = claude_profile_spec(&host, "SENTINEL_HOME_B", "Beta", "probe-b")?;
+    assert!(!format!("{spec_a:?}").contains("SENTINEL_HOME_A"));
+    assert!(!format!("{spec_b:?}").contains("SENTINEL_HOME_B"));
+    let id_a = c1.register_profile(spec_a)?;
+    let id_b = c1.register_profile(spec_b)?;
+    assert_ne!(id_a, id_b);
+
+    let q1 = query(host.clone(), wt.clone(), attempt("r-1")?);
+    let r1 = c1.discover(q1).await?;
+    let r1_json = serde_json::to_string(&r1).map_err(|_| "serialize reply failed")?;
+    assert!(!r1_json.contains("SENTINEL_HOME_A"));
+    assert!(!r1_json.contains("SENTINEL_HOME_B"));
+    let existing_a = domain::Conversation {
+        host: (&host).into(),
+        worktree: wt.0.clone(),
+        provider: claude.0.clone(),
+        profile: domain::ProfileId(id_a.0),
+        session: domain::SessionId::new("main").map_err(|_| "invalid session")?,
+    };
+
+    // Catalog 2: recreate fresh and register B then A (reverse order).
+    let c2 = HostAgentCatalog::new(profile_by_tool_probe(), Duration::from_secs(5));
+    let id_b_2 = c2.register_profile(claude_profile_spec(
+        &host,
+        "SENTINEL_HOME_B",
+        "Beta",
+        "probe-b",
+    )?)?;
+    let id_a_2 = c2.register_profile(claude_profile_spec(
+        &host,
+        "SENTINEL_HOME_A",
+        "Alpha",
+        "probe-a",
+    )?)?;
+    assert_eq!(id_a_2, id_a, "prior A handle must stay bound to A");
+    assert_eq!(id_b_2, id_b, "prior B handle must stay bound to B");
+
+    let q2 = query(host, wt, attempt("r-2")?);
+    let _r2 = c2.discover(q2.clone()).await?;
+    let a_on_a = select_claude(&q2, id_a, "model-a")?;
+    let launch_new = c2.validate_selection(&a_on_a, None)?;
+    assert!(!format!("{launch_new:?}").contains("SENTINEL_HOME_A"));
+    let _launch_existing = c2.validate_selection(&a_on_a, Some(&existing_a))?;
+    let a_on_b_model = select_claude(&q2, id_a, "model-b")?;
+    assert_eq!(
+        c2.validate_selection(&a_on_b_model, None),
+        Err(SessionError::Unsupported)
+    );
+    assert_eq!(
+        c2.validate_selection(&a_on_b_model, Some(&existing_a)),
+        Err(SessionError::Unsupported)
+    );
+    assert_eq!(
+        c2.validate_selection(&select_claude(&q2, id_b_2, "model-b")?, Some(&existing_a)),
+        Err(SessionError::Conflict)
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn profile_handle_never_aliases_b_when_registry_recreated_with_only_b() -> TestResult {
+    let host = ExecutionHost::Windows {};
+    let wt = worktree("Oak/a")?;
+    let claude = provider("claude")?;
+
+    // Catalog 1: register A then B.
+    let c1 = HostAgentCatalog::new(profile_by_tool_probe(), Duration::from_secs(5));
+    let id_a = c1.register_profile(claude_profile_spec(
+        &host,
+        "SENTINEL_HOME_A",
+        "Alpha",
+        "probe-a",
+    )?)?;
+    let id_b = c1.register_profile(claude_profile_spec(
+        &host,
+        "SENTINEL_HOME_B",
+        "Beta",
+        "probe-b",
+    )?)?;
+    let existing_a = domain::Conversation {
+        host: (&host).into(),
+        worktree: wt.0.clone(),
+        provider: claude.0.clone(),
+        profile: domain::ProfileId(id_a.0),
+        session: domain::SessionId::new("main").map_err(|_| "invalid session")?,
+    };
+
+    // Catalog 3: recreate fresh and register only B.
+    let c3 = HostAgentCatalog::new(profile_by_tool_probe(), Duration::from_secs(5));
+    let id_b_3 = c3.register_profile(claude_profile_spec(
+        &host,
+        "SENTINEL_HOME_B",
+        "Beta",
+        "probe-b",
+    )?)?;
+    assert_eq!(id_b_3, id_b, "B must keep its own handle without taking A");
+    assert_ne!(id_b_3, id_a, "prior A handle must never collide with B");
+
+    let q3 = query(host, wt, attempt("r-3")?);
+    let _r3 = c3.discover(q3.clone()).await?;
+    let stale_a_with_b_model = select_claude(&q3, id_a, "model-b")?;
+    assert_eq!(
+        c3.validate_selection(&stale_a_with_b_model, None),
+        Err(SessionError::Stale)
+    );
+    assert_eq!(
+        c3.validate_selection(&stale_a_with_b_model, Some(&existing_a)),
+        Err(SessionError::Stale)
+    );
+    let stale_a_with_a_model = select_claude(&q3, id_a, "model-a")?;
+    assert_eq!(
+        c3.validate_selection(&stale_a_with_a_model, None),
+        Err(SessionError::Stale)
+    );
+    assert_eq!(
+        c3.validate_selection(&stale_a_with_a_model, Some(&existing_a)),
+        Err(SessionError::Stale)
+    );
+    let b_selection = select_claude(&q3, id_b_3, "model-b")?;
+    assert_eq!(
+        c3.validate_selection(&b_selection, Some(&existing_a)),
+        Err(SessionError::Conflict)
+    );
+    let _b_new_launch = c3.validate_selection(&b_selection, None)?;
+    Ok(())
+}

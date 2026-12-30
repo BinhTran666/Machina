@@ -201,23 +201,14 @@ type IdentityKey = (domain::ExecutionHost, domain::ProviderId, String);
 type EntryKey = (domain::ExecutionHost, domain::ProviderId, NonZeroU32);
 type HostProviderKey = (domain::ExecutionHost, domain::ProviderId);
 
-/// Host-local profile handle allocator that never reuses a handle across identities.
+/// Host-local profile handle allocator that derives order-independent handles
+/// and never reuses or aliases a handle across distinct identities.
+#[derive(Default)]
 pub struct ProfileRegistry {
-    next_id: u32,
     handles: HashMap<IdentityKey, ProfileId>,
+    id_owners: HashMap<EntryKey, (ProfileKind, String)>,
     entries: HashMap<EntryKey, RegisteredProfile>,
     insertion_order: Vec<EntryKey>,
-}
-
-impl Default for ProfileRegistry {
-    fn default() -> Self {
-        Self {
-            next_id: 1,
-            handles: HashMap::new(),
-            entries: HashMap::new(),
-            insertion_order: Vec::new(),
-        }
-    }
 }
 
 impl ProfileRegistry {
@@ -226,7 +217,8 @@ impl ProfileRegistry {
     /// # Errors
     /// Returns [`SessionError::Invalid`] if the profile kind contradicts the provider's
     /// isolation model, or [`SessionError::Conflict`] if a second active `SharedHostLogin`
-    /// is registered for the same host/provider or if handle allocation overflows.
+    /// is registered for the same host/provider or if the derived handle collides with
+    /// another active or retired identity.
     pub fn register(&mut self, spec: ProfileSpec) -> Result<ProfileId, SessionError> {
         if let Some(expected) = expected_profile_kind(&spec.provider_id)
             && spec.kind != expected
@@ -254,19 +246,25 @@ impl ProfileRegistry {
             }
         }
 
-        let profile_id = match existing_id {
-            Some(id) => id,
-            None => {
-                let raw = NonZeroU32::new(self.next_id).ok_or(SessionError::Conflict)?;
-                self.next_id = self.next_id.checked_add(1).ok_or(SessionError::Conflict)?;
-                let allocated = ProfileId(raw);
-                self.handles.insert(identity_key, allocated);
-                allocated
-            }
-        };
+        let profile_id = existing_id.unwrap_or_else(|| {
+            super::handle_hash::derive_profile_id(
+                &domain_host,
+                &spec.provider_id.0,
+                spec.kind,
+                &spec.host_identity,
+            )
+        });
+        let entry_key: EntryKey = (domain_host, spec.provider_id.0.clone(), profile_id.0);
+        if let Some((owner_kind, owner_identity)) = self.id_owners.get(&entry_key)
+            && (*owner_kind != spec.kind || owner_identity != &spec.host_identity)
+        {
+            return Err(SessionError::Conflict);
+        }
+        self.handles.insert(identity_key, profile_id);
+        self.id_owners
+            .insert(entry_key.clone(), (spec.kind, spec.host_identity));
 
         let label = sanitize_profile_label(&spec.requested_label, profile_id, spec.is_default);
-        let entry_key: EntryKey = (domain_host, spec.provider_id.0.clone(), profile_id.0);
         let registered = RegisteredProfile {
             id: profile_id,
             host: spec.host,
@@ -322,5 +320,37 @@ impl ProfileRegistry {
     #[must_use]
     pub fn host_provider_key(host: &ExecutionHost, provider_id: &ProviderId) -> HostProviderKey {
         (host.into(), provider_id.0.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn register_rejects_handle_collision_with_active_or_retired_owner() -> Result<(), SessionError>
+    {
+        let mut registry = ProfileRegistry::default();
+        let host = ExecutionHost::Windows {};
+        let provider =
+            ProviderId(domain::ProviderId::new("claude").map_err(|_| SessionError::Invalid)?);
+        let domain_host: domain::ExecutionHost = (&host).into();
+        let target_id = super::super::handle_hash::derive_profile_id(
+            &domain_host,
+            &provider.0,
+            ProfileKind::NamedProfile,
+            "new-identity",
+        );
+        let entry_key: EntryKey = (domain_host, provider.0.clone(), target_id.0);
+
+        // Simulate a retired or pre-existing owner that already claimed this handle.
+        registry.id_owners.insert(
+            entry_key,
+            (ProfileKind::NamedProfile, "retired-owner".to_owned()),
+        );
+
+        let spec = ProfileSpec::new(host, provider, ProfileKind::NamedProfile, "new-identity")?;
+        assert_eq!(registry.register(spec), Err(SessionError::Conflict));
+        Ok(())
     }
 }
