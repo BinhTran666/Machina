@@ -6,10 +6,10 @@ use machina_domain::session::SessionScope as Owner;
 use machina_domain::session::SubmissionId as DomainSubmissionId;
 use machina_ipc_protocol::{
     AccountState, AttachmentId, Availability, Capabilities, CatalogEntry, EventFrame,
-    ModelSelection, RequestId, SessionError, SessionScope, StopReason, TurnRef,
+    ModelSelection, RequestId, SessionError, SessionEvent, SessionScope, StopReason, TurnRef,
 };
 use std::{
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     time::Duration,
 };
 
@@ -175,20 +175,34 @@ pub(super) struct PendingRequest {
 #[derive(Clone)]
 pub(super) struct TurnTracker {
     pub(super) turn: TurnRef,
-    pub(super) seen_submissions: HashSet<DomainSubmissionId>,
+    pub(super) dispatch_scope: SessionScope,
+    pub(super) seen_submissions: HashMap<DomainSubmissionId, SessionScope>,
+    pub(super) expired_requests: HashSet<String>,
     pub(super) pending: Option<PendingRequest>,
     pub(super) unsettled: Option<PendingRequest>,
 }
 
 impl TurnTracker {
-    pub(super) fn new(turn: TurnRef) -> Self {
-        let mut seen_submissions = HashSet::new();
-        seen_submissions.insert(turn.submission_id.0.clone());
+    pub(super) fn new(turn: TurnRef, dispatch_scope: SessionScope) -> Self {
+        let mut seen_submissions = HashMap::new();
+        seen_submissions.insert(turn.submission_id.0.clone(), dispatch_scope.clone());
         Self {
             turn,
+            dispatch_scope,
             seen_submissions,
+            expired_requests: HashSet::new(),
             pending: None,
             unsettled: None,
+        }
+    }
+
+    pub(super) fn expected_origin_for(&self, turn: &TurnRef) -> Option<&SessionScope> {
+        if self.turn == *turn {
+            Some(&self.dispatch_scope)
+        } else if self.turn.turn_id == turn.turn_id {
+            self.seen_submissions.get(&turn.submission_id.0)
+        } else {
+            None
         }
     }
 }
@@ -196,6 +210,7 @@ impl TurnTracker {
 #[derive(Clone)]
 pub(super) struct CancellingTracker {
     pub(super) tracker: TurnTracker,
+    pub(super) stop_scope: SessionScope,
     pub(super) deadline: Duration,
 }
 
@@ -300,6 +315,7 @@ impl EventStreamBuffer {
 pub(super) struct ConversationState {
     pub(super) writer_owner: Owner,
     pub(super) scope: SessionScope,
+    pub(super) driver_scope: SessionScope,
     pub(super) catalog_entry: CatalogEntry,
     pub(super) effective_capabilities: Capabilities,
     pub(super) lifecycle: SessionLifecycle,
@@ -328,6 +344,7 @@ impl ConversationState {
     ) -> Self {
         Self {
             writer_owner,
+            driver_scope: scope.clone(),
             scope,
             catalog_entry,
             effective_capabilities,
@@ -376,6 +393,37 @@ impl ConversationState {
             self.lifecycle,
             SessionLifecycle::Starting | SessionLifecycle::Resuming | SessionLifecycle::Ready
         )
+    }
+
+    pub(super) fn accepts_driver_origin(
+        &self,
+        origin: &SessionScope,
+        event: &SessionEvent,
+    ) -> bool {
+        match event {
+            SessionEvent::Ready { .. } => origin == &self.driver_scope,
+            SessionEvent::Error { .. } => {
+                origin == &self.driver_scope
+                    || origin == &self.scope
+                    || self
+                        .turn
+                        .tracker()
+                        .is_some_and(|tracker| &tracker.dispatch_scope == origin)
+            }
+            SessionEvent::Turn { turn, .. } => {
+                let Some(tracker) = self.turn.tracker() else {
+                    return false;
+                };
+                let Some(expected) = tracker.expected_origin_for(turn) else {
+                    return false;
+                };
+                origin == expected
+                    || matches!(
+                        &self.turn,
+                        ActiveTurnSlot::Cancelling(cancelling) if &cancelling.stop_scope == origin
+                    )
+            }
+        }
     }
 
     pub(super) fn admission(&self) -> Admission<'_> {

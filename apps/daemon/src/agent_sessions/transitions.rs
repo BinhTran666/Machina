@@ -243,7 +243,7 @@ pub const STATE_TRANSITION_TABLE: &[StateTransition] = &[
         trigger: "reattach_desktop(new_scope)",
         guard: "Fresh attemptId on same conversation",
         to_state: "Same lifecycle(Attached)",
-        side_effects: "Supersede scope, clear unsettled, keep turn/lease; zero driver calls",
+        side_effects: "Rotate lease, expire pending/unsettled into expired_requests, keep retained turn/driver origin; zero driver calls",
     },
     StateTransition {
         id: "T30",
@@ -257,7 +257,7 @@ pub const STATE_TRANSITION_TABLE: &[StateTransition] = &[
         id: "T31",
         from_state: "Any",
         trigger: "Late or foreign driver event",
-        guard: "origin does not match any active session scope",
+        guard: "origin mismatches retained driver/turn/stop scope or request expired",
         to_state: "Unchanged",
         side_effects: "Drop event without journaling or mutating state",
     },

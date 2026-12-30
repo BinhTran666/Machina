@@ -38,9 +38,9 @@
 //! | T26 | Ready/Recovered | SaveDraft | Exact current scope | Unchanged lifecycle | Append Intent(SaveDraft), update draft; 0 driver calls |
 //! | T27 | Any | discover | Host/worktree match, reply.query == query | Unchanged active sessions | Update cache for future sessions; keep active profile pinned |
 //! | T28 | Starting/Resuming/Ready | disconnect_desktop | Host alive | Same lifecycle (Detached) | Move pending to unsettled; keep turn and writer lease |
-//! | T29 | Starting/Resuming/Ready | reattach_desktop(new_scope) | Fresh attemptId on same conversation | Same lifecycle (Attached) | Reject old scope, clear unsettled, keep turn/lease; 0 driver |
+//! | T29 | Starting/Resuming/Ready | reattach_desktop(new_scope) | Fresh attemptId on same conversation | Same lifecycle (Attached) | Rotate lease, expire pending/unsettled into expired_requests, keep retained driver/turn origin; 0 driver |
 //! | T30 | Starting/Resuming/Ready | disconnect_host / disconnect_session | Execution host lost | Disconnected (Paused) | Expire pending, unacked->Unconfirmed, acked->Interrupted, release |
-//! | T31 | Any | Late/foreign driver event | origin != current session scope | Unchanged | Drop without journaling or mutating state |
+//! | T31 | Any | Late/foreign driver event | origin mismatches retained driver/turn/stop scope or request expired | Unchanged | Drop without journaling or mutating state |
 //! | T32 | Any | next(after) duplicate/gap/overflow | after != delivered_cursor or evicted | Unchanged | Return Stale (dup) or Interrupted (gap/overflow) |
 
 mod clock;

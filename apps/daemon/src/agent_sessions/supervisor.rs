@@ -310,9 +310,15 @@ where
                 let mut expired = Vec::new();
                 if let Some(tracker) = session.turn.tracker_mut() {
                     if let Some(req) = tracker.pending.take() {
+                        tracker
+                            .expired_requests
+                            .insert(req.request_id.0.as_str().to_owned());
                         expired.push(req.request_id);
                     }
                     if let Some(req) = tracker.unsettled.take() {
+                        tracker
+                            .expired_requests
+                            .insert(req.request_id.0.as_str().to_owned());
                         expired.push(req.request_id);
                     }
                 }
@@ -1207,7 +1213,9 @@ where
             if !matches!(session.turn, ActiveTurnSlot::Idle) {
                 return Err(SessionError::Conflict);
             }
-            session.turn = ActiveTurnSlot::PersistingIntent(TurnTracker::new(turn.clone()));
+            let dispatch_scope = admitted.frame().scope.clone();
+            session.turn =
+                ActiveTurnSlot::PersistingIntent(TurnTracker::new(turn.clone(), dispatch_scope));
             session.record_submission(&turn, SubmissionState::NotSent);
             (session.writer_owner.clone(), admitted)
         };
@@ -1243,7 +1251,8 @@ where
             {
                 return Err(SessionError::Interrupted);
             }
-            session.turn = ActiveTurnSlot::Dispatching(TurnTracker::new(turn.clone()));
+            session.turn =
+                ActiveTurnSlot::Dispatching(TurnTracker::new(turn.clone(), scope.clone()));
             session.record_submission(&turn, SubmissionState::Unconfirmed);
         }
 
@@ -1268,7 +1277,8 @@ where
                     && matches!(session.turn, ActiveTurnSlot::Dispatching(_))
                     && session.turn.active_turn_ref() == Some(turn)
                 {
-                    session.turn = ActiveTurnSlot::AwaitingAck(TurnTracker::new(turn.clone()));
+                    session.turn =
+                        ActiveTurnSlot::AwaitingAck(TurnTracker::new(turn.clone(), scope.clone()));
                 }
                 drop(guard);
                 self.notify.notify_all();
@@ -1472,10 +1482,14 @@ where
             return None;
         };
         let follow_up = session.queue.pop_front()?;
-        session.turn = ActiveTurnSlot::PersistingIntent(TurnTracker::new(follow_up.turn.clone()));
+        let dispatch_scope = session.scope.clone();
+        session.turn = ActiveTurnSlot::PersistingIntent(TurnTracker::new(
+            follow_up.turn.clone(),
+            dispatch_scope.clone(),
+        ));
         Some(QueuedPromotion {
             owner: session.writer_owner.clone(),
-            scope: session.scope.clone(),
+            scope: dispatch_scope,
             admitted,
             follow_up,
         })
@@ -1520,8 +1534,10 @@ where
             {
                 return Err(SessionError::Stale);
             }
-            session.turn =
-                ActiveTurnSlot::Dispatching(TurnTracker::new(item.follow_up.turn.clone()));
+            session.turn = ActiveTurnSlot::Dispatching(TurnTracker::new(
+                item.follow_up.turn.clone(),
+                item.scope.clone(),
+            ));
             session.record_submission(&item.follow_up.turn, SubmissionState::Unconfirmed);
         }
         self.dispatch_turn_after_intent(
@@ -1555,13 +1571,14 @@ where
             {
                 return Err(SessionError::Conflict);
             }
+            let steer_scope = admitted.frame().scope.clone();
             if let ActiveTurnSlot::Running(tracker) = &mut session.turn {
-                if !tracker
-                    .seen_submissions
-                    .insert(turn.submission_id.0.clone())
-                {
+                if tracker.seen_submissions.contains_key(&turn.submission_id.0) {
                     return Err(SessionError::Conflict);
                 }
+                tracker
+                    .seen_submissions
+                    .insert(turn.submission_id.0.clone(), steer_scope);
             } else {
                 return Err(SessionError::Stale);
             }
@@ -1598,7 +1615,7 @@ where
                     &session.turn,
                     ActiveTurnSlot::Running(t)
                         if t.turn.turn_id == turn.turn_id
-                            && t.seen_submissions.contains(&turn.submission_id.0)
+                            && t.seen_submissions.contains_key(&turn.submission_id.0)
                 )
             {
                 return Err(SessionError::Stale);
@@ -1634,7 +1651,12 @@ where
                 tracker.unsettled = Some(pending);
             }
             let deadline = self.clock.now().saturating_add(self.config.cancel_timeout);
-            session.turn = ActiveTurnSlot::Cancelling(CancellingTracker { tracker, deadline });
+            let stop_scope = admitted.frame().scope.clone();
+            session.turn = ActiveTurnSlot::Cancelling(CancellingTracker {
+                tracker,
+                stop_scope,
+                deadline,
+            });
             (session.writer_owner.clone(), admitted, previous)
         };
         let scope = admitted.frame().scope.clone();
@@ -1779,17 +1801,18 @@ where
         let Some(event_guard) = event_guard else {
             return Ok(());
         };
-        let (owner, frames) = {
+        let (owner, frame_scope, frames) = {
             let guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
             let Some(session) = guard.conversations.get(&conv) else {
                 return Ok(());
             };
-            if session.scope != origin
-                || !session.is_live_writer()
+            if !session.is_live_writer()
+                || !session.accepts_driver_origin(&origin, &event)
                 || !should_accept_driver_event(session, &event)
             {
                 return Ok(());
             }
+            let frame_scope = session.scope.clone();
             let mut next_seq = session.stream.next_sequence;
             let mut out = Vec::new();
             let needs_settlement = Self::pending_to_settle(&session.turn, &event);
@@ -1798,7 +1821,7 @@ where
                 next_seq = order.get();
                 out.push(EventFrame {
                     protocol_version: ProtocolVersion,
-                    scope: origin.clone(),
+                    scope: frame_scope.clone(),
                     sequence: EventOrder(order),
                     event: SessionEvent::Turn {
                         turn: req.turn,
@@ -1817,11 +1840,11 @@ where
             let order = next_order(next_seq)?;
             out.push(EventFrame {
                 protocol_version: ProtocolVersion,
-                scope: origin.clone(),
+                scope: frame_scope.clone(),
                 sequence: EventOrder(order),
                 event,
             });
-            (session.writer_owner.clone(), out)
+            (session.writer_owner.clone(), frame_scope, out)
         };
 
         for frame in &frames {
@@ -1832,7 +1855,8 @@ where
             {
                 let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
                 if let Some(session) = guard.conversations.get_mut(&conv)
-                    && session.scope == origin
+                    && session.scope == frame_scope
+                    && session.writer_owner == owner
                 {
                     session.pending_error = Some(err);
                     session.queue_status = QueueStatus::Paused;
@@ -1846,7 +1870,7 @@ where
             let Some(session) = guard.conversations.get_mut(&conv) else {
                 return Ok(());
             };
-            if session.scope != origin {
+            if session.scope != frame_scope || session.writer_owner != owner {
                 return Ok(());
             }
             for frame in frames {
@@ -1860,7 +1884,7 @@ where
             && let Err(err) = self.execute_promotion(&conv, item).await
             && let Ok(mut guard) = self.state.lock()
             && let Some(session) = guard.conversations.get_mut(&conv)
-            && session.scope == origin
+            && session.scope == frame_scope
             && session.writer_owner == owner
         {
             session.pending_error = Some(err);
@@ -2236,10 +2260,7 @@ fn should_accept_driver_event(session: &ConversationState, event: &SessionEvent)
             let Some(tracker) = session.turn.tracker() else {
                 return false;
             };
-            let matches_turn = tracker.turn == *turn
-                || (tracker.turn.turn_id == turn.turn_id
-                    && tracker.seen_submissions.contains(&turn.submission_id.0));
-            if !matches_turn {
+            if tracker.expected_origin_for(turn).is_none() {
                 return false;
             }
             match update {
@@ -2255,6 +2276,10 @@ fn should_accept_driver_event(session: &ConversationState, event: &SessionEvent)
                         && tracker.pending.is_none()
                         && tracker.unsettled.is_none()
                 }
+                TurnUpdate::PermissionResolved { request_id, .. }
+                | TurnUpdate::InputResolved { request_id } => {
+                    !tracker.expired_requests.contains(request_id.0.as_str())
+                }
                 TurnUpdate::Delivery { .. }
                 | TurnUpdate::Text { .. }
                 | TurnUpdate::Tool { .. }
@@ -2262,8 +2287,6 @@ fn should_accept_driver_event(session: &ConversationState, event: &SessionEvent)
                 | TurnUpdate::Plan { .. }
                 | TurnUpdate::Context { .. }
                 | TurnUpdate::ChildWork { .. }
-                | TurnUpdate::PermissionResolved { .. }
-                | TurnUpdate::InputResolved { .. }
                 | TurnUpdate::Completed { .. }
                 | TurnUpdate::Failed { .. } => true,
             }

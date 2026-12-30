@@ -1315,3 +1315,430 @@ async fn sqlite_short_page_recovery_and_reattach_match_independent_timeline_incl
     .await?;
     Ok(())
 }
+
+struct TimeoutFuture<F> {
+    inner: Pin<Box<F>>,
+    expired: Arc<std::sync::atomic::AtomicBool>,
+    waker: Arc<Mutex<Option<Waker>>>,
+}
+
+impl<F: Future> Future for TimeoutFuture<F> {
+    type Output = TestResult<F::Output>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        if let Poll::Ready(value) = self.inner.as_mut().poll(cx) {
+            return Poll::Ready(Ok(value));
+        }
+        if self.expired.load(std::sync::atomic::Ordering::Acquire) {
+            return Poll::Ready(Err(TestError::msg("bounded wait timed out")));
+        }
+        if let Ok(mut slot) = self.waker.lock() {
+            *slot = Some(cx.waker().clone());
+        }
+        if self.expired.load(std::sync::atomic::Ordering::Acquire) {
+            return Poll::Ready(Err(TestError::msg("bounded wait timed out")));
+        }
+        Poll::Pending
+    }
+}
+
+fn with_timeout<F: Future>(duration: std::time::Duration, future: F) -> TimeoutFuture<F> {
+    let expired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let waker: Arc<Mutex<Option<Waker>>> = Arc::new(Mutex::new(None));
+    let exp_bg = Arc::clone(&expired);
+    let waker_bg = Arc::clone(&waker);
+    let _handle = std::thread::spawn(move || {
+        std::thread::sleep(duration);
+        exp_bg.store(true, std::sync::atomic::Ordering::Release);
+        if let Ok(mut slot) = waker_bg.lock()
+            && let Some(w) = slot.take()
+        {
+            w.wake();
+        }
+    });
+    TimeoutFuture {
+        inner: Box::pin(future),
+        expired,
+        waker,
+    }
+}
+
+struct OriginDriverState {
+    calls: Vec<machina_ipc_protocol::CommandFrame>,
+    origins: std::collections::HashMap<(String, String), SessionScope>,
+    events: std::collections::VecDeque<(SessionScope, machina_ipc_protocol::SessionEvent)>,
+    wakers: Vec<Waker>,
+}
+
+#[derive(Clone)]
+struct OriginRetainingDriver(Arc<Mutex<OriginDriverState>>);
+
+impl OriginRetainingDriver {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(OriginDriverState {
+            calls: Vec::new(),
+            origins: std::collections::HashMap::new(),
+            events: std::collections::VecDeque::new(),
+            wakers: Vec::new(),
+        })))
+    }
+
+    fn submit_count(&self) -> TestResult<usize> {
+        self.0
+            .lock()
+            .map(|g| {
+                g.calls
+                    .iter()
+                    .filter(|f| command_kind(&f.command) == "submit")
+                    .count()
+            })
+            .map_err(|_| TestError::msg("origin driver poisoned"))
+    }
+
+    fn retained_origin(&self, turn_id: &str, sub_id: &str) -> TestResult<Option<SessionScope>> {
+        self.0
+            .lock()
+            .map(|g| {
+                g.origins
+                    .get(&(turn_id.to_owned(), sub_id.to_owned()))
+                    .cloned()
+            })
+            .map_err(|_| TestError::msg("origin driver poisoned"))
+    }
+
+    fn push_raw_event(
+        &self,
+        scope: SessionScope,
+        event: machina_ipc_protocol::SessionEvent,
+    ) -> TestResult {
+        let wakers = {
+            let mut g = self
+                .0
+                .lock()
+                .map_err(|_| TestError::msg("origin driver poisoned"))?;
+            g.events.push_back((scope, event));
+            std::mem::take(&mut g.wakers)
+        };
+        for w in wakers {
+            w.wake();
+        }
+        Ok(())
+    }
+
+    fn emit_for_dispatched_turn(
+        &self,
+        turn_id: &str,
+        sub_id: &str,
+        update: serde_json::Value,
+    ) -> TestResult {
+        let origin = self
+            .retained_origin(turn_id, sub_id)?
+            .ok_or_else(|| TestError::msg("turn was never dispatched"))?;
+        self.push_raw_event(origin, turn_event(turn_id, sub_id, update)?)
+    }
+}
+
+struct NextOriginEvent(Arc<Mutex<OriginDriverState>>);
+
+impl Future for NextOriginEvent {
+    type Output = Result<(SessionScope, machina_ipc_protocol::SessionEvent), SessionError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let Ok(mut g) = self.0.lock() else {
+            return Poll::Ready(Err(SessionError::Unavailable));
+        };
+        if let Some(item) = g.events.pop_front() {
+            return Poll::Ready(Ok(item));
+        }
+        g.wakers.push(cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+impl machina_daemon::session_driver::SessionDriver for OriginRetainingDriver {
+    async fn dispatch(
+        &self,
+        command: machina_daemon::agent_sessions::AdmittedCommand,
+    ) -> Result<(), SessionError> {
+        let frame = command.frame().clone();
+        let mut g = self.0.lock().map_err(|_| SessionError::Unavailable)?;
+        if let machina_ipc_protocol::SessionCommand::Submit { turn, .. } = &frame.command {
+            g.origins.insert(
+                (
+                    turn.turn_id.0.as_str().to_owned(),
+                    turn.submission_id.0.as_str().to_owned(),
+                ),
+                frame.scope.clone(),
+            );
+        }
+        g.calls.push(frame);
+        Ok(())
+    }
+
+    async fn next_event(
+        &self,
+    ) -> Result<(SessionScope, machina_ipc_protocol::SessionEvent), SessionError> {
+        NextOriginEvent(Arc::clone(&self.0)).await
+    }
+}
+
+type OriginService =
+    AgentSessionService<ScriptedCatalog, OriginRetainingDriver, SqliteSessionJournal, ManualClock>;
+
+async fn setup_reattached_surviving_turn(
+    svc: &OriginService,
+    drv: &OriginRetainingDriver,
+    a1: &SessionScope,
+    a2: &SessionScope,
+) -> TestResult<(TurnRef, TurnRef)> {
+    let model = json!({ "modelId": "local", "effort": "low" });
+    let t1: TurnRef = decode(json!({ "turnId": "t1", "submissionId": "s1" }))?;
+    let t2: TurnRef = decode(json!({ "turnId": "t2", "submissionId": "s2" }))?;
+    svc.submit(cmd(
+        a1,
+        json!({ "kind": "start", "model": model, "mcpServers": [] }),
+    )?)
+    .await?;
+    drv.push_raw_event(
+        a1.clone(),
+        ready_event(serde_json::to_value(full_caps())?, model)?,
+    )?;
+    let _ready = with_timeout(std::time::Duration::from_millis(500), svc.next(a1, 0)).await??;
+    svc.submit(submit_cmd(a1, "t1", "s1", "send", "First task")?)
+        .await?;
+    assert_eq!(drv.submit_count()?, 1);
+    assert_eq!(drv.retained_origin("t1", "s1")?, Some(a1.clone()));
+    drv.emit_for_dispatched_turn(
+        "t1",
+        "s1",
+        json!({
+            "kind": "permissionRequested",
+            "requestId": "req-1",
+            "toolCallId": "tool-1",
+            "action": "exec",
+            "target": "cargo check"
+        }),
+    )?;
+    let _req = with_timeout(std::time::Duration::from_millis(500), svc.next(a1, 1)).await??;
+    svc.submit(submit_cmd(a1, "t2", "s2", "queue", "Second task")?)
+        .await?;
+    let _queued = with_timeout(std::time::Duration::from_millis(500), svc.next(a1, 2)).await??;
+
+    let conv = Owner::from(a1).conversation;
+    let detached = svc.disconnect_desktop(&conv).await?;
+    assert_eq!(detached.preserved_active_turn, Some(t1.clone()));
+    assert_eq!(
+        detached
+            .invalidated_requests
+            .iter()
+            .map(|r| r.0.as_str())
+            .collect::<Vec<_>>(),
+        vec!["req-1"]
+    );
+    let reattached = svc.reattach_desktop(a2.clone()).await?;
+    assert_eq!(reattached.active_turn, Some(t1.clone()));
+    assert_eq!(
+        reattached
+            .expired_requests
+            .iter()
+            .map(|r| r.0.as_str())
+            .collect::<Vec<_>>(),
+        vec!["req-1"]
+    );
+    assert_eq!(drv.submit_count()?, 1);
+    for stale_scope in [a1, a2] {
+        assert_eq!(
+            svc.submit(cmd(
+                stale_scope,
+                json!({
+                    "kind": "permission",
+                    "turn": { "turnId": "t1", "submissionId": "s1" },
+                    "requestId": "req-1",
+                    "decision": "allowOnce"
+                }),
+            )?)
+            .await,
+            Err(SessionError::Stale)
+        );
+    }
+    Ok((t1, t2))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sqlite_reattach_delivers_surviving_turn_from_original_dispatch_origin_once() -> TestResult
+{
+    let dir = tempfile::tempdir().map_err(|err| TestError::msg(format!("tempdir: {err}")))?;
+    let db = dir.path().join("reattach-origin.sqlite3");
+    let (a1, a2, a3, a9) = (
+        rich_scope("a1")?,
+        rich_scope("a2")?,
+        rich_scope("a3")?,
+        rich_scope("a9")?,
+    );
+    let conv = Owner::from(&a1).conversation;
+    let journal = SqliteSessionJournal::open(&db)?;
+    let drv = OriginRetainingDriver::new();
+    let svc = AgentSessionService::new(
+        SupervisorConfig::for_host(a1.host.clone()),
+        ScriptedCatalog::new(vec![rich_catalog_entry()?]),
+        drv.clone(),
+        journal.clone(),
+        ManualClock,
+    );
+    let (t1, t2) = setup_reattached_surviving_turn(&svc, &drv, &a1, &a2).await?;
+
+    // Unrelated stale attempt and late resolved approval must be dropped; surviving a1 output delivers once under a2.
+    drv.push_raw_event(
+        a9,
+        turn_event("t1", "s1", json!({ "kind": "text", "delta": "spoofed" }))?,
+    )?;
+    drv.emit_for_dispatched_turn(
+        "t1",
+        "s1",
+        json!({ "kind": "permissionResolved", "requestId": "req-1", "decision": "allowOnce" }),
+    )?;
+    drv.emit_for_dispatched_turn(
+        "t1",
+        "s1",
+        json!({ "kind": "text", "delta": "Surviving output" }),
+    )?;
+    drv.emit_for_dispatched_turn(
+        "t1",
+        "s1",
+        json!({ "kind": "completed", "reason": "endTurn" }),
+    )?;
+
+    let ev1 = with_timeout(std::time::Duration::from_millis(500), svc.next(&a2, 0)).await??;
+    assert_eq!(ev1.scope, a2);
+    assert_eq!(ev1.sequence.0.get(), 1);
+    assert!(matches!(
+        ev1.event,
+        machina_ipc_protocol::SessionEvent::Turn {
+            update: machina_ipc_protocol::TurnUpdate::Text { delta },
+            ..
+        } if delta == "Surviving output"
+    ));
+    let ev2 = with_timeout(std::time::Duration::from_millis(500), svc.next(&a2, 1)).await??;
+    assert_eq!(ev2.scope, a2);
+    assert_eq!(ev2.sequence.0.get(), 2);
+    assert!(matches!(
+        ev2.event,
+        machina_ipc_protocol::SessionEvent::Turn {
+            update: machina_ipc_protocol::TurnUpdate::Completed {
+                reason: machina_ipc_protocol::StopReason::EndTurn
+            },
+            ..
+        }
+    ));
+
+    assert_promoted_t2_and_reopen(&ReopenCheck {
+        svc: &svc,
+        drv: &drv,
+        db: &db,
+        conv: &conv,
+        a1: &a1,
+        a2: &a2,
+        a3: &a3,
+        t1: &t1,
+        t2: &t2,
+    })
+    .await
+}
+
+struct ReopenCheck<'a> {
+    svc: &'a OriginService,
+    drv: &'a OriginRetainingDriver,
+    db: &'a std::path::Path,
+    conv: &'a Conversation,
+    a1: &'a SessionScope,
+    a2: &'a SessionScope,
+    a3: &'a SessionScope,
+    t1: &'a TurnRef,
+    t2: &'a TurnRef,
+}
+
+async fn assert_promoted_t2_and_reopen(ctx: &ReopenCheck<'_>) -> TestResult {
+    let ReopenCheck {
+        svc,
+        drv,
+        db,
+        conv,
+        a1,
+        a2,
+        a3,
+        t1,
+        t2,
+    } = *ctx;
+    // Auto-promoted t2 dispatched once under a2; stale a1 events for t1 and t2 must be ignored.
+    assert_eq!(drv.submit_count()?, 2);
+    assert_eq!(drv.retained_origin("t2", "s2")?, Some(a2.clone()));
+    drv.push_raw_event(
+        a1.clone(),
+        turn_event(
+            "t2",
+            "s2",
+            json!({ "kind": "text", "delta": "stale-a1-for-t2" }),
+        )?,
+    )?;
+    drv.push_raw_event(
+        a1.clone(),
+        turn_event(
+            "t1",
+            "s1",
+            json!({ "kind": "completed", "reason": "endTurn" }),
+        )?,
+    )?;
+    drv.emit_for_dispatched_turn(
+        "t2",
+        "s2",
+        json!({ "kind": "text", "delta": "Follow-up output" }),
+    )?;
+    drv.emit_for_dispatched_turn(
+        "t2",
+        "s2",
+        json!({ "kind": "completed", "reason": "endTurn" }),
+    )?;
+    let ev3 = with_timeout(std::time::Duration::from_millis(500), svc.next(a2, 2)).await??;
+    assert_eq!(ev3.scope, *a2);
+    assert_eq!(ev3.sequence.0.get(), 3);
+    assert!(matches!(
+        ev3.event,
+        machina_ipc_protocol::SessionEvent::Turn {
+            update: machina_ipc_protocol::TurnUpdate::Text { delta },
+            ..
+        } if delta == "Follow-up output"
+    ));
+    let ev4 = with_timeout(std::time::Duration::from_millis(500), svc.next(a2, 3)).await??;
+    assert_eq!(ev4.scope, *a2);
+    assert_eq!(ev4.sequence.0.get(), 4);
+    svc.close_session(a2).await?;
+    assert_eq!(drv.submit_count()?, 2);
+
+    // Reopen agrees on both completed turns, expired approval, and 0 driver replay.
+    let reopened = SqliteSessionJournal::open(db)?;
+    let state = reconstruct_conversation(&reopened, conv, 16).await?;
+    assert_eq!(state.submissions.len(), 2);
+    assert!(!state.has_actionable_pending());
+    assert_eq!(state.submissions[0].text_output, "Surviving output");
+    assert_eq!(state.submissions[0].delivery, DeliveryState::Acknowledged);
+    assert_eq!(
+        state.submissions[0].outcome,
+        TurnOutcome::Completed(machina_persistence::StopReason::EndTurn)
+    );
+    assert_eq!(
+        state.submissions[0].requests[0].resolution,
+        machina_persistence::RequestResolution::Expired
+    );
+    assert_eq!(state.submissions[1].text_output, "Follow-up output");
+    assert_eq!(
+        state.submissions[1].outcome,
+        TurnOutcome::Completed(machina_persistence::StopReason::EndTurn)
+    );
+    let (svc3, _cat3, drv3) = make_service(a3, reopened)?;
+    let rec = svc3.recover_session(a3.clone()).await?;
+    assert_eq!(rec.recovered.turns.len(), 2);
+    assert_eq!(rec.recovered.turns[0].turn, *t1);
+    assert_eq!(rec.recovered.turns[1].turn, *t2);
+    assert_eq!(submit_call_count(&drv3)?, 0);
+    Ok(())
+}
