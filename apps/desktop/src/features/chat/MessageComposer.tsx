@@ -1,8 +1,9 @@
-import { ArrowUp, ChevronDown, Mic, Plus, Shield, Square } from "lucide-react";
-import type { ChangeEvent, KeyboardEvent } from "react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
-import { Button, DelayedLoadingStatus, FieldError } from "../../design-system/primitives";
+import type { KeyboardEvent, ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { modKeyLabel } from "../../design-system/platform-keys";
+import { FieldError } from "../../design-system/primitives";
 import "./chat-surfaces.css";
+import { ComposerControlsRow } from "./ComposerControlsRow";
 import { ComposerFooterBar } from "./ComposerFooterBar";
 import { ComposerNoticeBanner } from "./ComposerNoticeBanner";
 import type {
@@ -12,7 +13,14 @@ import type {
   SimulatedModelOption,
   SubmissionNotice,
 } from "./conversation-types";
-import { classifyComposerKeyDown, isBlankMessage } from "./keyboard-submission";
+import { LiveAttachmentBar, LiveQueueStrip } from "./interaction/ComposerLiveControls";
+import type { DraftSelection, MessageComposerLiveControls } from "./interaction/live-session-types";
+import { LiveNoticeBanner } from "./interaction/LiveNoticeBanner";
+import {
+  classifyComposerKeyDown,
+  classifyLiveComposerKeyDown,
+  isBlankMessage,
+} from "./keyboard-submission";
 import {
   type ChatSessionRef,
   formatSessionBadge,
@@ -35,20 +43,13 @@ const DENSITY_COLUMN_CLASS: Record<ChatDensity, string> = {
   comfortable: "mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-2 px-3 @sm:px-6",
 };
 
-const SEND_BUTTON_PRIMARY_CLASS =
-  "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-accent-fg transition-[opacity,scale] duration-[var(--duration-press)] ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 outline-none hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
-
-const SEND_BUTTON_DEMOTED_CLASS =
-  "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-line bg-secondary text-secondary-fg transition-[color,background-color,border-color,scale] duration-[var(--duration-press)] ease-out active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 outline-none hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas";
-
-type ValidationState = {
-  readonly sessionKey: SessionKey;
-  readonly message: string;
-};
+type ValidationState = { readonly sessionKey: SessionKey; readonly message: string };
 
 export type MessageComposerProps = {
   readonly session: ChatSessionRef;
   readonly draft: string;
+  readonly draftSelection?: DraftSelection | null | undefined;
+  readonly onDraftSelectionChange?: ((selection: DraftSelection) => void) | undefined;
   readonly phase: SessionPhase;
   readonly notice: SubmissionNotice;
   readonly density?: ChatDensity | undefined;
@@ -58,6 +59,9 @@ export type MessageComposerProps = {
   readonly projectName?: string | undefined;
   readonly branchName?: string | undefined;
   readonly simulationDisclosure?: string | undefined;
+  readonly pickerSlot?: ReactNode | undefined;
+  readonly footerSlot?: ReactNode | undefined;
+  readonly liveControls?: MessageComposerLiveControls | undefined;
   readonly onDraftChange: (draft: string) => void;
   readonly onSubmit: () => void;
   readonly onStop: () => void;
@@ -74,50 +78,12 @@ function isTurnActive(phase: SessionPhase): boolean {
   );
 }
 
-function ComposerTurnStatus({ phase }: { readonly phase: SessionPhase }) {
-  if (phase.kind === "sending") {
-    return <DelayedLoadingStatus active label="Sending…" delayMs={200} />;
-  }
-  if (phase.kind === "streaming") {
-    return <DelayedLoadingStatus active label="Streaming…" delayMs={200} />;
-  }
-  if (phase.kind === "waiting_for_permission") {
-    return <span className="truncate text-xs text-warning">Waiting for permission</span>;
-  }
-  return null;
-}
-
-function ContextUsageRing() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="shrink-0 text-fg-muted">
-      <circle
-        cx="8"
-        cy="8"
-        r="6"
-        fill="none"
-        stroke="currentColor"
-        strokeOpacity="0.3"
-        strokeWidth="1.75"
-      />
-      <circle
-        cx="8"
-        cy="8"
-        r="6"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeDasharray="11 38"
-        transform="rotate(-90 8 8)"
-      />
-    </svg>
-  );
-}
-
-/** Floating conversation composer with IME-safe submission, recovery notices, and inline validation. */
+/** Floating conversation composer with IME-safe submission, live session controls, and selection restoration. */
 export function MessageComposer({
   session,
   draft,
+  draftSelection,
+  onDraftSelectionChange,
   phase,
   notice,
   density = "comfortable",
@@ -127,6 +93,9 @@ export function MessageComposer({
   projectName,
   branchName,
   simulationDisclosure,
+  pickerSlot,
+  footerSlot,
+  liveControls,
   onDraftChange,
   onSubmit,
   onStop,
@@ -139,22 +108,34 @@ export function MessageComposer({
   const hintId = useId();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composingRef = useRef(false);
+  const restoredForSessionRef = useRef<SessionKey | null>(null);
+  const lastFocusTokenRef = useRef(0);
   const [validation, setValidation] = useState<ValidationState | null>(null);
   const [textareaOverflows, setTextareaOverflows] = useState(false);
+  const [attachmentsOpen, setAttachmentsOpen] = useState(false);
 
   const sessionKey = toSessionKey(session);
   const activeTurn = isTurnActive(phase);
+  const hasAttachments = (liveControls?.selectedAttachments.length ?? 0) > 0;
+  const hasInput = !isBlankMessage(draft) || hasAttachments;
+  const connectionUnavailable =
+    liveControls?.connectionStatus === "stale" || liveControls?.connectionStatus === "disconnected";
+  const shortcutHintText = connectionUnavailable
+    ? "Session unavailable. Resynchronize before sending."
+    : liveControls && activeTurn
+      ? [
+          liveControls.capabilities.queue ? "Enter to queue follow-up" : null,
+          liveControls.capabilities.steer ? `${modKeyLabel()}+Enter to steer` : null,
+          "Shift+Enter for a new line",
+          "Escape to stop",
+        ]
+          .filter(Boolean)
+          .join(", ")
+      : SHORTCUT_HINT_TEXT;
   const visibleError =
-    validation !== null &&
-    validation.sessionKey === sessionKey &&
-    !activeTurn &&
-    isBlankMessage(draft)
+    validation !== null && validation.sessionKey === sessionKey && !activeTurn && !hasInput
       ? validation.message
       : undefined;
-  const showModelSelector =
-    models !== undefined && models.length > 0 && onSelectModel !== undefined;
-  const resolvedModelId = selectedModelId ?? models?.[0]?.id ?? "";
-  const activeModel = models?.find((model) => model.id === resolvedModelId) ?? models?.[0];
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
@@ -164,9 +145,42 @@ export function MessageComposer({
     setTextareaOverflows(el.scrollHeight > MAX_TEXTAREA_HEIGHT_PX + 1);
   }, [draft]);
 
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el || composingRef.current || restoredForSessionRef.current === sessionKey) return;
+    restoredForSessionRef.current = sessionKey;
+    if (!draftSelection) return;
+    const start = Math.min(Math.max(0, draftSelection.start), el.value.length);
+    const end = Math.min(Math.max(start, draftSelection.end), el.value.length);
+    el.setSelectionRange(start, end, draftSelection.direction);
+  }, [sessionKey, draftSelection]);
+
+  useEffect(() => {
+    const token = liveControls?.focusReturnToken ?? 0;
+    if (token <= 0 || token === lastFocusTokenRef.current) return;
+    lastFocusTokenRef.current = token;
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus();
+    if (draftSelection && !composingRef.current) {
+      const start = Math.min(Math.max(0, draftSelection.start), el.value.length);
+      const end = Math.min(Math.max(start, draftSelection.end), el.value.length);
+      el.setSelectionRange(start, end, draftSelection.direction);
+    }
+  }, [liveControls?.focusReturnToken, draftSelection]);
+
+  function reportSelection(el: HTMLTextAreaElement) {
+    if (composingRef.current || !onDraftSelectionChange) return;
+    onDraftSelectionChange({
+      start: el.selectionStart,
+      end: el.selectionEnd,
+      direction: el.selectionDirection,
+    });
+  }
+
   function attemptSubmit() {
-    if (activeTurn) return;
-    if (isBlankMessage(draft)) {
+    if (activeTurn || connectionUnavailable) return;
+    if (!hasInput) {
       setValidation({ sessionKey, message: BLANK_MESSAGE_ERROR });
       textareaRef.current?.focus();
       return;
@@ -175,22 +189,10 @@ export function MessageComposer({
     onSubmit();
   }
 
-  function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
-    const next = event.target.value;
-    onDraftChange(next);
-    if (!isBlankMessage(next)) {
-      setValidation(null);
-    }
-  }
-
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     const imeActive =
       composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229;
-    if (!imeActive && event.key === "Escape" && visibleError) {
-      setValidation(null);
-      return;
-    }
-    const action = classifyComposerKeyDown({
+    const keyInput = {
       key: event.key,
       shiftKey: event.shiftKey,
       altKey: event.altKey,
@@ -199,20 +201,47 @@ export function MessageComposer({
       isComposing: composingRef.current,
       nativeIsComposing: event.nativeEvent.isComposing,
       keyCode: event.keyCode,
-    });
-    if (action === "submit") {
+    };
+    if (liveControls) {
+      const liveAction = classifyLiveComposerKeyDown(keyInput, {
+        activeTurn,
+        canQueue: liveControls.capabilities.queue,
+        canSteer: liveControls.capabilities.steer,
+        hasError: Boolean(visibleError),
+      });
+      if (liveAction === "clear_error") setValidation(null);
+      else if (liveAction === "stop") {
+        event.preventDefault();
+        if (!connectionUnavailable && !liveControls.stopPending) onStop();
+      } else if (liveAction === "submit") {
+        event.preventDefault();
+        attemptSubmit();
+      } else if (liveAction === "queue") {
+        event.preventDefault();
+        if (hasInput && !connectionUnavailable) liveControls.onQueueFollowUp();
+      } else if (liveAction === "steer") {
+        event.preventDefault();
+        if (hasInput && !connectionUnavailable) liveControls.onSteerTurn();
+      }
+      return;
+    }
+    if (!imeActive && event.key === "Escape" && visibleError) {
+      setValidation(null);
+      return;
+    }
+    if (classifyComposerKeyDown(keyInput) === "submit") {
       event.preventDefault();
       attemptSubmit();
     }
   }
 
-  function handleCompositionStart() {
-    composingRef.current = true;
-  }
-
-  function handleCompositionEnd() {
-    composingRef.current = false;
-  }
+  const liveNotice =
+    liveControls &&
+    liveControls.notice.kind !== "none" &&
+    liveControls.notice.kind !== "known_failure" &&
+    liveControls.notice.kind !== "uncertain_delivery"
+      ? liveControls.notice
+      : null;
 
   return (
     <section
@@ -231,14 +260,41 @@ export function MessageComposer({
             onRestoreUncertainDraft={onRestoreUncertainDraft}
           />
         )}
+        {liveNotice && liveControls && (
+          <LiveNoticeBanner
+            notice={liveNotice}
+            onResync={liveControls.onResync}
+            onDismissNotice={onDismissNotice}
+          />
+        )}
+        {liveControls && (
+          <LiveQueueStrip
+            items={liveControls.queuedFollowUps}
+            paused={liveControls.queuePaused}
+            pauseReason={liveControls.queuePauseReason}
+            disabled={connectionUnavailable}
+            onResume={liveControls.onResumeQueue}
+            onRemove={liveControls.onRemoveQueuedFollowUp}
+            onRestore={liveControls.onRestoreQueuedFollowUp}
+          />
+        )}
         <div className="min-w-0">
           <div className="chat-composer-card flex min-w-0 flex-col focus-within:ring-2 focus-within:ring-focus-ring">
             <label htmlFor={textareaId} className="sr-only">
               Message for {formatSessionBadge(session)}
             </label>
             <p id={hintId} className="sr-only">
-              {SHORTCUT_HINT_TEXT}
+              {shortcutHintText}
             </p>
+            {liveControls && (
+              <LiveAttachmentBar
+                enabled={liveControls.capabilities.attachments}
+                open={attachmentsOpen}
+                options={liveControls.availableAttachments}
+                selected={liveControls.selectedAttachments}
+                onToggle={liveControls.onToggleAttachment}
+              />
+            )}
             <div className="relative">
               <textarea
                 id={textareaId}
@@ -246,13 +302,34 @@ export function MessageComposer({
                 data-chat-composer-input
                 value={draft}
                 rows={1}
-                placeholder={activeTurn ? "Draft your next message…" : "Ask the simulated agent…"}
+                placeholder={
+                  liveControls
+                    ? activeTurn
+                      ? "Queue or steer follow-up…"
+                      : "Message agent…"
+                    : activeTurn
+                      ? "Draft your next message…"
+                      : "Ask the simulated agent…"
+                }
                 aria-invalid={visibleError ? true : undefined}
                 aria-describedby={visibleError ? `${errorId} ${hintId}` : hintId}
-                onChange={handleChange}
+                onChange={(event) => {
+                  onDraftChange(event.target.value);
+                  reportSelection(event.target);
+                  if (!isBlankMessage(event.target.value)) setValidation(null);
+                }}
+                onSelect={(e) => reportSelection(e.currentTarget)}
+                onKeyUp={(e) => reportSelection(e.currentTarget)}
+                onMouseUp={(e) => reportSelection(e.currentTarget)}
+                onBlur={(e) => reportSelection(e.currentTarget)}
                 onKeyDown={handleKeyDown}
-                onCompositionStart={handleCompositionStart}
-                onCompositionEnd={handleCompositionEnd}
+                onCompositionStart={() => {
+                  composingRef.current = true;
+                }}
+                onCompositionEnd={(e) => {
+                  composingRef.current = false;
+                  reportSelection(e.currentTarget);
+                }}
                 className="max-h-36 w-full resize-none overflow-y-auto bg-transparent px-4 pt-3 pb-2 text-sm text-fg placeholder:text-fg-muted outline-none [scrollbar-width:thin]"
               />
               {textareaOverflows ? (
@@ -262,99 +339,33 @@ export function MessageComposer({
                 />
               ) : null}
             </div>
-            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-2.5 pt-1 pb-2.5">
-              <div className="flex max-w-full min-w-fit flex-wrap items-center gap-1">
-                <div className="flex shrink-0 flex-nowrap items-center gap-0.5">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled
-                    aria-label="Add attachment (not supported in demo)"
-                    title="Attachments are unavailable in the local demo"
-                  >
-                    <Plus aria-hidden className="size-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled
-                    aria-label="Permission policy (simulated)"
-                    title="Permissions are simulated per request in this demo"
-                  >
-                    <Shield aria-hidden className="size-4" />
-                  </Button>
-                </div>
-                <div className="min-w-0 px-1">
-                  <ComposerTurnStatus phase={phase} />
-                </div>
-              </div>
-              <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
-                {showModelSelector && activeModel && (
-                  <div className="relative inline-flex max-w-[160px] items-center gap-1 rounded-md px-1.5 py-1 text-xs text-fg-muted hover:text-fg focus-within:ring-2 focus-within:ring-focus-ring">
-                    <span className="truncate">
-                      {activeModel.label} · {activeModel.effortLabel}
-                    </span>
-                    <ChevronDown aria-hidden className="size-3.5 shrink-0" />
-                    <select
-                      data-chat-model-select
-                      aria-label="Simulated model"
-                      value={resolvedModelId}
-                      onChange={(event) => onSelectModel(event.target.value)}
-                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                    >
-                      {models.map((model) => (
-                        <option key={model.id} value={model.id} className="bg-elevated text-fg">
-                          {model.label} · {model.effortLabel}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                <ContextUsageRing />
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled
-                  aria-label="Voice input (not supported in demo)"
-                  title="Voice input is unavailable in the local demo"
-                >
-                  <Mic aria-hidden className="size-4" />
-                </Button>
-                {activeTurn ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    data-chat-stop
-                    aria-label="Stop response"
-                    onClick={onStop}
-                  >
-                    <Square aria-hidden />
-                    Stop
-                  </Button>
-                ) : (
-                  <button
-                    type="button"
-                    data-chat-send
-                    aria-label="Send message"
-                    onClick={attemptSubmit}
-                    className={
-                      notice.kind === "known_failure"
-                        ? SEND_BUTTON_DEMOTED_CLASS
-                        : SEND_BUTTON_PRIMARY_CLASS
-                    }
-                  >
-                    <ArrowUp aria-hidden className="size-4" />
-                  </button>
-                )}
-              </div>
-            </div>
+            <ComposerControlsRow
+              phase={phase}
+              notice={notice}
+              activeTurn={activeTurn}
+              hasInput={hasInput}
+              models={models}
+              selectedModelId={selectedModelId}
+              onSelectModel={onSelectModel}
+              pickerSlot={pickerSlot}
+              liveControls={liveControls}
+              attachmentsOpen={attachmentsOpen}
+              onToggleAttachmentsOpen={() => setAttachmentsOpen((prev) => !prev)}
+              onSubmit={attemptSubmit}
+              onStop={onStop}
+            />
           </div>
           <FieldError id={errorId} message={visibleError} />
         </div>
         <ComposerFooterBar
           projectName={projectName}
           branchName={branchName}
+          hostLabel={liveControls?.hostLabel}
+          providerLabel={liveControls?.providerLabel}
+          connectionLabel={liveControls?.connectionLabel}
+          shortcutHint={liveControls?.shortcutHint}
           simulationDisclosure={simulationDisclosure}
+          footerSlot={footerSlot}
         />
       </div>
     </section>
