@@ -33,6 +33,32 @@ function renderInlineSegments(segments: readonly InlineSegment[]) {
         </strong>
       );
     }
+    if (segment.kind === "link") {
+      return (
+        <a
+          key={segment.id}
+          href={segment.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-transcript-safe-link
+          className="break-words text-info underline underline-offset-2 outline-none hover:opacity-90 focus-visible:rounded-xs focus-visible:ring-2 focus-visible:ring-focus-ring"
+        >
+          {segment.label}
+        </a>
+      );
+    }
+    if (segment.kind === "blocked_link") {
+      return (
+        <span
+          key={segment.id}
+          data-transcript-blocked-link={segment.rawScheme}
+          className="inline-flex max-w-full flex-wrap items-baseline gap-1 rounded-xs border border-line-subtle bg-elevated px-1 py-0.5 text-xs text-fg-muted"
+        >
+          <span className="break-words text-fg">{segment.label}</span>
+          <span className="font-mono text-warning">(blocked link)</span>
+        </span>
+      );
+    }
     return <Fragment key={segment.id}>{segment.text}</Fragment>;
   });
 }
