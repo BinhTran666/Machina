@@ -1609,6 +1609,7 @@ dependencies = [
 name = "machina-daemon"
 version = "0.1.0"
 dependencies = [
+ "machina-acp-runtime",
  "machina-domain",
  "machina-ipc-protocol",
  "serde",
