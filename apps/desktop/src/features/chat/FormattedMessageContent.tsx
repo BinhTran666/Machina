@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { cn } from "../../design-system/cn";
 import { Button } from "../../design-system/primitives";
 import "./chat-surfaces.css";
+import { TranscriptLink } from "./transcript/TranscriptLink";
 import type { InlineSegment, MarkdownBlock } from "./markdown-blocks";
 import { parseMarkdownBlocks } from "./markdown-blocks";
 
@@ -35,16 +36,11 @@ function renderInlineSegments(segments: readonly InlineSegment[]) {
     }
     if (segment.kind === "link") {
       return (
-        <a
-          key={segment.id}
+        <TranscriptLink
+          key={JSON.stringify([segment.id, segment.href])}
           href={segment.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-transcript-safe-link
-          className="break-words text-info underline underline-offset-2 outline-none hover:opacity-90 focus-visible:rounded-xs focus-visible:ring-2 focus-visible:ring-focus-ring"
-        >
-          {segment.label}
-        </a>
+          label={segment.label}
+        />
       );
     }
     if (segment.kind === "blocked_link") {

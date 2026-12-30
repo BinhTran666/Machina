@@ -197,7 +197,7 @@ export function checkCapability(capability) {
     remote ||
     local === false ||
     JSON.stringify(webviews) !== '["shell"]' ||
-    JSON.stringify(permissions) !== '["allow-shell-info"]'
+    JSON.stringify(permissions) !== '["allow-shell-info","allow-open-system-link"]'
   ) {
     throw new Error("Unexpected capability: review shell permissions and isolation");
   }

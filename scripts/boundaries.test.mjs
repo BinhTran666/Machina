@@ -59,13 +59,19 @@ test("picker stays separate from Tauri and trusted desktop modules", () => {
 });
 
 test("window-wide and remote capabilities must fail", () => {
-  const shell = { identifier: "shell", webviews: ["shell"], permissions: ["allow-shell-info"] };
+  const shell = {
+    identifier: "shell",
+    webviews: ["shell"],
+    permissions: ["allow-shell-info", "allow-open-system-link"],
+  };
   checkCapability(shell);
   for (const extra of [
     { windows: ["*"] },
     { webviews: ["preview"] },
     { remote: { urls: ["http://localhost:*"] } },
     { permissions: ["core:default"] },
+    { permissions: [...shell.permissions, "opener:default"] },
+    { webviews: ["shell", "preview"] },
   ]) {
     assert.throws(() => checkCapability({ ...shell, ...extra }), /capability/);
   }
