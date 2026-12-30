@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fixture from "../../../../../../tests/compatibility/agent-sessions-v1.json";
 import type {
   CatalogQuery,
@@ -446,5 +446,173 @@ describe("createTauriHostClient", () => {
     const siblingEvent = makeSampleEvent(siblingScope, 1, "alive");
     siblingDeferred.resolve(siblingEvent);
     expect(await siblingPromise).toEqual({ ok: true, value: siblingEvent });
+  });
+});
+
+type RetainedWaiter = {
+  readonly scope: SessionScope;
+  readonly deferred: ReturnType<typeof createDeferred<EventFrame>>;
+};
+
+function createRetainedBridge() {
+  const active = new Map<string, RetainedWaiter>();
+  const early: string[] = [];
+  const nextIds: string[] = [];
+
+  const invoke: HostInvokeFn = (command, args) => {
+    if (command === "agent_host_next") {
+      const requestId = typeof args.requestId === "string" ? args.requestId : "";
+      const scope = decodeSessionScope(args.scope);
+      nextIds.push(requestId);
+      const earlyIdx = early.indexOf(requestId);
+      if (earlyIdx !== -1) {
+        early.splice(earlyIdx, 1);
+        return Promise.reject("interrupted");
+      }
+      if (active.has(requestId)) {
+        return Promise.reject("conflict");
+      }
+      const deferred = createDeferred<EventFrame>();
+      active.set(requestId, { scope, deferred });
+      return deferred.promise.finally(() => {
+        const current = active.get(requestId);
+        if (current?.deferred === deferred) active.delete(requestId);
+      });
+    }
+    if (command === "agent_host_cancel_next") {
+      const requestId = typeof args.requestId === "string" ? args.requestId : "";
+      const waiter = active.get(requestId);
+      if (waiter) {
+        active.delete(requestId);
+        waiter.deferred.reject("interrupted");
+      } else if (!early.includes(requestId)) {
+        early.push(requestId);
+      }
+      return Promise.resolve(null);
+    }
+    return Promise.resolve(null);
+  };
+
+  return {
+    invoke,
+    nextIds,
+    active,
+    early,
+    resolve(requestId: string, sequence: number, delta: string) {
+      const waiter = active.get(requestId);
+      if (!waiter) throw new Error(`missing active waiter ${requestId}`);
+      waiter.deferred.resolve(makeSampleEvent(waiter.scope, sequence, delta));
+    },
+    cancel(requestId: string) {
+      return invoke("agent_host_cancel_next", { requestId });
+    },
+  };
+}
+
+async function loadFreshDefaultClient(invoke: HostInvokeFn): Promise<AgentHostClient> {
+  vi.resetModules();
+  const mod = await import("../../../../src/features/chat/host-client");
+  return mod.createTauriHostClient({ invoke, isAvailable: () => true });
+}
+
+describe("createTauriHostClient across independent page reloads", () => {
+  it("avoids conflict against an old pending wait, supports own cancel, and isolates siblings", async () => {
+    const bridge = createRetainedBridge();
+    const page1Scope = decodeSessionScope({ ...richScope, sessionId: "page1" });
+    const page2Scope = decodeSessionScope({ ...richScope, sessionId: "page2" });
+    const siblingScope = decodeSessionScope({ ...richScope, sessionId: "sibling" });
+
+    const page1Client = await loadFreshDefaultClient(bridge.invoke);
+    const page1Ac = new AbortController();
+    const page1Promise = page1Client.next(page1Scope, 0, page1Ac.signal);
+    const page1ReqId = bridge.nextIds[0];
+    expect(page1ReqId).toBeDefined();
+
+    const page2Client = await loadFreshDefaultClient(bridge.invoke);
+    const page2FirstAc = new AbortController();
+    const siblingAc = new AbortController();
+    const page2FirstPromise = page2Client.next(page2Scope, 0, page2FirstAc.signal);
+    const siblingPromise = page2Client.next(siblingScope, 0, siblingAc.signal);
+
+    const page2FirstReqId = bridge.nextIds[1];
+    const siblingReqId = bridge.nextIds[2];
+    expect(page2FirstReqId).toBeDefined();
+    expect(siblingReqId).toBeDefined();
+    expect(page2FirstReqId).not.toBe(page1ReqId);
+
+    bridge.resolve(page2FirstReqId ?? "", 1, "fresh");
+    expect(await page2FirstPromise).toEqual({
+      ok: true,
+      value: makeSampleEvent(page2Scope, 1, "fresh"),
+    });
+
+    const page2CancelAc = new AbortController();
+    const page2CancelPromise = page2Client.next(page2Scope, 1, page2CancelAc.signal);
+    const page2CancelReqId = bridge.nextIds[3];
+    expect(page2CancelReqId).toBeDefined();
+    page2CancelAc.abort();
+    expect(await page2CancelPromise).toEqual({ ok: false, error: "interrupted" });
+
+    bridge.resolve(siblingReqId ?? "", 1, "sibling-alive");
+    expect(await siblingPromise).toEqual({
+      ok: true,
+      value: makeSampleEvent(siblingScope, 1, "sibling-alive"),
+    });
+
+    page1Ac.abort();
+    expect(await page1Promise).toEqual({ ok: false, error: "interrupted" });
+  });
+
+  it("ignores delayed cancel after completion from prior page while keeping genuine early cancel", async () => {
+    const bridge = createRetainedBridge();
+    const page1Scope = decodeSessionScope({ ...richScope, sessionId: "old-session" });
+    const page2Scope = decodeSessionScope({ ...richScope, sessionId: "new-session" });
+    const siblingScope = decodeSessionScope({ ...richScope, sessionId: "sibling" });
+
+    const page1Client = await loadFreshDefaultClient(bridge.invoke);
+    const page1Ac = new AbortController();
+    const page1Promise = page1Client.next(page1Scope, 0, page1Ac.signal);
+    const page1ReqId = bridge.nextIds[0] ?? "";
+    bridge.resolve(page1ReqId, 1, "completed");
+    expect(await page1Promise).toEqual({
+      ok: true,
+      value: makeSampleEvent(page1Scope, 1, "completed"),
+    });
+
+    await bridge.cancel(page1ReqId);
+
+    const page2Client = await loadFreshDefaultClient(bridge.invoke);
+    const page2Ac = new AbortController();
+    const siblingAc = new AbortController();
+    const page2Promise = page2Client.next(page2Scope, 0, page2Ac.signal);
+    const siblingPromise = page2Client.next(siblingScope, 0, siblingAc.signal);
+
+    const page2ReqId = bridge.nextIds[1] ?? "";
+    const siblingReqId = bridge.nextIds[2] ?? "";
+    expect(page2ReqId).not.toBe(page1ReqId);
+
+    bridge.resolve(page2ReqId, 1, "unaffected");
+    expect(await page2Promise).toEqual({
+      ok: true,
+      value: makeSampleEvent(page2Scope, 1, "unaffected"),
+    });
+
+    bridge.resolve(siblingReqId, 1, "sibling-ok");
+    expect(await siblingPromise).toEqual({
+      ok: true,
+      value: makeSampleEvent(siblingScope, 1, "sibling-ok"),
+    });
+
+    const genuineEarlyId = "genuine-early-id";
+    await bridge.cancel(genuineEarlyId);
+    const beforeCount = bridge.nextIds.length;
+    await expect(
+      bridge.invoke("agent_host_next", {
+        scope: page2Scope,
+        after: 1,
+        requestId: genuineEarlyId,
+      }),
+    ).rejects.toBe("interrupted");
+    expect(bridge.nextIds.length).toBe(beforeCount + 1);
   });
 });

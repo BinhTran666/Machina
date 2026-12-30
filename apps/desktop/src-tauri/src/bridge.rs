@@ -54,8 +54,14 @@ impl AgentHostBridge for DisconnectedBridge {
     }
 }
 
+struct PendingNext {
+    owner: Arc<()>,
+    cancel: oneshot::Sender<()>,
+}
+
 struct CancelRegistry {
-    active: HashMap<machina_domain::session::RequestId, oneshot::Sender<()>>,
+    completed: VecDeque<machina_domain::session::RequestId>,
+    active: HashMap<machina_domain::session::RequestId, PendingNext>,
     early: VecDeque<machina_domain::session::RequestId>,
 }
 
@@ -64,6 +70,7 @@ impl CancelRegistry {
         Self {
             active: HashMap::new(),
             early: VecDeque::new(),
+            completed: VecDeque::new(),
         }
     }
 }
@@ -106,6 +113,7 @@ impl HostBridgeState {
             return Err(SessionError::Invalid);
         }
         let key = request_id.0;
+        let owner = Arc::new(());
         let (tx, rx) = oneshot::channel();
         {
             let mut guard = self.cancels.lock().map_err(|_| SessionError::Unavailable)?;
@@ -119,9 +127,16 @@ impl HostBridgeState {
             if guard.active.len() >= MAX_PENDING_NEXT {
                 return Err(SessionError::Timeout);
             }
-            guard.active.insert(key.clone(), tx);
+            guard.active.insert(
+                key.clone(),
+                PendingNext {
+                    owner: Arc::clone(&owner),
+                    cancel: tx,
+                },
+            );
         }
         let _cleanup = CancelCleanupGuard {
+            owner,
             cancels: Arc::clone(&self.cancels),
             key,
         };
@@ -132,7 +147,9 @@ impl HostBridgeState {
         let sender = {
             let mut guard = self.cancels.lock().map_err(|_| SessionError::Unavailable)?;
             if let Some(tx) = guard.active.remove(&request_id.0) {
-                Some(tx)
+                Some(tx.cancel)
+            } else if guard.completed.contains(&request_id.0) {
+                None
             } else {
                 if !guard.early.iter().any(|entry| entry == &request_id.0) {
                     if guard.early.len() >= MAX_PENDING_NEXT {
@@ -153,6 +170,7 @@ impl HostBridgeState {
 }
 
 struct CancelCleanupGuard {
+    owner: Arc<()>,
     cancels: Arc<Mutex<CancelRegistry>>,
     key: machina_domain::session::RequestId,
 }
@@ -160,7 +178,19 @@ struct CancelCleanupGuard {
 impl Drop for CancelCleanupGuard {
     fn drop(&mut self) {
         if let Ok(mut guard) = self.cancels.lock() {
-            guard.active.remove(&self.key);
+            // A cancelled wait can finish after a replacement registered the same key.
+            if guard
+                .active
+                .get(&self.key)
+                .is_some_and(|pending| Arc::ptr_eq(&pending.owner, &self.owner))
+            {
+                guard.active.remove(&self.key);
+                // A late cancel should not be mistaken for an early cancellation.
+                if guard.completed.len() >= MAX_PENDING_NEXT {
+                    guard.completed.pop_front();
+                }
+                guard.completed.push_back(self.key.clone());
+            }
         }
     }
 }

@@ -36,7 +36,6 @@ export type TauriHostClientOptions = {
 };
 
 const MAX_AFTER_SEQUENCE = 0xffff_fffe;
-let clientSequence = 0;
 
 function defaultInvoke(
   command: HostCommandName,
@@ -50,8 +49,8 @@ function defaultIsAvailable(): boolean {
 }
 
 function createRequestIdGenerator(): () => string {
-  clientSequence += 1;
-  const instance = clientSequence;
+  // The native cancellation registry survives webview reloads.
+  const instance = globalThis.crypto.randomUUID();
   let counter = 0;
   return () => {
     counter += 1;
