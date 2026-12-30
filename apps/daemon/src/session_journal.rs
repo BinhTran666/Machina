@@ -29,4 +29,36 @@ pub trait SessionJournal: Send + Sync {
         limit: u32,
     ) -> impl Future<Output = Result<Vec<JournalRecord>, SessionError>> + Send;
     fn release(&self, owner: &Owner) -> impl Future<Output = Result<(), SessionError>> + Send;
+    fn rotate_lease(
+        &self,
+        current: &Owner,
+        next: &Owner,
+    ) -> impl Future<Output = Result<(), SessionError>> + Send {
+        async move {
+            if current.conversation != next.conversation {
+                return Err(SessionError::Stale);
+            }
+            if current.attempt == next.attempt {
+                return Err(SessionError::Conflict);
+            }
+            self.release(current).await?;
+            self.claim(next).await
+        }
+    }
 }
+
+/// Extension trait for journals that support explicit fencing takeover during recovery.
+pub trait RecoverableJournal: SessionJournal {
+    fn claim_recovery(
+        &self,
+        owner: &Owner,
+    ) -> impl Future<Output = Result<(), SessionError>> + Send;
+}
+
+mod convert;
+mod sqlite;
+
+pub use sqlite::{
+    ReconstructedConversation, SqliteSessionJournal, reconstruct_conversation,
+    reconstruct_from_records,
+};
