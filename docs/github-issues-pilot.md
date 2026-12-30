@@ -25,6 +25,7 @@ Keep comments for new evidence, decisions and handoffs. Fold accepted changes ba
 | Specify | `machina-plan` with `to-spec` and `domain-modeling` | Separate observations, requested outcomes, assumptions and decisions. Give a concrete example and a counterexample for each important rule. |
 | Challenge | A second pass in a fresh context | Try to satisfy the written tests with a broken implementation. Tighten any criterion that allows it. Verify the starting symbols and commands. |
 | Slice | `to-tickets` | One coherent behavior per issue. Link blockers and preserve parent-level integration tests. A blocked ticket stays out of the dispatch queue. |
+| Parallel dispatch | [V3 planning check](parallel-work.md) | Check overlapping tasks together. Record the approved baseline, shared proof and release condition in each affected brief before branching. |
 | Implement | `machina-implement` with `tdd` | Confirm the revision and scope, demonstrate the failing behavior, implement, run focused checks and then `just agent verify`. |
 | Review | `machina-pr` | Map every acceptance ID to evidence. Reproduce CodeRabbit findings, resolve confirmed problems and state missing host evidence. |
 

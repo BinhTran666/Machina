@@ -8,12 +8,12 @@ Follow [docs/styleguide.md](../../docs/styleguide.md) for tokens, elevation, `Se
 
 Every presentational component gets a sibling `*.fixture.tsx` built with `defineFixture` from `src/component-fixtures/define-fixture.ts`. Cover meaningful states (variants, sizes, focus, disabled, empty, error, narrow widths) and use `interact(frame)` for open overlays/focus rings. For composite panes (composer, review dock, toolbar stacks), maintain a surroundings fixture rendering neighboring rows together.
 
-After changing a UI component or token:
+For visible changes, review the smallest set that demonstrates the change. Behavior-only edits without visual impact need automated tests and no screenshots.
 
-1. Run `just fixtures-shot <id|glob> both` (or `just fixtures-compare <machina-id> <ref-png-or-id> both` against a local reference under `.local/fixtures/refs/` or `.local/orca-ref/`). All captures run headless—never open windows or steal desktop focus.
-2. Open the resulting PNG(s) with your image viewer tool (or use the `machina-component-fixtures` stdio MCP server defined in `.mcp.json`).
-3. For non-trivial UI work, ask a fresh read-only reviewer subagent to inspect the screenshot against the Visual Review Rubric in [docs/styleguide.md](../../docs/styleguide.md#visual-review-rubric-for-screenshots--reviewer-subagents) and return `MATCH` / `INTENTIONAL DIFF` / `FIX` rows.
-4. Fix any `FIX` item, re-capture, and re-view until clean.
+1. Choose one exact seeded fixture ID from `just fixtures-list`. Run `just fixtures-shot "<id>" dark` headlessly, substituting the affected theme for a theme-specific change. For a reference comparison use `just fixtures-compare "<id>" "<reference>" dark`. Never take desktop focus.
+2. Inspect that PNG. Add a state, width, density or theme only for a distinct risk, an explicit acceptance criterion or a failing check. For shared palette or contrast changes inspect the affected baselines on a representative fixture. Avoid repeating the whole matrix. Keep automated theme and accessibility coverage.
+3. For non-trivial visual changes, ask a fresh read-only reviewer subagent to inspect the selected evidence against the Visual Review Rubric in [docs/styleguide.md](../../docs/styleguide.md#visual-review-rubric-for-screenshots--reviewer-subagents) and return `MATCH` / `INTENTIONAL DIFF` / `FIX` rows.
+4. Recheck only corrected cases and directly affected neighbors. Reuse evidence for unchanged visuals across review rounds. Report what you actually inspected.
 
 Verify UI changes in the native shell (`just smoke-windows` or native Tauri run) when they depend on IPC, permissions, focus transfer, DPI scaling, IME, or child-webview layering. Headless Chromium screenshots cannot prove native behavior.
 
