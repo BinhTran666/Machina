@@ -129,26 +129,32 @@
   "milestones": [
     {
       "title": "M0 — Establish the engineering baseline",
+      "previousTitle": "M0 — Workspace and feasibility",
       "description": "Completed foundation for the desktop test suite, CI safeguards and shared agent session contracts (#9, #10, #19). Live transport, WSL reconnection and provider checks continue in M1 and M2."
     },
     {
       "title": "M1 — Start and recover a local agent session",
+      "previousTitle": "M1 — Worktrees, ACP runtime and persistence",
       "description": "Choose a worktree, execution host, agent, profile and model. Run a supervised turn through the authenticated daemon. After a desktop restart or WSL disconnect, reconnect to the same session, expire stale approvals and leave uncertain submissions unconfirmed. Never resend them automatically."
     },
     {
       "title": "M2 — Chat, approve and switch without losing work",
+      "previousTitle": "M2 — Chat UI, sessions and MCP toggles",
       "description": "Follow live tool activity, approve or deny a specific action, stop a turn and queue a follow-up. Switch between two worktrees while agents stream. Keep drafts, scroll position and approvals with the right conversation. Verify the live end-to-end workflow and record provider and host coverage in #18."
     },
     {
       "title": "M3 — Review a change and send feedback once",
+      "previousTitle": "M3 — Modular workbench, review queue, diff and docs",
       "description": "Inspect the actual Git diff and check results alongside the request. Draft feedback on a specific change, switch sessions and return without losing it. Deliver it once to the intended agent. If the code moved, flag stale comments and checks before the developer relies on them."
     },
     {
       "title": "M4 — Supervise parallel work from one place",
+      "previousTitle": "M4 — Browser preview, element picker and ACL hardening",
       "description": "See which sessions need a decision and why. Change one requirement across two affected sessions while unrelated work continues. Confirm delivery or show what remains uncertain. Compare direct chats, a shared view and a coordinator prototype on review quality, active time and token cost before choosing how much to automate."
     },
     {
       "title": "M5 — Ship a fast, reliable desktop workbench",
+      "previousTitle": "M5 — Context providers, customization and packaging",
       "description": "Install a signed build, run a real session, review a change, upgrade and resume without losing work. Verify Windows, Windows with WSL2 execution, macOS and Linux separately. Measure startup, idle resource use, typing and session switching during streaming and large diffs. Investigate regressions before release."
     }
   ],
