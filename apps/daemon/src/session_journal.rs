@@ -30,3 +30,11 @@ pub trait SessionJournal: Send + Sync {
     ) -> impl Future<Output = Result<Vec<JournalRecord>, SessionError>> + Send;
     fn release(&self, owner: &Owner) -> impl Future<Output = Result<(), SessionError>> + Send;
 }
+
+mod convert;
+mod sqlite;
+
+pub use sqlite::{
+    ReconstructedConversation, SqliteSessionJournal, reconstruct_conversation,
+    reconstruct_from_records,
+};
