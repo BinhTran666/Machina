@@ -1,7 +1,7 @@
 //! Daemon adapter bridging `SessionJournal` onto `machina-persistence`.
 
 use super::{
-    JournalOffset, JournalRecord, SessionJournal,
+    JournalOffset, JournalRecord, RecoverableJournal, SessionJournal,
     convert::{
         command_to_intent, event_to_db, journal_record_to_stored, map_persistence_error,
         stored_to_journal_record,
@@ -37,12 +37,13 @@ pub struct SqliteSessionJournal {
 }
 
 impl SqliteSessionJournal {
-    /// Opens a journal in fencing takeover mode so a fresh attempt can reclaim crashed work.
+    /// Opens a journal requiring strict exclusive claims by default.
+    /// Use [`RecoverableJournal::claim_recovery`] for explicit fencing takeover.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, SessionError> {
         Self::open_with_config(path, StoreConfig::default())
     }
 
-    /// Opens a journal pinned to a single execution host in fencing takeover mode.
+    /// Opens a journal pinned to a single execution host with strict exclusive claims.
     pub fn open_for_host(
         path: impl AsRef<Path>,
         host: ExecutionHost,
@@ -50,13 +51,13 @@ impl SqliteSessionJournal {
         Self::open_with_config(path, StoreConfig::for_host(host))
     }
 
-    /// Opens a journal with explicit storage configuration in fencing takeover mode.
+    /// Opens a journal with explicit storage configuration and strict exclusive claims.
     pub fn open_with_config(
         path: impl AsRef<Path>,
         config: StoreConfig,
     ) -> Result<Self, SessionError> {
         let store = SessionJournalStore::open(path, config).map_err(map_persistence_error)?;
-        Ok(Self::from_store(store, false))
+        Ok(Self::from_store(store, true))
     }
 
     /// Opens a journal requiring strict exclusive claims (rejects takeover of active writers).
@@ -64,8 +65,7 @@ impl SqliteSessionJournal {
         path: impl AsRef<Path>,
         config: StoreConfig,
     ) -> Result<Self, SessionError> {
-        let store = SessionJournalStore::open(path, config).map_err(map_persistence_error)?;
-        Ok(Self::from_store(store, true))
+        Self::open_with_config(path, config)
     }
 
     fn from_store(store: SessionJournalStore, exclusive: bool) -> Self {
@@ -230,6 +230,22 @@ impl SessionJournal for SqliteSessionJournal {
                 }
                 Err(err) => Err(map_persistence_error(err)),
             }
+        })
+        .await
+    }
+}
+
+impl RecoverableJournal for SqliteSessionJournal {
+    async fn claim_recovery(&self, owner: &Owner) -> Result<(), SessionError> {
+        let inner = Arc::clone(&self.inner);
+        let owner_cloned = owner.clone();
+        let self_cloned = self.clone();
+        run_blocking(move || {
+            let lease = inner
+                .store
+                .claim_takeover(&owner_cloned)
+                .map_err(map_persistence_error)?;
+            self_cloned.store_lease(lease)
         })
         .await
     }

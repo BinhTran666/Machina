@@ -8,14 +8,14 @@ use crate::{
     error::{PersistenceError, classify_open_error, classify_sqlite_error},
     model::{
         DeliveryState, IntentReceipt, JournalEvent, JournalIntent, JournalOffset, JournalPage,
-        ProfileBinding, RecordPayload, StoreConfig, StoreDiagnostic, StoredRecord, TurnUpdate,
-        WriterGeneration, WriterLease,
+        ProfileBinding, RecordPayload, SendMode, StoreConfig, StoreDiagnostic, StoredRecord,
+        TurnUpdate, WriterGeneration, WriterLease,
     },
     recovery::{RecoveredConversation, recover_records},
     schema::initialize_connection,
 };
 use machina_domain::session::{
-    AttemptId, Conversation, EventOrder, ExecutionHost, SessionScope, Turn,
+    AttachmentId, AttemptId, Conversation, EventOrder, ExecutionHost, SessionScope, Turn,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -644,33 +644,24 @@ fn apply_intent_side_effects(
     intent: &JournalIntent,
 ) -> Result<Option<Turn>, PersistenceError> {
     match intent {
-        JournalIntent::Submit { turn, mode, .. } => {
-            let exists: Option<i64> = tx
-                .query_row(
-                    "SELECT 1 FROM submissions WHERE conversation_id = ?1 AND submission_id = ?2",
-                    params![conversation_id, turn.submission.as_str()],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(|err| classify_sqlite_error("submit_check", &err))?;
-            if exists.is_some() {
-                return Err(PersistenceError::DuplicateSubmission);
-            }
-            let _ = tx
-                .execute(
-                    "INSERT INTO submissions
-                     (conversation_id, submission_id, turn_id, attempt_id, intent_offset, send_mode, delivery_state, terminal_kind)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'unconfirmed', NULL)",
-                    params![
-                        conversation_id,
-                        turn.submission.as_str(),
-                        turn.turn.as_str(),
-                        attempt.as_str(),
-                        offset,
-                        send_mode_label(*mode)
-                    ],
-                )
-                .map_err(|err| classify_sqlite_error("submit_insert", &err))?;
+        JournalIntent::Submit {
+            turn,
+            mode,
+            text,
+            attachments,
+        } => {
+            apply_submit_intent(
+                tx,
+                conversation_id,
+                attempt,
+                offset,
+                SubmitIntent {
+                    turn,
+                    mode: *mode,
+                    text,
+                    attachments,
+                },
+            )?;
             Ok(Some(turn.clone()))
         }
         JournalIntent::Permission {
@@ -719,6 +710,136 @@ fn apply_intent_side_effects(
         | JournalIntent::SelectModel { .. }
         | JournalIntent::Stop { .. } => Ok(None),
     }
+}
+
+struct SubmitIntent<'a> {
+    turn: &'a Turn,
+    mode: SendMode,
+    text: &'a str,
+    attachments: &'a [AttachmentId],
+}
+
+fn apply_submit_intent(
+    tx: &Transaction<'_>,
+    conversation_id: i64,
+    attempt: &AttemptId,
+    offset: i64,
+    submit: SubmitIntent<'_>,
+) -> Result<(), PersistenceError> {
+    let existing: Option<(String, String, Option<String>, String, i64)> = tx
+        .query_row(
+            "SELECT send_mode, delivery_state, terminal_kind, turn_id, intent_offset
+             FROM submissions
+             WHERE conversation_id = ?1 AND submission_id = ?2",
+            params![conversation_id, submit.turn.submission.as_str()],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|err| classify_sqlite_error("submit_check", &err))?;
+
+    if let Some(row) = existing {
+        return try_reuse_existing_submission(tx, conversation_id, attempt, offset, submit, row);
+    }
+
+    let initial_delivery = if submit.mode == SendMode::Queue {
+        "queued"
+    } else {
+        "unconfirmed"
+    };
+    let _ = tx
+        .execute(
+            "INSERT INTO submissions
+             (conversation_id, submission_id, turn_id, attempt_id, intent_offset, send_mode, delivery_state, terminal_kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+            params![
+                conversation_id,
+                submit.turn.submission.as_str(),
+                submit.turn.turn.as_str(),
+                attempt.as_str(),
+                offset,
+                send_mode_label(submit.mode),
+                initial_delivery
+            ],
+        )
+        .map_err(|err| classify_sqlite_error("submit_insert", &err))?;
+    Ok(())
+}
+
+fn try_reuse_existing_submission(
+    tx: &Transaction<'_>,
+    conversation_id: i64,
+    attempt: &AttemptId,
+    offset: i64,
+    submit: SubmitIntent<'_>,
+    existing: (String, String, Option<String>, String, i64),
+) -> Result<(), PersistenceError> {
+    let (send_mode, delivery_state, terminal_kind, stored_turn_id, stored_offset) = existing;
+    let is_queue_promotion = send_mode == "queue" && delivery_state == "queued";
+    let is_not_sent_retry = send_mode == "send" && delivery_state == "not_sent";
+    let can_reuse = submit.mode == SendMode::Send
+        && terminal_kind.is_none()
+        && stored_turn_id == submit.turn.turn.as_str()
+        && (is_queue_promotion || is_not_sent_retry);
+    if !can_reuse {
+        return Err(PersistenceError::DuplicateSubmission);
+    }
+    let expected_orig_mode = if is_queue_promotion {
+        SendMode::Queue
+    } else {
+        SendMode::Send
+    };
+    let payload_json: String = tx
+        .query_row(
+            "SELECT payload_json FROM journal_records
+             WHERE conversation_id = ?1 AND journal_offset = ?2",
+            params![conversation_id, stored_offset],
+            |row| row.get(0),
+        )
+        .map_err(|err| classify_sqlite_error("submit_promote_load", &err))?;
+    let JournalIntent::Submit {
+        turn: orig_turn,
+        mode: orig_mode,
+        text: orig_text,
+        attachments: orig_attachments,
+    } = decode_intent(&payload_json)?
+    else {
+        return Err(PersistenceError::DuplicateSubmission);
+    };
+    if orig_mode != expected_orig_mode
+        || &orig_turn != submit.turn
+        || orig_text != submit.text
+        || orig_attachments.as_slice() != submit.attachments
+    {
+        return Err(PersistenceError::DuplicateSubmission);
+    }
+    let updated = tx
+        .execute(
+            "UPDATE submissions
+             SET attempt_id = ?3, intent_offset = ?4, send_mode = 'send', delivery_state = 'unconfirmed'
+             WHERE conversation_id = ?1 AND submission_id = ?2
+               AND send_mode = ?5 AND delivery_state = ?6 AND terminal_kind IS NULL",
+            params![
+                conversation_id,
+                submit.turn.submission.as_str(),
+                attempt.as_str(),
+                offset,
+                send_mode,
+                delivery_state
+            ],
+        )
+        .map_err(|err| classify_sqlite_error("submit_promote", &err))?;
+    if updated != 1 {
+        return Err(PersistenceError::DuplicateSubmission);
+    }
+    Ok(())
 }
 
 fn record_decision_intent(

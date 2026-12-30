@@ -194,6 +194,26 @@ impl ReplayContext {
     ) {
         match mode {
             SendMode::Send => {
+                let key = turn.turn_id.0.as_str();
+                if let Some(&idx) = self.turn_index_by_id.get(key) {
+                    let entry = &mut self.turns[idx];
+                    let is_valid_promotion = entry.outcome == RecoveredTurnOutcome::Queued
+                        && entry.turn == *turn
+                        && entry.prompt == text
+                        && entry.attachments == attachments;
+                    let is_retry_after_not_sent = entry.outcome == RecoveredTurnOutcome::NotSent
+                        && entry.turn == *turn
+                        && entry.prompt == text
+                        && entry.attachments == attachments;
+                    if is_valid_promotion || is_retry_after_not_sent {
+                        entry.attempt_id = attempt.clone();
+                        text.clone_into(&mut entry.prompt);
+                        entry.attachments = attachments.to_vec();
+                        entry.delivery = Delivery::Unconfirmed;
+                        entry.outcome = RecoveredTurnOutcome::Unconfirmed;
+                    }
+                    return;
+                }
                 let idx = self.ensure_turn(turn, attempt);
                 let entry = &mut self.turns[idx];
                 entry.turn = turn.clone();
@@ -204,6 +224,9 @@ impl ReplayContext {
                 entry.outcome = RecoveredTurnOutcome::Unconfirmed;
             }
             SendMode::Queue => {
+                if self.turn_index_by_id.contains_key(turn.turn_id.0.as_str()) {
+                    return;
+                }
                 let idx = self.ensure_turn(turn, attempt);
                 let entry = &mut self.turns[idx];
                 entry.turn = turn.clone();

@@ -35,6 +35,18 @@ async fn reconnect_and_assert_retry_blocked(
             .await,
         Err(SessionError::Conflict)
     );
+    assert_eq!(
+        h.service
+            .submit(submit_cmd(
+                scope,
+                "t1",
+                "s1-retry",
+                "send",
+                "Apply refactor safely"
+            )?)
+            .await,
+        Err(SessionError::Conflict)
+    );
     Ok(())
 }
 

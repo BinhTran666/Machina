@@ -1,7 +1,8 @@
 //! Integration tests for the daemon `SqliteSessionJournal` bridge and client reconstruction.
 
 use machina_daemon::session_journal::{
-    JournalOffset, JournalRecord, SessionJournal, SqliteSessionJournal, reconstruct_conversation,
+    JournalOffset, JournalRecord, RecoverableJournal, SessionJournal, SqliteSessionJournal,
+    reconstruct_conversation,
 };
 use machina_domain::session::{ExecutionHost as DomainExecutionHost, SessionScope as Owner};
 use machina_ipc_protocol::{CommandFrame, EventFrame, SessionCommand, SessionError, SessionScope};
@@ -180,7 +181,11 @@ async fn crash_recovery_and_stale_writer_fencing_work_through_session_journal() 
     assert_eq!(state.submissions[0].delivery, DeliveryState::Unconfirmed);
     assert_eq!(state.submissions[0].outcome, TurnOutcome::Incomplete);
 
-    s_err(recovered_writer.claim(&owner_a2).await)?;
+    assert_eq!(
+        recovered_writer.claim(&owner_a2).await,
+        Err(SessionError::Conflict)
+    );
+    s_err(recovered_writer.claim_recovery(&owner_a2).await)?;
     let stale_append: CommandFrame = decode(json!({
         "protocolVersion": 1,
         "scope": scope_a1,
@@ -230,9 +235,12 @@ async fn crash_recovery_and_stale_writer_fencing_work_through_session_journal() 
         Err(SessionError::Stale)
     );
     s_err(recovered_writer.release(&owner_a2).await)?;
+    assert_readonly_reopen(&db, scope_a1).await
+}
 
+async fn assert_readonly_reopen(db: &std::path::Path, scope_a1: SessionScope) -> TestResult {
     let ro = s_err(SqliteSessionJournal::open_with_config(
-        &db,
+        db,
         StoreConfig::read_only(),
     ))?;
     let mut scope_a3 = scope_a1;
@@ -286,7 +294,8 @@ async fn rejects_expired_permission_competing_exclusive_writer_and_foreign_host(
     drop(journal);
 
     let takeover = s_err(SqliteSessionJournal::open(&db))?;
-    s_err(takeover.claim(&owner_a2).await)?;
+    assert_eq!(takeover.claim(&owner_a2).await, Err(SessionError::Conflict));
+    s_err(takeover.claim_recovery(&owner_a2).await)?;
     let expired_reply: CommandFrame = decode(json!({
         "protocolVersion": 1,
         "scope": scope_a2,
@@ -310,5 +319,75 @@ async fn rejects_expired_permission_competing_exclusive_writer_and_foreign_host(
         DomainExecutionHost::Windows,
     ))?;
     assert_eq!(pinned.claim(&owner_a1).await, Err(SessionError::Stale));
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn queue_promotion_round_trips_through_bridge_and_rejects_bad_retries() -> TestResult {
+    let traces: Value = serde_json::from_str(TRACE).map_err(|err| format!("{err:?}"))?;
+    let dir = tempfile::tempdir().map_err(|err| format!("{err:?}"))?;
+    let db = dir.path().join("bridge-queue-promote.sqlite3");
+    let scope_a1: SessionScope = decode(traces["rich"]["scope"].clone())?;
+    let owner_a1 = Owner::from(&scope_a1);
+
+    let journal = s_err(SqliteSessionJournal::open(&db))?;
+    s_err(journal.claim(&owner_a1).await)?;
+    let queue_cmd: CommandFrame = decode(json!({
+        "protocolVersion": 1,
+        "scope": scope_a1,
+        "command": {
+            "kind": "submit",
+            "turn": { "turnId": "t2", "submissionId": "s2" },
+            "mode": "queue",
+            "text": "Follow up",
+            "attachments": ["a1"]
+        }
+    }))?;
+    s_err(
+        journal
+            .append(&owner_a1, JournalRecord::Intent(queue_cmd.clone()))
+            .await,
+    )?;
+    let before = s_err(reconstruct_conversation(&journal, &owner_a1.conversation, 8).await)?;
+    assert_eq!(before.submissions.len(), 1);
+    assert_eq!(before.submissions[0].mode, SendMode::Queue);
+    assert_eq!(before.submissions[0].delivery, DeliveryState::Queued);
+
+    let promote_cmd: CommandFrame = decode(json!({
+        "protocolVersion": 1,
+        "scope": scope_a1,
+        "command": {
+            "kind": "submit",
+            "turn": { "turnId": "t2", "submissionId": "s2" },
+            "mode": "send",
+            "text": "Follow up",
+            "attachments": ["a1"]
+        }
+    }))?;
+    s_err(
+        journal
+            .append(&owner_a1, JournalRecord::Intent(promote_cmd.clone()))
+            .await,
+    )?;
+    assert_eq!(
+        journal
+            .append(&owner_a1, JournalRecord::Intent(promote_cmd))
+            .await,
+        Err(SessionError::Conflict)
+    );
+    assert_eq!(
+        journal
+            .append(&owner_a1, JournalRecord::Intent(queue_cmd))
+            .await,
+        Err(SessionError::Conflict)
+    );
+    s_err(journal.release(&owner_a1).await)?;
+
+    let reopened = s_err(SqliteSessionJournal::open(&db))?;
+    let after = s_err(reconstruct_conversation(&reopened, &owner_a1.conversation, 8).await)?;
+    assert_eq!(after.submissions.len(), 1);
+    assert_eq!(after.submissions[0].mode, SendMode::Send);
+    assert_eq!(after.submissions[0].delivery, DeliveryState::Unconfirmed);
+    assert_eq!(after.submissions[0].text, "Follow up");
     Ok(())
 }

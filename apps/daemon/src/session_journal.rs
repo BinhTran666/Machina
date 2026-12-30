@@ -31,6 +31,14 @@ pub trait SessionJournal: Send + Sync {
     fn release(&self, owner: &Owner) -> impl Future<Output = Result<(), SessionError>> + Send;
 }
 
+/// Extension trait for journals that support explicit fencing takeover during recovery.
+pub trait RecoverableJournal: SessionJournal {
+    fn claim_recovery(
+        &self,
+        owner: &Owner,
+    ) -> impl Future<Output = Result<(), SessionError>> + Send;
+}
+
 mod convert;
 mod sqlite;
 

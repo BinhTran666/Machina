@@ -11,8 +11,9 @@ use machina_daemon::{
 };
 use machina_domain::session::{Conversation, SessionScope as Owner};
 use machina_ipc_protocol::{
-    Capabilities, CatalogEntry, CatalogQuery, CatalogReply, CommandFrame, ProtocolVersion,
-    SessionCommand, SessionError, SessionEvent, SessionScope,
+    AttachmentId, Capabilities, CatalogEntry, CatalogQuery, CatalogReply, CommandFrame, Delivery,
+    ProtocolVersion, SendMode, SessionCommand, SessionError, SessionEvent, SessionScope, TurnRef,
+    TurnUpdate,
 };
 use serde_json::{Value, from_value, json};
 use std::{
@@ -265,10 +266,20 @@ impl SessionDriver for RecordingDriver {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct RecordedSubmission {
+    turn: TurnRef,
+    mode: SendMode,
+    text: String,
+    attachments: Vec<AttachmentId>,
+    delivery: Delivery,
+}
+
 struct JournalState {
     records: Vec<JournalRecord>,
     owners: HashMap<Conversation, Owner>,
     blocked_owners: HashSet<Conversation>,
+    submissions: HashMap<(Conversation, String), RecordedSubmission>,
     fail_next_intent: Option<SessionError>,
 }
 
@@ -285,6 +296,7 @@ impl FaultInjectingJournal {
                 records: Vec::new(),
                 owners: HashMap::new(),
                 blocked_owners: HashSet::new(),
+                submissions: HashMap::new(),
                 fail_next_intent: None,
             })),
             log,
@@ -390,6 +402,7 @@ impl SessionJournal for FaultInjectingJournal {
         {
             return Err(err);
         }
+        enforce_fake_submission_rules(&mut guard.submissions, &owner.conversation, &record)?;
         guard.records.push(record);
         Ok(())
     }
@@ -573,4 +586,85 @@ pub(crate) fn turn_event(turn_id: &str, sub_id: &str, update: Value) -> TestResu
         "turn": { "turnId": turn_id, "submissionId": sub_id },
         "update": update,
     }))
+}
+
+fn enforce_fake_submission_rules(
+    submissions: &mut HashMap<(Conversation, String), RecordedSubmission>,
+    conversation: &Conversation,
+    record: &JournalRecord,
+) -> Result<(), SessionError> {
+    match record {
+        JournalRecord::Intent(CommandFrame {
+            command:
+                SessionCommand::Submit {
+                    turn,
+                    mode,
+                    text,
+                    attachments,
+                },
+            ..
+        }) => {
+            let key = (
+                conversation.clone(),
+                turn.submission_id.0.as_str().to_owned(),
+            );
+            if let Some(existing) = submissions.get_mut(&key) {
+                let valid_promotion = existing.mode == SendMode::Queue
+                    && existing.delivery == Delivery::Queued
+                    && *mode == SendMode::Send
+                    && existing.turn == *turn
+                    && existing.text == *text
+                    && existing.attachments == *attachments;
+                let valid_retry = existing.mode == SendMode::Send
+                    && existing.delivery == Delivery::NotSent
+                    && *mode == SendMode::Send
+                    && existing.turn == *turn
+                    && existing.text == *text
+                    && existing.attachments == *attachments;
+                if !valid_promotion && !valid_retry {
+                    return Err(SessionError::Conflict);
+                }
+                existing.mode = SendMode::Send;
+                existing.delivery = Delivery::Unconfirmed;
+                existing.text.clone_from(text);
+                existing.attachments.clone_from(attachments);
+            } else {
+                let delivery = if *mode == SendMode::Queue {
+                    Delivery::Queued
+                } else {
+                    Delivery::Unconfirmed
+                };
+                submissions.insert(
+                    key,
+                    RecordedSubmission {
+                        turn: turn.clone(),
+                        mode: *mode,
+                        text: text.clone(),
+                        attachments: attachments.clone(),
+                        delivery,
+                    },
+                );
+            }
+        }
+        JournalRecord::Event(frame) => {
+            if let SessionEvent::Turn {
+                turn,
+                update: TurnUpdate::Delivery { state },
+            } = &frame.event
+            {
+                let key = (
+                    conversation.clone(),
+                    turn.submission_id.0.as_str().to_owned(),
+                );
+                if let Some(existing) = submissions.get_mut(&key)
+                    && (*state == Delivery::Acknowledged
+                        || existing.delivery != Delivery::Acknowledged)
+                {
+                    existing.delivery = *state;
+                }
+            }
+        }
+        JournalRecord::Intent(_) => {}
+    }
+    Ok(())
 }

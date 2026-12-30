@@ -532,3 +532,56 @@ async fn ac4_queue_cancel_race_and_same_attempt_late_completion_are_safe() -> Te
     );
     Ok(())
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn ac4_failed_promotion_intent_rolls_back_queued_item_and_pauses() -> TestResult<()> {
+    let entry = rich_catalog_entry()?;
+    let scope = rich_scope("a1")?;
+    let conv = Owner::from(&scope).conversation;
+    let t2: TurnRef = decode(json!({ "turnId": "t2", "submissionId": "s2" }))?;
+    let h = TestHarness::new(SupervisorConfig::for_host(scope.host.clone()), vec![entry]);
+    h.start_ready(
+        &scope,
+        full_caps(),
+        json!({ "modelId": "local", "effort": "low" }),
+    )
+    .await?;
+    h.service
+        .submit(submit_cmd(&scope, "t1", "s1", "send", "First")?)
+        .await?;
+    h.service
+        .submit(submit_cmd(&scope, "t2", "s2", "queue", "Second")?)
+        .await?;
+    let _q = h.service.next(&scope, 1).await?;
+
+    h.journal.fail_next_intent(SessionError::Unavailable)?;
+    h.driver.push_event(
+        scope.clone(),
+        turn_event(
+            "t1",
+            "s1",
+            json!({ "kind": "completed", "reason": "endTurn" }),
+        )?,
+    )?;
+    assert_eq!(
+        h.service.next(&scope, 2).await.err(),
+        Some(SessionError::Unavailable)
+    );
+    let snap = h
+        .service
+        .session_snapshot(&conv)
+        .ok_or_else(|| TestError::msg("missing snapshot"))?;
+    assert_eq!(snap.queue_len, 1);
+    assert_eq!(snap.queue_status, QueueStatus::Paused);
+    assert_eq!(snap.submission_state(&t2), Some(SubmissionState::Queued));
+    assert_eq!(h.service.resume_queue(&scope).await?, Some(t2));
+    assert_eq!(
+        h.driver
+            .calls()?
+            .iter()
+            .filter(|f| command_kind(&f.command) == "submit")
+            .count(),
+        2
+    );
+    Ok(())
+}

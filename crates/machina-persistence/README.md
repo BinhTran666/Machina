@@ -28,9 +28,11 @@ Current schema version: `2` (`STRICT` tables).
 ## Writer ownership and isolation
 
 - Conversations are keyed structurally by `(host_kind, host_distro, worktree_id, provider_id, profile_id, session_id)`. Case-sensitive separators (`Oak/a`, `oak/a`, `Oak\a`) and identical session IDs across hosts stay completely isolated.
-- `claim_exclusive` fails with `WriterConflict` if an active writer exists. `claim_takeover` increments `writer_generation`, marks the prior attempt `superseded`, and expires all pending approvals for that conversation.
+- `claim_exclusive` fails with `WriterConflict` if an active writer exists. `claim_takeover` increments `writer_generation`, marks the prior attempt `superseded`, and expires all pending approvals for that conversation. The daemon bridge defaults `open`, `open_for_host`, and `open_with_config` to exclusive claims; explicit recovery takeover runs through `RecoverableJournal::claim_recovery`.
 - Reusing a retired `AttemptId` fails with `StaleAttempt`. Stale leases fail `commit_intent`, `append_event`, and `release` with `StaleGeneration` without affecting the current owner.
 - Optional `StoreConfig::for_host(host)` pins `store_metadata` to one execution host and rejects conflicting hosts with `HostBindingConflict`. `bind_profile` rejects rebinding `(host, provider, profile_id)` to a different `BindingKey` with `ProfileBindingConflict`.
+- A `SendMode::Queue` intent starts with `delivery_state = 'queued'` and allows exactly one atomic promotion to `SendMode::Send` (`delivery_state = 'unconfirmed'`) when `turn_id`, `submission_id`, `text`, and `attachments` match the original stored `Queue` intent and `terminal_kind IS NULL`. All other duplicates, changed payloads, second promotions, and mismatched `turn_id` values fail with `DuplicateSubmission`.
+- A `SendMode::Send` intent marked `delivery_state = 'not_sent'` with `terminal_kind IS NULL` may atomically retry to `delivery_state = 'unconfirmed'` only when `turn_id`, `submission_id`, `text`, and `attachments` match the original stored `Send` intent; tampered payloads or terminal submissions fail with `DuplicateSubmission`.
 
 ## Resume cursor and bounded pagination
 

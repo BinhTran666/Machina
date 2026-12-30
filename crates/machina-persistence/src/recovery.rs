@@ -312,27 +312,7 @@ fn apply_intent(state: &mut ReplayState, record: &StoredRecord, intent: &Journal
             text,
             attachments,
         } => {
-            if state.submission_index.contains_key(&turn.submission) {
-                return;
-            }
-            let idx = state.recovered.submissions.len();
-            state.submission_index.insert(turn.submission.clone(), idx);
-            state.recovered.submissions.push(RecoveredSubmission {
-                turn: turn.clone(),
-                attempt: record.scope.attempt.clone(),
-                intent_offset: record.offset,
-                mode: *mode,
-                text: text.clone(),
-                attachments: attachments.clone(),
-                delivery: DeliveryState::Unconfirmed,
-                text_output: String::new(),
-                tools: Vec::new(),
-                plan: Vec::new(),
-                context: None,
-                child_work: Vec::new(),
-                requests: Vec::new(),
-                outcome: TurnOutcome::Incomplete,
-            });
+            apply_submit_intent(state, record, turn, *mode, text, attachments);
         }
         JournalIntent::Permission {
             turn,
@@ -381,6 +361,59 @@ fn apply_intent(state: &mut ReplayState, record: &StoredRecord, intent: &Journal
         }
         JournalIntent::Resume { .. } | JournalIntent::Stop { .. } => {}
     }
+}
+
+fn apply_submit_intent(
+    state: &mut ReplayState,
+    record: &StoredRecord,
+    turn: &Turn,
+    mode: SendMode,
+    text: &str,
+    attachments: &[AttachmentId],
+) {
+    if let Some(&idx) = state.submission_index.get(&turn.submission) {
+        let existing = &mut state.recovered.submissions[idx];
+        let can_promote =
+            existing.mode == SendMode::Queue && existing.delivery == DeliveryState::Queued;
+        let can_retry =
+            existing.mode == SendMode::Send && existing.delivery == DeliveryState::NotSent;
+        if (can_promote || can_retry)
+            && existing.outcome == TurnOutcome::Incomplete
+            && mode == SendMode::Send
+            && existing.turn == *turn
+            && existing.text == text
+            && existing.attachments == attachments
+        {
+            existing.attempt = record.scope.attempt.clone();
+            existing.intent_offset = record.offset;
+            existing.mode = SendMode::Send;
+            existing.delivery = DeliveryState::Unconfirmed;
+        }
+        return;
+    }
+    let idx = state.recovered.submissions.len();
+    state.submission_index.insert(turn.submission.clone(), idx);
+    let delivery = if mode == SendMode::Queue {
+        DeliveryState::Queued
+    } else {
+        DeliveryState::Unconfirmed
+    };
+    state.recovered.submissions.push(RecoveredSubmission {
+        turn: turn.clone(),
+        attempt: record.scope.attempt.clone(),
+        intent_offset: record.offset,
+        mode,
+        text: text.to_owned(),
+        attachments: attachments.to_vec(),
+        delivery,
+        text_output: String::new(),
+        tools: Vec::new(),
+        plan: Vec::new(),
+        context: None,
+        child_work: Vec::new(),
+        requests: Vec::new(),
+        outcome: TurnOutcome::Incomplete,
+    });
 }
 
 fn apply_event(

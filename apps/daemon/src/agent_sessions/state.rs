@@ -356,6 +356,13 @@ impl ConversationState {
         self.submissions.get(&turn_key(turn)).copied()
     }
 
+    pub(super) fn has_unconfirmed_turn_id(&self, turn_id: &machina_ipc_protocol::TurnId) -> bool {
+        let target = turn_id.0.as_str();
+        self.submissions
+            .iter()
+            .any(|((tid, _), state)| tid == target && *state == SubmissionState::Unconfirmed)
+    }
+
     pub(super) fn unconfirmed_turns(&self) -> Vec<TurnRef> {
         self.submission_turns
             .values()

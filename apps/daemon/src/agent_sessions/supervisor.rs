@@ -16,7 +16,7 @@ use super::{
 use crate::{
     agent_catalog::AgentCatalog,
     session_driver::SessionDriver,
-    session_journal::{JournalOffset, JournalRecord, SessionJournal},
+    session_journal::{JournalOffset, JournalRecord, RecoverableJournal, SessionJournal},
     transport::HostChannel,
 };
 use machina_domain::session::{
@@ -189,8 +189,9 @@ impl Drop for EventWriteGuard<'_> {
 
 struct QueuedPromotion {
     owner: Owner,
+    scope: SessionScope,
     admitted: AdmittedCommand,
-    turn: TurnRef,
+    follow_up: QueuedFollowUp,
 }
 
 /// Execution-host supervisor managing independent agent conversations.
@@ -250,11 +251,13 @@ where
         session.client_attachment = ClientAttachment::Detached;
         let mut invalidated_requests = Vec::new();
         let preserved_active_turn = session.turn.active_turn_ref().cloned();
-        if let Some(tracker) = session.turn.tracker_mut()
-            && let Some(req) = tracker.pending.take()
-        {
-            invalidated_requests.push(req.request_id.clone());
-            tracker.unsettled = Some(req);
+        if let Some(tracker) = session.turn.tracker_mut() {
+            if let Some(req) = tracker.pending.take() {
+                invalidated_requests.push(req.request_id.clone());
+                tracker.unsettled = Some(req);
+            } else if let Some(req) = &tracker.unsettled {
+                invalidated_requests.push(req.request_id.clone());
+            }
         }
         Ok(DesktopDisconnectReport {
             conversation: conversation.clone(),
@@ -264,42 +267,71 @@ where
     }
 
     /// Reattaches a fresh desktop client attempt to a surviving host session.
+    /// Rotates the writer lease before updating scope so durable writes stay valid.
     /// Never replays a running turn and never revives a prior approval prompt.
     pub async fn reattach_desktop(
         &self,
         new_scope: SessionScope,
     ) -> Result<DesktopReattachReport, SessionError> {
         self.check_host(&new_scope)?;
+        self.check_worktree(&new_scope.worktree_id.0)?;
         let conv = Owner::from(&new_scope).conversation;
-        let (draft, active_turn, expired_requests) = {
-            let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-            let session = guard
-                .conversations
-                .get_mut(&conv)
-                .ok_or(SessionError::Stale)?;
+        let new_owner = Owner::from(&new_scope);
+        let old_owner = {
+            let guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+            let session = guard.conversations.get(&conv).ok_or(SessionError::Stale)?;
             if !session.is_live_writer() {
                 return Err(SessionError::Stale);
             }
             if session.scope.attempt_id == new_scope.attempt_id {
                 return Err(SessionError::Conflict);
             }
-            let mut expired = Vec::new();
-            if let Some(tracker) = session.turn.tracker_mut() {
-                if let Some(req) = tracker.pending.take() {
-                    expired.push(req.request_id);
-                }
-                if let Some(req) = tracker.unsettled.take() {
-                    expired.push(req.request_id);
-                }
+            session.writer_owner.clone()
+        };
+        self.journal.release(&old_owner).await?;
+        if let Err(err) = self.journal.claim(&new_owner).await {
+            let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+            if let Some(session) = guard.conversations.get_mut(&conv)
+                && session.writer_owner == old_owner
+            {
+                session.lifecycle = SessionLifecycle::Disconnected;
+                session.queue_status = QueueStatus::Paused;
             }
-            session.scope = new_scope.clone();
-            session.client_attachment = ClientAttachment::Attached;
-            session.stream.reset_for_new_attempt();
-            (
-                session.draft.clone(),
-                session.turn.active_turn_ref().cloned(),
-                expired,
-            )
+            return Err(err);
+        }
+        let reattached = {
+            let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+            let Some(session) = guard.conversations.get_mut(&conv) else {
+                return Err(SessionError::Stale);
+            };
+            if !session.is_live_writer() || session.writer_owner != old_owner {
+                None
+            } else {
+                let mut expired = Vec::new();
+                if let Some(tracker) = session.turn.tracker_mut() {
+                    if let Some(req) = tracker.pending.take() {
+                        expired.push(req.request_id);
+                    }
+                    if let Some(req) = tracker.unsettled.take() {
+                        expired.push(req.request_id);
+                    }
+                }
+                session.writer_owner = new_owner.clone();
+                session.scope = new_scope.clone();
+                session.client_attachment = ClientAttachment::Attached;
+                session.stream.reset_for_new_attempt();
+                Some((
+                    session.draft.clone(),
+                    session.turn.active_turn_ref().cloned(),
+                    expired,
+                ))
+            }
+        };
+        let Some((draft, active_turn, expired_requests)) = reattached else {
+            if self.journal.release(&new_owner).await.is_err() {
+                // Preserve stale error when losing a concurrent reattach/disconnect race.
+            }
+            return Err(SessionError::Stale);
         };
         let records = self.read_all_records(&conv).await?;
         let recovered = recover_conversation(&conv, &records);
@@ -393,7 +425,7 @@ where
         })
     }
 
-    /// Recovers durable history, draft, and unconfirmed turns under a fresh writer lease.
+    /// Recovers durable history, draft, and unconfirmed turns under an exclusive writer lease.
     /// Dispatches zero commands to the driver and restores zero actionable approvals.
     pub async fn recover_session(
         &self,
@@ -405,9 +437,41 @@ where
         let entry = self.resolve_catalog_entry(&scope).await?;
         let policy_caps = validate_catalog_entry(&entry, self.config.policy_capabilities)?;
 
-        let mut claim_guard = self.begin_claim(&owner.conversation)?;
+        let claim_guard = self.begin_claim(&owner.conversation)?;
         self.journal.claim(&owner).await?;
+        self.recover_session_after_claim(scope, owner, entry, policy_caps, claim_guard)
+            .await
+    }
 
+    /// Explicitly takes over writer ownership for recovery, fencing any stale writer.
+    /// Dispatches zero commands to the driver and restores zero actionable approvals.
+    pub async fn recover_session_with_takeover(
+        &self,
+        scope: SessionScope,
+    ) -> Result<RecoveredSession, SessionError>
+    where
+        J: RecoverableJournal,
+    {
+        self.check_host(&scope)?;
+        self.check_worktree(&scope.worktree_id.0)?;
+        let owner = Owner::from(&scope);
+        let entry = self.resolve_catalog_entry(&scope).await?;
+        let policy_caps = validate_catalog_entry(&entry, self.config.policy_capabilities)?;
+
+        let claim_guard = self.begin_claim(&owner.conversation)?;
+        self.journal.claim_recovery(&owner).await?;
+        self.recover_session_after_claim(scope, owner, entry, policy_caps, claim_guard)
+            .await
+    }
+
+    async fn recover_session_after_claim(
+        &self,
+        scope: SessionScope,
+        owner: Owner,
+        entry: CatalogEntry,
+        policy_caps: Capabilities,
+        mut claim_guard: ClaimGuard<'_>,
+    ) -> Result<RecoveredSession, SessionError> {
         let records = match self.read_all_records(&owner.conversation).await {
             Ok(records) => records,
             Err(err) => {
@@ -436,7 +500,14 @@ where
         state.queue_status = QueueStatus::Paused;
         for turn in &recovered.turns {
             let mapped = match turn.outcome {
-                RecoveredTurnOutcome::Queued => SubmissionState::Queued,
+                RecoveredTurnOutcome::Queued => {
+                    state.queue.push_back(QueuedFollowUp {
+                        turn: turn.turn.clone(),
+                        text: turn.prompt.clone(),
+                        attachments: turn.attachments.clone(),
+                    });
+                    SubmissionState::Queued
+                }
                 RecoveredTurnOutcome::NotSent => SubmissionState::NotSent,
                 RecoveredTurnOutcome::Unconfirmed => SubmissionState::Unconfirmed,
                 RecoveredTurnOutcome::InterruptedAfterAck => SubmissionState::Acknowledged,
@@ -540,7 +611,7 @@ where
         };
         match promotion {
             Some(item) => {
-                let turn = item.turn.clone();
+                let turn = item.follow_up.turn.clone();
                 self.execute_promotion(&conv, item).await?;
                 Ok(Some(turn))
             }
@@ -771,11 +842,11 @@ where
                 .journal
                 .read(conversation, JournalOffset(offset), READ_PAGE_LIMIT)
                 .await?;
-            let count = page.len();
-            records.extend(page);
-            if count < READ_PAGE_LIMIT as usize {
+            if page.is_empty() {
                 break;
             }
+            let count = page.len();
+            records.extend(page);
             offset = offset
                 .checked_add(u64::try_from(count).map_err(|_| SessionError::Invalid)?)
                 .ok_or(SessionError::Invalid)?;
@@ -952,7 +1023,17 @@ where
             return Ok(());
         }
 
-        let recovered = self.recover_session(command.scope.clone()).await?;
+        let existing_recovered = self.state.lock().ok().and_then(|guard| {
+            guard.conversations.get(&conv).and_then(|session| {
+                (session.lifecycle == SessionLifecycle::Recovered && session.scope == command.scope)
+                    .then_some(())
+            })
+        });
+        let recovered = if existing_recovered.is_some() {
+            None
+        } else {
+            Some(self.recover_session(command.scope.clone()).await?)
+        };
         let admission_result = {
             let guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
             let session = guard.conversations.get(&conv).ok_or(SessionError::Stale)?;
@@ -1033,12 +1114,16 @@ where
             )?;
             (session.writer_owner.clone(), admitted)
         };
+        let scope = admitted.frame().scope.clone();
         self.journal
             .append(&owner, JournalRecord::Intent(admitted.frame().clone()))
             .await?;
         self.driver.dispatch(admitted).await?;
         let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-        if let Some(session) = guard.conversations.get_mut(&conv) {
+        if let Some(session) = guard.conversations.get_mut(&conv)
+            && session.scope == scope
+            && session.writer_owner == owner
+        {
             session.model = Some(model);
         }
         Ok(())
@@ -1065,11 +1150,15 @@ where
             let admitted = session.admission().admit(command)?;
             (session.writer_owner.clone(), admitted)
         };
+        let scope = admitted.frame().scope.clone();
         self.journal
             .append(&owner, JournalRecord::Intent(admitted.frame().clone()))
             .await?;
         let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-        if let Some(session) = guard.conversations.get_mut(&conv) {
+        if let Some(session) = guard.conversations.get_mut(&conv)
+            && session.scope == scope
+            && session.writer_owner == owner
+        {
             session.draft = text;
         }
         Ok(())
@@ -1109,6 +1198,9 @@ where
                     | SubmissionState::Failed(_),
                 ) => return Err(SessionError::Conflict),
             }
+            if session.has_unconfirmed_turn_id(&turn.turn_id) {
+                return Err(SessionError::Conflict);
+            }
             if session.lifecycle != SessionLifecycle::Ready {
                 return Err(SessionError::Stale);
             }
@@ -1120,6 +1212,7 @@ where
             (session.writer_owner.clone(), admitted)
         };
 
+        let scope = admitted.frame().scope.clone();
         if let Err(err) = self
             .journal
             .append(&owner, JournalRecord::Intent(admitted.frame().clone()))
@@ -1127,6 +1220,8 @@ where
         {
             let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
             if let Some(session) = guard.conversations.get_mut(&conv)
+                && session.scope == scope
+                && session.writer_owner == owner
                 && matches!(session.turn, ActiveTurnSlot::PersistingIntent(_))
                 && session.turn.active_turn_ref() == Some(&turn)
             {
@@ -1136,14 +1231,16 @@ where
             return Err(err);
         }
 
-        let scope = admitted.frame().scope.clone();
         {
             let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
             let session = guard
                 .conversations
                 .get_mut(&conv)
                 .ok_or(SessionError::Interrupted)?;
-            if session.lifecycle != SessionLifecycle::Ready || session.scope != scope {
+            if session.lifecycle != SessionLifecycle::Ready
+                || session.scope != scope
+                || session.writer_owner != owner
+            {
                 return Err(SessionError::Interrupted);
             }
             session.turn = ActiveTurnSlot::Dispatching(TurnTracker::new(turn.clone()));
@@ -1166,6 +1263,8 @@ where
             Ok(()) => {
                 let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
                 if let Some(session) = guard.conversations.get_mut(conv)
+                    && session.scope == *scope
+                    && session.writer_owner == *owner
                     && matches!(session.turn, ActiveTurnSlot::Dispatching(_))
                     && session.turn.active_turn_ref() == Some(turn)
                 {
@@ -1178,7 +1277,10 @@ where
             Err(err) => {
                 {
                     let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-                    if let Some(session) = guard.conversations.get_mut(conv) {
+                    if let Some(session) = guard.conversations.get_mut(conv)
+                        && session.scope == *scope
+                        && session.writer_owner == *owner
+                    {
                         session.record_submission(turn, SubmissionState::Unconfirmed);
                         if session.turn.active_turn_ref() == Some(turn) {
                             session.turn = ActiveTurnSlot::Idle;
@@ -1192,7 +1294,9 @@ where
                         guard
                             .conversations
                             .get(conv)
-                            .filter(|session| &session.scope == scope)
+                            .filter(|session| {
+                                &session.scope == scope && &session.writer_owner == owner
+                            })
                             .and_then(|session| next_order(session.stream.next_sequence).ok())
                     };
                     if let Some(seq) = next_seq {
@@ -1215,6 +1319,7 @@ where
                             && let Ok(mut guard) = self.state.lock()
                             && let Some(session) = guard.conversations.get_mut(conv)
                             && &session.scope == scope
+                            && &session.writer_owner == owner
                         {
                             session.stream.push(frame);
                         }
@@ -1263,10 +1368,7 @@ where
             .append(&owner, JournalRecord::Intent(admitted.frame().clone()))
             .await
         {
-            let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-            if let Some(session) = guard.conversations.get_mut(&conv) {
-                session.record_submission(&turn, SubmissionState::NotSent);
-            }
+            self.reset_submission_if_owner(&conv, &scope, &owner, &turn, SubmissionState::NotSent)?;
             return Err(err);
         }
 
@@ -1279,12 +1381,15 @@ where
                 .conversations
                 .get(&conv)
                 .ok_or(SessionError::Interrupted)?;
+            if session.scope != scope || session.writer_owner != owner {
+                return Err(SessionError::Stale);
+            }
             next_order(session.stream.next_sequence)?
         };
 
         let queued_frame = EventFrame {
             protocol_version: ProtocolVersion,
-            scope,
+            scope: scope.clone(),
             sequence: EventOrder(seq),
             event: SessionEvent::Turn {
                 turn: turn.clone(),
@@ -1298,10 +1403,7 @@ where
             .append(&owner, JournalRecord::Event(queued_frame.clone()))
             .await
         {
-            let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-            if let Some(session) = guard.conversations.get_mut(&conv) {
-                session.record_submission(&turn, SubmissionState::NotSent);
-            }
+            self.reset_submission_if_owner(&conv, &scope, &owner, &turn, SubmissionState::NotSent)?;
             return Err(err);
         }
 
@@ -1311,6 +1413,9 @@ where
                 .conversations
                 .get_mut(&conv)
                 .ok_or(SessionError::Interrupted)?;
+            if session.scope != scope || session.writer_owner != owner {
+                return Err(SessionError::Stale);
+            }
             session.stream.push(queued_frame);
             session.queue.push_back(QueuedFollowUp {
                 turn,
@@ -1326,6 +1431,24 @@ where
         Ok(())
     }
 
+    fn reset_submission_if_owner(
+        &self,
+        conv: &Conversation,
+        scope: &SessionScope,
+        owner: &Owner,
+        turn: &TurnRef,
+        next_state: SubmissionState,
+    ) -> Result<(), SessionError> {
+        let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+        if let Some(session) = guard.conversations.get_mut(conv)
+            && session.scope == *scope
+            && session.writer_owner == *owner
+        {
+            session.record_submission(turn, next_state);
+        }
+        Ok(())
+    }
+
     fn prepare_next_promotion(session: &mut ConversationState) -> Option<QueuedPromotion> {
         if session.lifecycle != SessionLifecycle::Ready
             || session.queue_status != QueueStatus::Active
@@ -1333,23 +1456,28 @@ where
         {
             return None;
         }
-        let follow_up = session.queue.pop_front()?;
+        let candidate = session.queue.front()?.clone();
         let frame = CommandFrame {
             protocol_version: ProtocolVersion,
             scope: session.scope.clone(),
             command: SessionCommand::Submit {
-                turn: follow_up.turn.clone(),
+                turn: candidate.turn.clone(),
                 mode: SendMode::Send,
-                text: follow_up.text,
-                attachments: follow_up.attachments,
+                text: candidate.text,
+                attachments: candidate.attachments,
             },
         };
-        let admitted = session.admission().admit(frame).ok()?;
+        let Ok(admitted) = session.admission().admit(frame) else {
+            session.queue_status = QueueStatus::Paused;
+            return None;
+        };
+        let follow_up = session.queue.pop_front()?;
         session.turn = ActiveTurnSlot::PersistingIntent(TurnTracker::new(follow_up.turn.clone()));
         Some(QueuedPromotion {
             owner: session.writer_owner.clone(),
+            scope: session.scope.clone(),
             admitted,
-            turn: follow_up.turn,
+            follow_up,
         })
     }
 
@@ -1367,23 +1495,43 @@ where
             .await
         {
             let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-            if let Some(session) = guard.conversations.get_mut(conv) {
+            if let Some(session) = guard.conversations.get_mut(conv)
+                && session.scope == item.scope
+                && session.writer_owner == item.owner
+                && matches!(session.turn, ActiveTurnSlot::PersistingIntent(_))
+                && session.turn.active_turn_ref() == Some(&item.follow_up.turn)
+            {
+                let turn = item.follow_up.turn.clone();
                 session.turn = ActiveTurnSlot::Idle;
-                session.record_submission(&item.turn, SubmissionState::NotSent);
+                session.queue.push_front(item.follow_up);
+                session.record_submission(&turn, SubmissionState::Queued);
                 session.queue_status = QueueStatus::Paused;
             }
             return Err(err);
         }
-        let scope = item.admitted.frame().scope.clone();
         {
             let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-            if let Some(session) = guard.conversations.get_mut(conv) {
-                session.turn = ActiveTurnSlot::Dispatching(TurnTracker::new(item.turn.clone()));
-                session.record_submission(&item.turn, SubmissionState::Unconfirmed);
+            let Some(session) = guard.conversations.get_mut(conv) else {
+                return Err(SessionError::Stale);
+            };
+            if session.scope != item.scope
+                || session.writer_owner != item.owner
+                || session.lifecycle != SessionLifecycle::Ready
+            {
+                return Err(SessionError::Stale);
             }
+            session.turn =
+                ActiveTurnSlot::Dispatching(TurnTracker::new(item.follow_up.turn.clone()));
+            session.record_submission(&item.follow_up.turn, SubmissionState::Unconfirmed);
         }
-        self.dispatch_turn_after_intent(conv, &item.owner, &scope, &item.turn, item.admitted)
-            .await
+        self.dispatch_turn_after_intent(
+            conv,
+            &item.owner,
+            &item.scope,
+            &item.follow_up.turn,
+            item.admitted,
+        )
+        .await
     }
 
     async fn submit_steer(&self, command: CommandFrame, turn: TurnRef) -> Result<(), SessionError> {
@@ -1420,19 +1568,41 @@ where
             session.record_submission(&turn, SubmissionState::Unconfirmed);
             (session.writer_owner.clone(), admitted)
         };
+        let scope = admitted.frame().scope.clone();
         if let Err(err) = self
             .journal
             .append(&owner, JournalRecord::Intent(admitted.frame().clone()))
             .await
         {
             let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-            if let Some(session) = guard.conversations.get_mut(&conv) {
+            if let Some(session) = guard.conversations.get_mut(&conv)
+                && session.scope == scope
+                && session.writer_owner == owner
+            {
                 if let ActiveTurnSlot::Running(tracker) = &mut session.turn {
                     tracker.seen_submissions.remove(&turn.submission_id.0);
                 }
                 session.record_submission(&turn, SubmissionState::NotSent);
             }
             return Err(err);
+        }
+        {
+            let guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+            let Some(session) = guard.conversations.get(&conv) else {
+                return Err(SessionError::Stale);
+            };
+            if session.scope != scope
+                || session.writer_owner != owner
+                || session.lifecycle != SessionLifecycle::Ready
+                || !matches!(
+                    &session.turn,
+                    ActiveTurnSlot::Running(t)
+                        if t.turn.turn_id == turn.turn_id
+                            && t.seen_submissions.contains(&turn.submission_id.0)
+                )
+            {
+                return Err(SessionError::Stale);
+            }
         }
         self.driver.dispatch(admitted).await
     }
@@ -1467,6 +1637,7 @@ where
             session.turn = ActiveTurnSlot::Cancelling(CancellingTracker { tracker, deadline });
             (session.writer_owner.clone(), admitted, previous)
         };
+        let scope = admitted.frame().scope.clone();
         if let Err(err) = self
             .journal
             .append(&owner, JournalRecord::Intent(admitted.frame().clone()))
@@ -1474,15 +1645,33 @@ where
         {
             let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
             if let Some(session) = guard.conversations.get_mut(&conv)
+                && session.scope == scope
+                && session.writer_owner == owner
                 && matches!(session.turn, ActiveTurnSlot::Cancelling(_))
             {
                 session.turn = rollback;
             }
             return Err(err);
         }
+        {
+            let guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+            let Some(session) = guard.conversations.get(&conv) else {
+                return Err(SessionError::Stale);
+            };
+            if session.scope != scope
+                || session.writer_owner != owner
+                || session.lifecycle != SessionLifecycle::Ready
+                || !matches!(&session.turn, ActiveTurnSlot::Cancelling(c) if c.tracker.turn == turn)
+            {
+                return Err(SessionError::Stale);
+            }
+        }
         if let Err(err) = self.driver.dispatch(admitted).await {
             let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-            if let Some(session) = guard.conversations.get_mut(&conv) {
+            if let Some(session) = guard.conversations.get_mut(&conv)
+                && session.scope == scope
+                && session.writer_owner == owner
+            {
                 session.queue_status = QueueStatus::Paused;
             }
             return Err(err);
@@ -1497,6 +1686,7 @@ where
         is_input_blank: bool,
     ) -> Result<(), SessionError> {
         let conv = Owner::from(&command.scope).conversation;
+        let scope = command.scope.clone();
         let (owner, admitted, taken) = {
             let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
             let session = guard
@@ -1513,7 +1703,9 @@ where
                 return Err(SessionError::Invalid);
             }
             let taken = match &mut session.turn {
-                ActiveTurnSlot::Running(tracker) => tracker.pending.take(),
+                ActiveTurnSlot::Running(tracker) => tracker.pending.take().inspect(|req| {
+                    tracker.unsettled = Some(req.clone());
+                }),
                 ActiveTurnSlot::Idle
                 | ActiveTurnSlot::PersistingIntent(_)
                 | ActiveTurnSlot::Dispatching(_)
@@ -1530,13 +1722,48 @@ where
         {
             let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
             if let Some(session) = guard.conversations.get_mut(&conv)
+                && session.scope == scope
+                && session.writer_owner == owner
+                && session.lifecycle == SessionLifecycle::Ready
+                && session.client_attachment == ClientAttachment::Attached
                 && let ActiveTurnSlot::Running(tracker) = &mut session.turn
                 && tracker.turn == turn
                 && tracker.pending.is_none()
+                && tracker
+                    .unsettled
+                    .as_ref()
+                    .is_some_and(|req| req.request_id == taken.request_id)
             {
+                tracker.unsettled = None;
                 tracker.pending = Some(taken);
             }
             return Err(err);
+        }
+        {
+            let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+            let Some(session) = guard.conversations.get_mut(&conv) else {
+                return Err(SessionError::Stale);
+            };
+            let still_valid = session.scope == scope
+                && session.writer_owner == owner
+                && session.lifecycle == SessionLifecycle::Ready
+                && session.client_attachment == ClientAttachment::Attached
+                && matches!(
+                    &session.turn,
+                    ActiveTurnSlot::Running(tracker)
+                        if tracker.turn == turn
+                            && tracker.pending.is_none()
+                            && tracker
+                                .unsettled
+                                .as_ref()
+                                .is_some_and(|req| req.request_id == taken.request_id)
+                );
+            if !still_valid {
+                return Err(SessionError::Stale);
+            }
+            if let ActiveTurnSlot::Running(tracker) = &mut session.turn {
+                tracker.unsettled = None;
+            }
         }
         // Ambiguous dispatch never restores a consumed approval or input request.
         self.driver.dispatch(admitted).await
@@ -1633,6 +1860,8 @@ where
             && let Err(err) = self.execute_promotion(&conv, item).await
             && let Ok(mut guard) = self.state.lock()
             && let Some(session) = guard.conversations.get_mut(&conv)
+            && session.scope == origin
+            && session.writer_owner == owner
         {
             session.pending_error = Some(err);
         }
@@ -2018,11 +2247,13 @@ fn should_accept_driver_event(session: &ConversationState, event: &SessionEvent)
                     session.effective_capabilities.permissions
                         && !matches!(session.turn, ActiveTurnSlot::Cancelling(_))
                         && tracker.pending.is_none()
+                        && tracker.unsettled.is_none()
                 }
                 TurnUpdate::InputRequested { .. } => {
                     session.effective_capabilities.input
                         && !matches!(session.turn, ActiveTurnSlot::Cancelling(_))
                         && tracker.pending.is_none()
+                        && tracker.unsettled.is_none()
                 }
                 TurnUpdate::Delivery { .. }
                 | TurnUpdate::Text { .. }

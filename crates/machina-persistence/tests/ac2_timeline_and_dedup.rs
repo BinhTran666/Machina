@@ -702,3 +702,196 @@ fn assert_pure_replay_deduplicates(s: SessionScope, t1: Turn) -> TestResult {
     assert_eq!(replayed.submissions[0].text_output, "Once");
     Ok(())
 }
+
+#[test]
+fn queue_promotion_updates_single_submission_and_rejects_mismatched_or_repeat_promotion()
+-> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("queue-promote.sqlite3");
+    let s1 = scope("a1")?;
+    let s2 = scope("a2")?;
+    let t2 = turn("t2", "s2")?;
+    let wrong_turn = turn("t99", "s2")?;
+    let att = vec![AttachmentId::new("spec.md").map_err(|_| "bad att")?];
+
+    let (stale_lease, _) = {
+        let store = SessionJournalStore::open(&db, StoreConfig::default())?;
+        let lease = store.claim_exclusive(&s1)?;
+        let queued_intent = JournalIntent::Submit {
+            turn: t2.clone(),
+            mode: SendMode::Queue,
+            text: "Follow-up".to_owned(),
+            attachments: att.clone(),
+        };
+        commit(&store, &lease, &s1, &queued_intent)?;
+        let before = store.recover_conversation(&s1.conversation)?;
+        assert_eq!(before.submissions.len(), 1);
+        assert_eq!(before.submissions[0].mode, SendMode::Queue);
+        assert_eq!(before.submissions[0].delivery, DeliveryState::Queued);
+        (lease, queued_intent)
+    };
+
+    let reopened = SessionJournalStore::open(&db, StoreConfig::default())?;
+    let active_lease = reopened.claim_takeover(&s2)?;
+    let ctx = PromotionCheck {
+        store: &reopened,
+        active_lease: &active_lease,
+        stale_lease: &stale_lease,
+        s1: &s1,
+        s2: &s2,
+        t2: &t2,
+        wrong_turn: &wrong_turn,
+        att: &att,
+    };
+    assert_queue_promotion_rejections(&ctx)?;
+
+    let promote = JournalIntent::Submit {
+        turn: t2.clone(),
+        mode: SendMode::Send,
+        text: "Follow-up".to_owned(),
+        attachments: att.clone(),
+    };
+    commit(&reopened, &active_lease, &s2, &promote)?;
+    assert_eq!(
+        reopened.commit_intent(&active_lease, &s2, &promote),
+        Err(PersistenceError::DuplicateSubmission)
+    );
+    reopened.release(active_lease)?;
+
+    let after = SessionJournalStore::open(&db, StoreConfig::default())?
+        .recover_conversation(&s1.conversation)?;
+    assert_eq!(after.submissions.len(), 1);
+    assert_eq!(after.submissions[0].mode, SendMode::Send);
+    assert_eq!(after.submissions[0].delivery, DeliveryState::Unconfirmed);
+    assert_eq!(after.submissions[0].text, "Follow-up");
+    assert_eq!(after.submissions[0].attachments, att);
+    Ok(())
+}
+
+struct PromotionCheck<'a> {
+    store: &'a SessionJournalStore,
+    active_lease: &'a machina_persistence::WriterLease,
+    stale_lease: &'a machina_persistence::WriterLease,
+    s1: &'a SessionScope,
+    s2: &'a SessionScope,
+    t2: &'a Turn,
+    wrong_turn: &'a Turn,
+    att: &'a [AttachmentId],
+}
+
+fn assert_queue_promotion_rejections(ctx: &PromotionCheck<'_>) -> TestResult {
+    let promote = JournalIntent::Submit {
+        turn: ctx.t2.clone(),
+        mode: SendMode::Send,
+        text: "Follow-up".to_owned(),
+        attachments: ctx.att.to_vec(),
+    };
+    assert_eq!(
+        ctx.store.commit_intent(ctx.stale_lease, ctx.s1, &promote),
+        Err(PersistenceError::StaleGeneration)
+    );
+    for bad in [
+        JournalIntent::Submit {
+            turn: ctx.t2.clone(),
+            mode: SendMode::Send,
+            text: "Tampered".to_owned(),
+            attachments: ctx.att.to_vec(),
+        },
+        JournalIntent::Submit {
+            turn: ctx.t2.clone(),
+            mode: SendMode::Send,
+            text: "Follow-up".to_owned(),
+            attachments: Vec::new(),
+        },
+        JournalIntent::Submit {
+            turn: ctx.wrong_turn.clone(),
+            mode: SendMode::Send,
+            text: "Follow-up".to_owned(),
+            attachments: ctx.att.to_vec(),
+        },
+        JournalIntent::Submit {
+            turn: ctx.t2.clone(),
+            mode: SendMode::Queue,
+            text: "Follow-up".to_owned(),
+            attachments: ctx.att.to_vec(),
+        },
+    ] {
+        assert_eq!(
+            ctx.store.commit_intent(ctx.active_lease, ctx.s2, &bad),
+            Err(PersistenceError::DuplicateSubmission)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn not_sent_retry_requires_exact_original_payload_and_preserves_single_submission() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("not-sent-retry.sqlite3");
+    let s1 = scope("a1")?;
+    let s2 = scope("a2")?;
+    let t1 = turn("t1", "s1")?;
+    let att = vec![AttachmentId::new("patch.diff").map_err(|_| "bad att")?];
+    let original = JournalIntent::Submit {
+        turn: t1.clone(),
+        mode: SendMode::Send,
+        text: "Apply patch".to_owned(),
+        attachments: att.clone(),
+    };
+
+    {
+        let store = SessionJournalStore::open(&db, StoreConfig::default())?;
+        let lease = store.claim_exclusive(&s1)?;
+        commit(&store, &lease, &s1, &original)?;
+        store.append_event(
+            &lease,
+            &s1,
+            seq(1)?,
+            &JournalEvent::Turn {
+                turn: t1.clone(),
+                update: TurnUpdate::Delivery {
+                    state: DeliveryState::NotSent,
+                },
+            },
+        )?;
+        store.release(lease)?;
+    }
+
+    let reopened = SessionJournalStore::open(&db, StoreConfig::default())?;
+    let lease = reopened.claim_exclusive(&s2)?;
+    for tampered in [
+        JournalIntent::Submit {
+            turn: t1.clone(),
+            mode: SendMode::Send,
+            text: "Different text".to_owned(),
+            attachments: att.clone(),
+        },
+        JournalIntent::Submit {
+            turn: t1.clone(),
+            mode: SendMode::Send,
+            text: "Apply patch".to_owned(),
+            attachments: Vec::new(),
+        },
+    ] {
+        assert_eq!(
+            reopened.commit_intent(&lease, &s2, &tampered),
+            Err(PersistenceError::DuplicateSubmission)
+        );
+    }
+    commit(&reopened, &lease, &s2, &original)?;
+    assert_eq!(
+        reopened.commit_intent(&lease, &s2, &original),
+        Err(PersistenceError::DuplicateSubmission)
+    );
+    reopened.release(lease)?;
+
+    let recovered = reopened.recover_conversation(&s1.conversation)?;
+    assert_eq!(recovered.submissions.len(), 1);
+    assert_eq!(
+        recovered.submissions[0].delivery,
+        DeliveryState::Unconfirmed
+    );
+    assert_eq!(recovered.submissions[0].text, "Apply patch");
+    assert_eq!(recovered.submissions[0].attachments, att);
+    Ok(())
+}
