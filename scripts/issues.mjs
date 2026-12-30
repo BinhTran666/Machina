@@ -123,10 +123,15 @@ export function computeTrackerSyncPlan(config, liveLabels, liveMilestones) {
   const milestonesToCreate = [];
   const milestonesToUpdate = [];
   for (const milestone of config.milestones) {
-    const existing = milestoneMap.get(milestone.title.toLowerCase());
+    const existing =
+      milestoneMap.get(milestone.title.toLowerCase()) ??
+      milestoneMap.get(milestone.previousTitle?.toLowerCase());
     if (!existing) {
       milestonesToCreate.push(milestone);
-    } else if ((existing.description ?? "") !== milestone.description) {
+    } else if (
+      existing.title !== milestone.title ||
+      (existing.description ?? "") !== milestone.description
+    ) {
       milestonesToUpdate.push({ ...milestone, number: existing.number });
     }
   }

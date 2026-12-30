@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 machina-domain.workspace = true
 machina-ipc-protocol.workspace = true
+machina-persistence = { path = "../../crates/machina-persistence" }
 machina-platform = { path = "../../crates/machina-platform" }
 serde.workspace = true
 serde_json.workspace = true
