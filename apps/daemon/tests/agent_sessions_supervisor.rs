@@ -18,3 +18,6 @@ mod queue_steer_cancel_isolation;
 
 #[path = "agent_sessions_supervisor/recovery_and_reconciliation.rs"]
 mod recovery_and_reconciliation;
+
+#[path = "agent_sessions_supervisor/concurrency_and_recovery.rs"]
+mod concurrency_and_recovery;

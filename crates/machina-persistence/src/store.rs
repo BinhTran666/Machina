@@ -325,6 +325,74 @@ impl SessionJournalStore {
         Ok(JournalOffset(offset_u64))
     }
 
+    /// Atomically rotates an active writer lease to a fresh attempt on the same conversation.
+    /// Rejects stale or reused attempts without releasing or modifying the active lease.
+    pub fn rotate_lease(
+        &self,
+        current: &WriterLease,
+        next_owner: &SessionScope,
+    ) -> Result<WriterLease, PersistenceError> {
+        self.check_host(&next_owner.conversation.host)?;
+        check_conversation_matches_lease(current, next_owner)?;
+        let mut conn = self.lock()?;
+        let tx = begin_immediate(&mut conn, "rotate_lease")?;
+        let (conversation_id, _) = verify_active_lease(&tx, current)?;
+        let attempt_exists: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM conversation_attempts WHERE conversation_id = ?1 AND attempt_id = ?2",
+                params![conversation_id, next_owner.attempt.as_str()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|err| classify_sqlite_error("rotate_lease", &err))?;
+        if attempt_exists.is_some() {
+            return Err(PersistenceError::StaleAttempt);
+        }
+        let current_gen =
+            i64::try_from(current.generation().0).map_err(|_| PersistenceError::StaleGeneration)?;
+        let next_gen = current_gen
+            .checked_add(1)
+            .ok_or(PersistenceError::InvalidRecord {
+                reason: "writer generation overflow",
+            })?;
+        let _ = tx
+            .execute(
+                "UPDATE conversation_attempts SET status = 'released'
+                 WHERE conversation_id = ?1 AND attempt_id = ?2",
+                params![conversation_id, current.attempt().as_str()],
+            )
+            .map_err(|err| classify_sqlite_error("rotate_lease", &err))?;
+        let _ = tx
+            .execute(
+                "UPDATE pending_requests SET state = 'expired'
+                 WHERE conversation_id = ?1 AND attempt_id = ?2 AND state = 'pending'",
+                params![conversation_id, current.attempt().as_str()],
+            )
+            .map_err(|err| classify_sqlite_error("rotate_lease", &err))?;
+        let _ = tx
+            .execute(
+                "INSERT INTO conversation_attempts (conversation_id, attempt_id, generation, status, last_event_seq)
+                 VALUES (?1, ?2, ?3, 'active', 0)",
+                params![conversation_id, next_owner.attempt.as_str(), next_gen],
+            )
+            .map_err(|err| classify_sqlite_error("rotate_lease", &err))?;
+        let _ = tx
+            .execute(
+                "UPDATE conversations SET writer_generation = ?2, active_attempt_id = ?3 WHERE id = ?1",
+                params![conversation_id, next_gen, next_owner.attempt.as_str()],
+            )
+            .map_err(|err| classify_sqlite_error("rotate_lease", &err))?;
+        tx.commit()
+            .map_err(|err| classify_sqlite_error("rotate_lease", &err))?;
+        let gen_u64 = u64::try_from(next_gen).map_err(|_| PersistenceError::Corruption {
+            stage: "writer_generation",
+        })?;
+        Ok(WriterLease::new(
+            next_owner.clone(),
+            WriterGeneration(gen_u64),
+        ))
+    }
+
     /// Releases an active lease and expires its still-pending requests.
     pub fn release(&self, lease: WriterLease) -> Result<(), PersistenceError> {
         self.check_host(&lease.owner().conversation.host)?;
@@ -520,7 +588,7 @@ fn begin_immediate<'a>(
         .map_err(|err| classify_sqlite_error(operation, &err))
 }
 
-fn check_scope_matches_lease(
+fn check_conversation_matches_lease(
     lease: &WriterLease,
     scope: &SessionScope,
 ) -> Result<(), PersistenceError> {
@@ -530,6 +598,17 @@ fn check_scope_matches_lease(
     if scope.conversation.profile != lease.owner().conversation.profile {
         return Err(PersistenceError::ProfileBindingConflict);
     }
+    if scope.conversation != lease.owner().conversation {
+        return Err(PersistenceError::ScopeMismatch);
+    }
+    Ok(())
+}
+
+fn check_scope_matches_lease(
+    lease: &WriterLease,
+    scope: &SessionScope,
+) -> Result<(), PersistenceError> {
+    check_conversation_matches_lease(lease, scope)?;
     if scope != lease.owner() {
         return Err(PersistenceError::ScopeMismatch);
     }

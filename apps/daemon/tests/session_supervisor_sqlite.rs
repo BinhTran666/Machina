@@ -197,6 +197,10 @@ impl<J: SessionJournal> SessionJournal for DelayedJournal<J> {
     async fn release(&self, owner: &Owner) -> Result<(), SessionError> {
         self.inner.release(owner).await
     }
+
+    async fn rotate_lease(&self, current: &Owner, next: &Owner) -> Result<(), SessionError> {
+        self.inner.rotate_lease(current, next).await
+    }
 }
 
 type SqliteService<J> = AgentSessionService<ScriptedCatalog, RecordingDriver, J, ManualClock>;
@@ -1003,6 +1007,10 @@ impl<J: SessionJournal> SessionJournal for CountingJournal<J> {
 
     async fn release(&self, owner: &Owner) -> Result<(), SessionError> {
         self.inner.release(owner).await
+    }
+
+    async fn rotate_lease(&self, current: &Owner, next: &Owner) -> Result<(), SessionError> {
+        self.inner.rotate_lease(current, next).await
     }
 }
 
@@ -1948,4 +1956,467 @@ async fn sqlite_reattach_blocks_reissued_expired_input_and_allows_fresh_request(
         },
     })
     .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sqlite_stale_reattach_attempt_preserves_live_session_and_surviving_turn() -> TestResult {
+    let dir = tempfile::tempdir().map_err(|err| TestError::msg(format!("tempdir: {err}")))?;
+    let db = dir.path().join("stale-reattach.sqlite3");
+    let (a1, a2) = (rich_scope("a1")?, rich_scope("a2")?);
+    let conv = Owner::from(&a1).conversation;
+    let t1: TurnRef = decode(json!({ "turnId": "t1", "submissionId": "s1" }))?;
+
+    // Live rotation a1 -> a2, then stale reattach(a1) must fail without disconnecting a2.
+    {
+        let journal = SqliteSessionJournal::open(&db)?;
+        let drv = OriginRetainingDriver::new();
+        let svc = AgentSessionService::new(
+            SupervisorConfig::for_host(a1.host.clone()),
+            ScriptedCatalog::new(vec![rich_catalog_entry()?]),
+            drv.clone(),
+            journal,
+            ManualClock,
+        );
+        let model = json!({ "modelId": "local", "effort": "low" });
+        svc.submit(cmd(
+            &a1,
+            json!({ "kind": "start", "model": model, "mcpServers": [] }),
+        )?)
+        .await?;
+        drv.push_raw_event(
+            a1.clone(),
+            ready_event(serde_json::to_value(full_caps())?, model)?,
+        )?;
+        let _ready =
+            with_timeout(std::time::Duration::from_millis(500), svc.next(&a1, 0)).await??;
+        svc.submit(submit_cmd(&a1, "t1", "s1", "send", "Keep running")?)
+            .await?;
+
+        let _detached = svc.disconnect_desktop(&conv).await?;
+        let _reattached = svc.reattach_desktop(a2.clone()).await?;
+        assert_eq!(
+            svc.reattach_desktop(a1.clone()).await.err(),
+            Some(SessionError::Stale)
+        );
+
+        let snap = svc
+            .session_snapshot(&conv)
+            .ok_or_else(|| TestError::msg("missing snapshot after stale reattach"))?;
+        assert_eq!(snap.lifecycle, SessionLifecycle::Ready);
+        assert_eq!(snap.scope, a2);
+        assert_eq!(snap.active_turn, Some(t1.clone()));
+
+        svc.submit(cmd(
+            &a2,
+            json!({ "kind": "saveDraft", "text": "a2-still-writes" }),
+        )?)
+        .await?;
+        drv.emit_for_dispatched_turn("t1", "s1", json!({ "kind": "text", "delta": "alive" }))?;
+        drv.emit_for_dispatched_turn(
+            "t1",
+            "s1",
+            json!({ "kind": "completed", "reason": "endTurn" }),
+        )?;
+        let ev1 = with_timeout(std::time::Duration::from_millis(500), svc.next(&a2, 0)).await??;
+        assert!(matches!(
+            ev1.event,
+            machina_ipc_protocol::SessionEvent::Turn {
+                update: machina_ipc_protocol::TurnUpdate::Text { delta }, ..
+            } if delta == "alive"
+        ));
+        let _ev2 = with_timeout(std::time::Duration::from_millis(500), svc.next(&a2, 1)).await??;
+        let _disc = svc.disconnect_host().await?;
+    }
+
+    // Cross-restart stale attempt: after reopening on a3, reattach(a1) fails without disturbing a3.
+    let (a3, a4) = (rich_scope("a3")?, rich_scope("a4")?);
+    let reopened = SqliteSessionJournal::open(&db)?;
+    let (svc2, _cat2, drv2) = make_service(&a3, reopened)?;
+    let _rec = svc2.recover_session(a3.clone()).await?;
+    svc2.submit(cmd(&a3, json!({ "kind": "resume", "after": 0 }))?)
+        .await?;
+    drv2.push_event(
+        a3.clone(),
+        ready_event(
+            serde_json::to_value(full_caps())?,
+            json!({ "modelId": "local", "effort": "low" }),
+        )?,
+    )?;
+    let _ready2 = svc2.next(&a3, 0).await?;
+    assert_eq!(
+        svc2.reattach_desktop(a1).await.err(),
+        Some(SessionError::Stale)
+    );
+    let snap2 = svc2
+        .session_snapshot(&conv)
+        .ok_or_else(|| TestError::msg("missing snapshot after cross-restart stale reattach"))?;
+    assert_eq!(snap2.lifecycle, SessionLifecycle::Ready);
+    assert_eq!(snap2.scope, a3);
+    let _ok_reattach = svc2.reattach_desktop(a4.clone()).await?;
+    svc2.submit(cmd(&a4, json!({ "kind": "saveDraft", "text": "a4-ok" }))?)
+        .await?;
+    Ok(())
+}
+
+#[derive(Clone)]
+struct FailNthEventJournal<J> {
+    inner: J,
+    event_appends: Arc<Mutex<usize>>,
+    fail_on_event: Arc<Mutex<Option<(usize, SessionError)>>>,
+}
+
+impl<J> FailNthEventJournal<J> {
+    fn new(inner: J) -> Self {
+        Self {
+            inner,
+            event_appends: Arc::new(Mutex::new(0)),
+            fail_on_event: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn arm_event_failure(&self, index: usize, err: SessionError) -> TestResult<()> {
+        *self
+            .fail_on_event
+            .lock()
+            .map_err(|_| TestError::msg("fail mutex poisoned"))? = Some((index, err));
+        Ok(())
+    }
+
+    fn event_append_count(&self) -> TestResult<usize> {
+        self.event_appends
+            .lock()
+            .map(|g| *g)
+            .map_err(|_| TestError::msg("count mutex poisoned"))
+    }
+}
+
+impl<J: SessionJournal> SessionJournal for FailNthEventJournal<J> {
+    async fn claim(&self, owner: &Owner) -> Result<(), SessionError> {
+        self.inner.claim(owner).await
+    }
+
+    async fn append(&self, owner: &Owner, record: JournalRecord) -> Result<(), SessionError> {
+        if matches!(record, JournalRecord::Event(_)) {
+            let current = {
+                let mut count = self
+                    .event_appends
+                    .lock()
+                    .map_err(|_| SessionError::Unavailable)?;
+                *count += 1;
+                *count
+            };
+            let injected = {
+                let mut slot = self
+                    .fail_on_event
+                    .lock()
+                    .map_err(|_| SessionError::Unavailable)?;
+                if slot.is_some_and(|(target, _)| target == current) {
+                    slot.take().map(|(_, err)| err)
+                } else {
+                    None
+                }
+            };
+            if let Some(err) = injected {
+                return Err(err);
+            }
+        }
+        self.inner.append(owner, record).await
+    }
+
+    async fn read(
+        &self,
+        conversation: &Conversation,
+        after: JournalOffset,
+        limit: u32,
+    ) -> Result<Vec<JournalRecord>, SessionError> {
+        self.inner.read(conversation, after, limit).await
+    }
+
+    async fn release(&self, owner: &Owner) -> Result<(), SessionError> {
+        self.inner.release(owner).await
+    }
+
+    async fn rotate_lease(&self, current: &Owner, next: &Owner) -> Result<(), SessionError> {
+        self.inner.rotate_lease(current, next).await
+    }
+}
+
+async fn run_driver_event_recovery_case(db_name: &str, fail_on_frame_offset: usize) -> TestResult {
+    let dir = tempfile::tempdir().map_err(|err| TestError::msg(format!("tempdir: {err}")))?;
+    let db = dir.path().join(db_name);
+    let scope = rich_scope("a1")?;
+    let conv = Owner::from(&scope).conversation;
+    let raw_journal = SqliteSessionJournal::open(&db)?;
+    let journal = FailNthEventJournal::new(raw_journal.clone());
+    let (service, _cat, driver) = make_service(&scope, journal.clone())?;
+    start_ready_sqlite(&service, &driver, &scope, full_caps()).await?;
+
+    service
+        .submit(submit_cmd(&scope, "t1", "s1", "send", "Ask then finish")?)
+        .await?;
+    driver.push_event(
+        scope.clone(),
+        turn_event(
+            "t1",
+            "s1",
+            json!({
+                "kind": "permissionRequested",
+                "requestId": "req-1",
+                "toolCallId": "tool-1",
+                "action": "edit",
+                "target": "file.rs"
+            }),
+        )?,
+    )?;
+    let _req = service.next(&scope, 1).await?;
+
+    let base_events = journal.event_append_count()?;
+    journal.arm_event_failure(
+        base_events + fail_on_frame_offset,
+        SessionError::Unavailable,
+    )?;
+    driver.push_event(
+        scope.clone(),
+        turn_event(
+            "t1",
+            "s1",
+            json!({ "kind": "completed", "reason": "endTurn" }),
+        )?,
+    )?;
+    assert_eq!(
+        service.next(&scope, 2).await.err(),
+        Some(SessionError::Unavailable)
+    );
+
+    // Storage recovers: retrying next() commits only the uncommitted suffix.
+    let ev_settled = service.next(&scope, 2).await?;
+    assert!(matches!(
+        ev_settled.event,
+        machina_ipc_protocol::SessionEvent::Turn {
+            update: machina_ipc_protocol::TurnUpdate::PermissionResolved { .. },
+            ..
+        }
+    ));
+    let ev_done = service.next(&scope, 3).await?;
+    assert!(matches!(
+        ev_done.event,
+        machina_ipc_protocol::SessionEvent::Turn {
+            update: machina_ipc_protocol::TurnUpdate::Completed {
+                reason: machina_ipc_protocol::StopReason::EndTurn
+            },
+            ..
+        }
+    ));
+
+    let snap = service
+        .session_snapshot(&conv)
+        .ok_or_else(|| TestError::msg("missing snapshot after recovery"))?;
+    assert_eq!(
+        snap.turn_phase,
+        machina_daemon::agent_sessions::TurnPhase::Idle
+    );
+    assert_eq!(snap.pending_request_id, None);
+    service
+        .submit(submit_cmd(&scope, "t2", "s2", "send", "Next turn")?)
+        .await?;
+    assert_eq!(submit_call_count(&driver)?, 2);
+
+    let records = raw_journal.read(&conv, JournalOffset(0), 64).await?;
+    let (resolved_count, completed_count) = count_resolved_and_completed_events(&records);
+    assert_eq!(resolved_count, 1);
+    assert_eq!(completed_count, 1);
+    Ok(())
+}
+
+fn count_resolved_and_completed_events(records: &[JournalRecord]) -> (usize, usize) {
+    let mut resolved = 0_usize;
+    let mut completed = 0_usize;
+    for record in records {
+        if let JournalRecord::Event(ev) = record
+            && let machina_ipc_protocol::SessionEvent::Turn { update, .. } = &ev.event
+        {
+            match update {
+                machina_ipc_protocol::TurnUpdate::PermissionResolved { .. } => resolved += 1,
+                machina_ipc_protocol::TurnUpdate::Completed { .. } => completed += 1,
+                machina_ipc_protocol::TurnUpdate::Delivery { .. }
+                | machina_ipc_protocol::TurnUpdate::Text { .. }
+                | machina_ipc_protocol::TurnUpdate::Tool { .. }
+                | machina_ipc_protocol::TurnUpdate::Diff { .. }
+                | machina_ipc_protocol::TurnUpdate::Plan { .. }
+                | machina_ipc_protocol::TurnUpdate::Context { .. }
+                | machina_ipc_protocol::TurnUpdate::ChildWork { .. }
+                | machina_ipc_protocol::TurnUpdate::PermissionRequested { .. }
+                | machina_ipc_protocol::TurnUpdate::InputRequested { .. }
+                | machina_ipc_protocol::TurnUpdate::InputResolved { .. }
+                | machina_ipc_protocol::TurnUpdate::Failed { .. } => {}
+            }
+        }
+    }
+    (resolved, completed)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sqlite_driver_event_journal_failure_recovers_after_first_and_second_frame_failure()
+-> TestResult {
+    run_driver_event_recovery_case("event-fail-first.sqlite3", 1).await?;
+    run_driver_event_recovery_case("event-fail-second.sqlite3", 2).await?;
+    Ok(())
+}
+
+#[derive(Clone)]
+struct GatedDispatchDriver {
+    inner: OriginRetainingDriver,
+    gate: AsyncGate,
+    fail_gated: Arc<Mutex<Option<SessionError>>>,
+}
+
+impl GatedDispatchDriver {
+    fn new(gate: AsyncGate) -> Self {
+        Self {
+            inner: OriginRetainingDriver::new(),
+            gate,
+            fail_gated: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn fail_next_gated(&self, err: SessionError) -> TestResult<()> {
+        *self
+            .fail_gated
+            .lock()
+            .map_err(|_| TestError::msg("fail_gated poisoned"))? = Some(err);
+        Ok(())
+    }
+}
+
+impl machina_daemon::session_driver::SessionDriver for GatedDispatchDriver {
+    async fn dispatch(
+        &self,
+        command: machina_daemon::agent_sessions::AdmittedCommand,
+    ) -> Result<(), SessionError> {
+        let is_submit = matches!(
+            command.frame().command,
+            machina_ipc_protocol::SessionCommand::Submit { .. }
+        );
+        if is_submit && self.gate.try_enter()? {
+            self.gate.wait_released().await?;
+            let err = self
+                .fail_gated
+                .lock()
+                .map_err(|_| SessionError::Unavailable)?
+                .take();
+            if let Some(err) = err {
+                return Err(err);
+            }
+        }
+        self.inner.dispatch(command).await
+    }
+
+    async fn next_event(
+        &self,
+    ) -> Result<(SessionScope, machina_ipc_protocol::SessionEvent), SessionError> {
+        self.inner.next_event().await
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sqlite_reattach_during_pending_send_intent_and_dispatch_settles_cleanly() -> TestResult {
+    let dir = tempfile::tempdir().map_err(|err| TestError::msg(format!("tempdir: {err}")))?;
+    let db = dir.path().join("reattach-send-boundaries.sqlite3");
+    let intent_gate = AsyncGate::new(false);
+    let dispatch_gate = AsyncGate::new(false);
+    let journal = DelayedJournal::new(SqliteSessionJournal::open(&db)?, intent_gate.clone());
+    let drv = GatedDispatchDriver::new(dispatch_gate.clone());
+    let (a1, a2, a3) = (rich_scope("a1")?, rich_scope("a2")?, rich_scope("a3")?);
+    let conv = Owner::from(&a1).conversation;
+    let svc = Arc::new(AgentSessionService::new(
+        SupervisorConfig::for_host(a1.host.clone()),
+        ScriptedCatalog::new(vec![rich_catalog_entry()?]),
+        drv.clone(),
+        journal.clone(),
+        ManualClock,
+    ));
+
+    let model = json!({ "modelId": "local", "effort": "low" });
+    svc.submit(cmd(
+        &a1,
+        json!({ "kind": "start", "model": model, "mcpServers": [] }),
+    )?)
+    .await?;
+    drv.inner.push_raw_event(
+        a1.clone(),
+        ready_event(serde_json::to_value(full_caps())?, model)?,
+    )?;
+    let _ready = with_timeout(std::time::Duration::from_millis(500), svc.next(&a1, 0)).await??;
+
+    // Boundary 1: reattach a1 -> a2 while Send intent is gated before SQLite commit.
+    intent_gate.arm()?;
+    let svc1 = Arc::clone(&svc);
+    let send1 = submit_cmd(&a1, "t1", "s1", "send", "Pending intent")?;
+    let task1 = tokio::spawn(async move { svc1.submit(send1).await });
+    intent_gate.wait_entered().await?;
+    let _det1 = svc.disconnect_desktop(&conv).await?;
+    let _re1 = svc.reattach_desktop(a2.clone()).await?;
+    intent_gate.release()?;
+    assert_eq!(
+        task1
+            .await
+            .map_err(|err| TestError::msg(format!("join1: {err}")))?,
+        Err(SessionError::Stale)
+    );
+    let snap1 = svc
+        .session_snapshot(&conv)
+        .ok_or_else(|| TestError::msg("missing snap1"))?;
+    assert_eq!(
+        snap1.turn_phase,
+        machina_daemon::agent_sessions::TurnPhase::Idle
+    );
+    assert_eq!(
+        snap1.submission_state(&decode(json!({ "turnId": "t1", "submissionId": "s1" }))?),
+        Some(SubmissionState::NotSent)
+    );
+
+    // Boundary 2: reattach a2 -> a3 while driver.dispatch is pending, then fail dispatch.
+    dispatch_gate.arm()?;
+    drv.fail_next_gated(SessionError::Interrupted)?;
+    let svc2 = Arc::clone(&svc);
+    let send2 = submit_cmd(&a2, "t2", "s2", "send", "Pending dispatch")?;
+    let task2 = tokio::spawn(async move { svc2.submit(send2).await });
+    dispatch_gate.wait_entered().await?;
+    let _det2 = svc.disconnect_desktop(&conv).await?;
+    let _re2 = svc.reattach_desktop(a3.clone()).await?;
+    dispatch_gate.release()?;
+    assert_eq!(
+        task2
+            .await
+            .map_err(|err| TestError::msg(format!("join2: {err}")))?,
+        Err(SessionError::Interrupted)
+    );
+    let snap2 = svc
+        .session_snapshot(&conv)
+        .ok_or_else(|| TestError::msg("missing snap2"))?;
+    assert_eq!(
+        snap2.turn_phase,
+        machina_daemon::agent_sessions::TurnPhase::Idle
+    );
+    assert_eq!(
+        snap2.submission_state(&decode(json!({ "turnId": "t2", "submissionId": "s2" }))?),
+        Some(SubmissionState::Unconfirmed)
+    );
+    let unconfirmed_ev =
+        with_timeout(std::time::Duration::from_millis(500), svc.next(&a3, 0)).await??;
+    assert_eq!(unconfirmed_ev.scope, a3);
+    assert!(matches!(
+        unconfirmed_ev.event,
+        machina_ipc_protocol::SessionEvent::Turn {
+            update: machina_ipc_protocol::TurnUpdate::Delivery {
+                state: Delivery::Unconfirmed
+            },
+            ..
+        }
+    ));
+
+    // Slot is free on a3 for a new turn.
+    svc.submit(submit_cmd(&a3, "t3", "s3", "send", "After reattach")?)
+        .await?;
+    Ok(())
 }

@@ -233,6 +233,24 @@ impl SessionJournal for SqliteSessionJournal {
         })
         .await
     }
+
+    async fn rotate_lease(&self, current: &Owner, next: &Owner) -> Result<(), SessionError> {
+        let lease = self.lookup_lease(current)?;
+        let next_cloned = next.clone();
+        let inner = Arc::clone(&self.inner);
+        let self_cloned = self.clone();
+        run_blocking(
+            move || match inner.store.rotate_lease(&lease, &next_cloned) {
+                Ok(new_lease) => self_cloned.store_lease(new_lease),
+                Err(PersistenceError::StaleGeneration) => {
+                    self_cloned.evict_lease_if_matches(&lease)?;
+                    Err(SessionError::Stale)
+                }
+                Err(err) => Err(map_persistence_error(err)),
+            },
+        )
+        .await
+    }
 }
 
 impl RecoverableJournal for SqliteSessionJournal {

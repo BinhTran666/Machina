@@ -174,6 +174,7 @@ pub(super) struct PendingRequest {
 
 #[derive(Clone)]
 pub(super) struct TurnTracker {
+    pub(super) dispatch_id: u64,
     pub(super) turn: TurnRef,
     pub(super) dispatch_scope: SessionScope,
     pub(super) seen_submissions: HashMap<DomainSubmissionId, SessionScope>,
@@ -184,10 +185,11 @@ pub(super) struct TurnTracker {
 }
 
 impl TurnTracker {
-    pub(super) fn new(turn: TurnRef, dispatch_scope: SessionScope) -> Self {
+    pub(super) fn new(turn: TurnRef, dispatch_scope: SessionScope, dispatch_id: u64) -> Self {
         let mut seen_submissions = HashMap::new();
         seen_submissions.insert(turn.submission_id.0.clone(), dispatch_scope.clone());
         Self {
+            dispatch_id,
             turn,
             dispatch_scope,
             seen_submissions,
@@ -216,6 +218,7 @@ impl TurnTracker {
 
 #[derive(Clone)]
 pub(super) struct CancellingTracker {
+    pub(super) cancel_id: u64,
     pub(super) tracker: TurnTracker,
     pub(super) stop_scope: SessionScope,
     pub(super) deadline: Duration,
@@ -281,6 +284,19 @@ pub(super) struct QueuedFollowUp {
     pub(super) attachments: Vec<AttachmentId>,
 }
 
+pub(super) struct PendingDriverEvent {
+    pub(super) origin: SessionScope,
+    pub(super) event: SessionEvent,
+}
+
+pub(super) struct QueuedPromotion {
+    pub(super) instance_id: u64,
+    pub(super) dispatch_id: u64,
+    pub(super) owner: Owner,
+    pub(super) admitted: super::AdmittedCommand,
+    pub(super) follow_up: QueuedFollowUp,
+}
+
 pub(super) struct EventStreamBuffer {
     pub(super) next_sequence: u32,
     pub(super) delivered_cursor: u32,
@@ -320,9 +336,13 @@ impl EventStreamBuffer {
 }
 
 pub(super) struct ConversationState {
+    pub(super) instance_id: u64,
     pub(super) writer_owner: Owner,
     pub(super) scope: SessionScope,
     pub(super) driver_scope: SessionScope,
+    pub(super) seen_attempts: HashSet<String>,
+    next_dispatch_id: u64,
+    next_cancel_id: u64,
     pub(super) catalog_entry: CatalogEntry,
     pub(super) effective_capabilities: Capabilities,
     pub(super) lifecycle: SessionLifecycle,
@@ -337,10 +357,17 @@ pub(super) struct ConversationState {
     pub(super) stream: EventStreamBuffer,
     pub(super) writing_event: bool,
     pub(super) pending_error: Option<SessionError>,
+    pub(super) uncommitted_driver_events: VecDeque<PendingDriverEvent>,
+    pub(super) pending_promotion: Option<QueuedPromotion>,
 }
 
 impl ConversationState {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "initializes conversation ownership, scope, and limits explicitly"
+    )]
     pub(super) fn new(
+        instance_id: u64,
         writer_owner: Owner,
         scope: SessionScope,
         catalog_entry: CatalogEntry,
@@ -349,10 +376,16 @@ impl ConversationState {
         max_live_buffer: usize,
         lifecycle: SessionLifecycle,
     ) -> Self {
+        let mut seen_attempts = HashSet::new();
+        seen_attempts.insert(scope.attempt_id.0.as_str().to_owned());
         Self {
+            instance_id,
             writer_owner,
             driver_scope: scope.clone(),
             scope,
+            seen_attempts,
+            next_dispatch_id: 0,
+            next_cancel_id: 0,
             catalog_entry,
             effective_capabilities,
             lifecycle,
@@ -367,7 +400,19 @@ impl ConversationState {
             stream: EventStreamBuffer::new(max_live_buffer),
             writing_event: false,
             pending_error: None,
+            uncommitted_driver_events: VecDeque::new(),
+            pending_promotion: None,
         }
+    }
+
+    pub(super) fn next_dispatch_id(&mut self) -> u64 {
+        self.next_dispatch_id = self.next_dispatch_id.wrapping_add(1);
+        self.next_dispatch_id
+    }
+
+    pub(super) fn next_cancel_id(&mut self) -> u64 {
+        self.next_cancel_id = self.next_cancel_id.wrapping_add(1);
+        self.next_cancel_id
     }
 
     pub(super) fn record_submission(&mut self, turn: &TurnRef, state: SubmissionState) {

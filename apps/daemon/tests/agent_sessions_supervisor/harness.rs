@@ -439,6 +439,31 @@ impl SessionJournal for FaultInjectingJournal {
         }
         Ok(())
     }
+
+    async fn rotate_lease(&self, current: &Owner, next: &Owner) -> Result<(), SessionError> {
+        if current.conversation != next.conversation {
+            return Err(SessionError::Stale);
+        }
+        if current.attempt == next.attempt {
+            return Err(SessionError::Conflict);
+        }
+        let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+        if guard.owners.get(&current.conversation) != Some(current) {
+            return Err(SessionError::Stale);
+        }
+        let next_attempt_seen = guard.records.iter().any(|record| {
+            let scope = match record {
+                JournalRecord::Intent(cmd) => &cmd.scope,
+                JournalRecord::Event(ev) => &ev.scope,
+            };
+            Owner::from(scope) == *next
+        });
+        if next_attempt_seen {
+            return Err(SessionError::Stale);
+        }
+        guard.owners.insert(next.conversation.clone(), next.clone());
+        Ok(())
+    }
 }
 
 pub(crate) struct TestHarness {

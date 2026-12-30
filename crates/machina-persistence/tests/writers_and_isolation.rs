@@ -516,3 +516,104 @@ fn concurrent_writer_loss_preserves_contiguous_journal() -> TestResult {
     assert_eq!(reopened.current_draft(&s1.conversation)?, "b-19");
     Ok(())
 }
+
+#[test]
+fn rotate_lease_rejects_stale_attempt_without_releasing_active_lease() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("rotate-lease.sqlite3");
+    let s1 = scope(ExecutionHost::Windows, "Oak/a", 1, "main", "a1")?;
+    let s2 = scope(ExecutionHost::Windows, "Oak/a", 1, "main", "a2")?;
+    let other_conv = scope(ExecutionHost::Windows, "Oak/b", 1, "main", "a3")?;
+    let other_profile = scope(ExecutionHost::Windows, "Oak/a", 2, "main", "a3")?;
+    let foreign_host = scope(ExecutionHost::Linux, "Oak/a", 1, "main", "a3")?;
+    let store = SessionJournalStore::open(&db, StoreConfig::default())?;
+
+    let lease_a1 = store.claim_exclusive(&s1)?;
+    let t1 = Turn {
+        turn: TurnId::new("t1").map_err(|_| "bad turn")?,
+        submission: SubmissionId::new("s1-sub").map_err(|_| "bad sub")?,
+    };
+    let r1 = RequestId::new("r1").map_err(|_| "bad req")?;
+    let _receipt = store.commit_intent(
+        &lease_a1,
+        &s1,
+        &JournalIntent::Submit {
+            turn: t1.clone(),
+            mode: SendMode::Send,
+            text: "work".to_owned(),
+            attachments: vec![],
+        },
+    )?;
+    let _ev = store.append_event(
+        &lease_a1,
+        &s1,
+        seq(1)?,
+        &JournalEvent::Turn {
+            turn: t1.clone(),
+            update: TurnUpdate::PermissionRequested {
+                request_id: r1.clone(),
+                tool_call_id: ToolCallId::new("tool1").map_err(|_| "bad tool")?,
+                action: "edit".to_owned(),
+                target: "a.rs".to_owned(),
+            },
+        },
+    )?;
+
+    let lease_a2 = store.rotate_lease(&lease_a1, &s2)?;
+    assert_eq!(lease_a2.generation(), WriterGeneration(2));
+    assert_eq!(
+        store.commit_intent(
+            &lease_a1,
+            &s1,
+            &JournalIntent::SaveDraft {
+                text: "stale".to_owned()
+            },
+        ),
+        Err(PersistenceError::StaleGeneration)
+    );
+    assert_eq!(
+        store.commit_intent(
+            &lease_a2,
+            &s2,
+            &JournalIntent::Permission {
+                turn: t1,
+                request_id: r1,
+                decision: PermissionDecision::AllowOnce,
+            },
+        ),
+        Err(PersistenceError::ExpiredApproval)
+    );
+
+    // Reusing stale a1 (or mismatched host/profile/conversation) must leave lease_a2 intact.
+    assert_eq!(
+        store.rotate_lease(&lease_a2, &s1),
+        Err(PersistenceError::StaleAttempt)
+    );
+    assert_eq!(
+        store.rotate_lease(&lease_a2, &s2),
+        Err(PersistenceError::StaleAttempt)
+    );
+    assert_eq!(
+        store.rotate_lease(&lease_a2, &other_conv),
+        Err(PersistenceError::ScopeMismatch)
+    );
+    assert_eq!(
+        store.rotate_lease(&lease_a2, &other_profile),
+        Err(PersistenceError::ProfileBindingConflict)
+    );
+    assert_eq!(
+        store.rotate_lease(&lease_a2, &foreign_host),
+        Err(PersistenceError::HostBindingConflict)
+    );
+
+    let _draft = store.commit_intent(
+        &lease_a2,
+        &s2,
+        &JournalIntent::SaveDraft {
+            text: "still-active".to_owned(),
+        },
+    )?;
+    assert_eq!(store.current_draft(&s1.conversation)?, "still-active");
+    store.release(lease_a2)?;
+    Ok(())
+}
