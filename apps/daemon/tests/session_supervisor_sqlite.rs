@@ -1384,12 +1384,16 @@ impl OriginRetainingDriver {
     }
 
     fn submit_count(&self) -> TestResult<usize> {
+        self.command_count("submit")
+    }
+
+    fn command_count(&self, kind: &str) -> TestResult<usize> {
         self.0
             .lock()
             .map(|g| {
                 g.calls
                     .iter()
-                    .filter(|f| command_kind(&f.command) == "submit")
+                    .filter(|f| command_kind(&f.command) == kind)
                     .count()
             })
             .map_err(|_| TestError::msg("origin driver poisoned"))
@@ -1741,4 +1745,207 @@ async fn assert_promoted_t2_and_reopen(ctx: &ReopenCheck<'_>) -> TestResult {
     assert_eq!(rec.recovered.turns[1].turn, *t2);
     assert_eq!(submit_call_count(&drv3)?, 0);
     Ok(())
+}
+
+async fn setup_reattached_with_expired_request(
+    db: &std::path::Path,
+    a1: &SessionScope,
+    a2: &SessionScope,
+    req_event: serde_json::Value,
+    req_id: &str,
+) -> TestResult<(OriginService, OriginRetainingDriver)> {
+    let journal = SqliteSessionJournal::open(db)?;
+    let drv = OriginRetainingDriver::new();
+    let svc = AgentSessionService::new(
+        SupervisorConfig::for_host(a1.host.clone()),
+        ScriptedCatalog::new(vec![rich_catalog_entry()?]),
+        drv.clone(),
+        journal,
+        ManualClock,
+    );
+    let model = json!({ "modelId": "local", "effort": "low" });
+    svc.submit(cmd(
+        a1,
+        json!({ "kind": "start", "model": model, "mcpServers": [] }),
+    )?)
+    .await?;
+    drv.push_raw_event(
+        a1.clone(),
+        ready_event(serde_json::to_value(full_caps())?, model)?,
+    )?;
+    let _ready = with_timeout(std::time::Duration::from_millis(500), svc.next(a1, 0)).await??;
+    svc.submit(submit_cmd(a1, "t1", "s1", "send", "Run check")?)
+        .await?;
+    drv.emit_for_dispatched_turn("t1", "s1", req_event)?;
+    let _req = with_timeout(std::time::Duration::from_millis(500), svc.next(a1, 1)).await??;
+
+    let conv = Owner::from(a1).conversation;
+    let _detached = svc.disconnect_desktop(&conv).await?;
+    let reattached = svc.reattach_desktop(a2.clone()).await?;
+    assert_eq!(
+        reattached
+            .expired_requests
+            .iter()
+            .map(|r| r.0.as_str())
+            .collect::<Vec<_>>(),
+        vec![req_id]
+    );
+    assert_eq!(drv.submit_count()?, 1);
+    Ok((svc, drv))
+}
+
+struct ReissuedRequestCase {
+    db_name: &'static str,
+    old_id: &'static str,
+    fresh_id: &'static str,
+    cmd_kind: &'static str,
+    marker: &'static str,
+    old_event: serde_json::Value,
+    fresh_event: serde_json::Value,
+    old_reply: serde_json::Value,
+    fresh_reply: serde_json::Value,
+    fresh_resolved: serde_json::Value,
+    expected_fresh_resolution: machina_persistence::RequestResolution,
+}
+
+async fn assert_reissued_blocked_and_fresh_works(case: ReissuedRequestCase) -> TestResult {
+    let dir = tempfile::tempdir().map_err(|err| TestError::msg(format!("tempdir: {err}")))?;
+    let db = dir.path().join(case.db_name);
+    let (a1, a2, a3) = (rich_scope("a1")?, rich_scope("a2")?, rich_scope("a3")?);
+    let conv = Owner::from(&a1).conversation;
+    let (svc, drv) =
+        setup_reattached_with_expired_request(&db, &a1, &a2, case.old_event.clone(), case.old_id)
+            .await?;
+
+    // Re-emit expired request from surviving a1 before any reply, then follow with text.
+    drv.emit_for_dispatched_turn("t1", "s1", case.old_event)?;
+    drv.emit_for_dispatched_turn("t1", "s1", json!({ "kind": "text", "delta": case.marker }))?;
+    let ev1 = with_timeout(std::time::Duration::from_millis(500), svc.next(&a2, 0)).await??;
+    assert!(matches!(
+        ev1.event,
+        machina_ipc_protocol::SessionEvent::Turn {
+            update: machina_ipc_protocol::TurnUpdate::Text { delta }, ..
+        } if delta == case.marker
+    ));
+    let snap = svc
+        .session_snapshot(&conv)
+        .ok_or_else(|| TestError::msg("missing snapshot"))?;
+    assert_eq!(snap.pending_request_id, None);
+    for stale_scope in [&a1, &a2] {
+        assert_eq!(
+            svc.submit(cmd(stale_scope, case.old_reply.clone())?).await,
+            Err(SessionError::Stale)
+        );
+    }
+    assert_eq!(drv.command_count(case.cmd_kind)?, 0);
+
+    // Fresh distinct request ID works once and completes normally.
+    drv.emit_for_dispatched_turn("t1", "s1", case.fresh_event)?;
+    let ev2 = with_timeout(std::time::Duration::from_millis(500), svc.next(&a2, 1)).await??;
+    assert_eq!(ev2.scope, a2);
+    let reply2 = cmd(&a2, case.fresh_reply)?;
+    svc.submit(reply2.clone()).await?;
+    assert_eq!(svc.submit(reply2).await, Err(SessionError::Stale));
+    assert_eq!(drv.command_count(case.cmd_kind)?, 1);
+    drv.emit_for_dispatched_turn("t1", "s1", case.fresh_resolved)?;
+    drv.emit_for_dispatched_turn(
+        "t1",
+        "s1",
+        json!({ "kind": "completed", "reason": "endTurn" }),
+    )?;
+    let _r2 = with_timeout(std::time::Duration::from_millis(500), svc.next(&a2, 2)).await??;
+    let _done = with_timeout(std::time::Duration::from_millis(500), svc.next(&a2, 3)).await??;
+    svc.close_session(&a2).await?;
+
+    let reopened = SqliteSessionJournal::open(&db)?;
+    let state = reconstruct_conversation(&reopened, &conv, 16).await?;
+    assert_eq!(state.submissions.len(), 1);
+    assert!(!state.has_actionable_pending());
+    let reqs = &state.submissions[0].requests;
+    assert!(
+        reqs.iter()
+            .all(|r| !(r.attempt.as_str() == "a2" && r.request_id.as_str() == case.old_id))
+    );
+    assert!(reqs.iter().any(|r| {
+        r.attempt.as_str() == "a1"
+            && r.request_id.as_str() == case.old_id
+            && r.resolution == machina_persistence::RequestResolution::Expired
+    }));
+    assert!(reqs.iter().any(|r| {
+        r.attempt.as_str() == "a2"
+            && r.request_id.as_str() == case.fresh_id
+            && r.resolution == case.expected_fresh_resolution
+    }));
+    let (svc3, _cat3, drv3) = make_service(&a3, reopened)?;
+    let _rec = svc3.recover_session(a3).await?;
+    assert_eq!(submit_call_count(&drv3)?, 0);
+    assert_eq!(drv.submit_count()?, 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sqlite_reattach_blocks_reissued_expired_permission_and_allows_fresh_request() -> TestResult
+{
+    assert_reissued_blocked_and_fresh_works(ReissuedRequestCase {
+        db_name: "reissued-perm.sqlite3",
+        old_id: "req-1",
+        fresh_id: "req-2",
+        cmd_kind: "permission",
+        marker: "after-expired-perm",
+        old_event: json!({
+            "kind": "permissionRequested", "requestId": "req-1",
+            "toolCallId": "tool-1", "action": "exec", "target": "cargo test"
+        }),
+        fresh_event: json!({
+            "kind": "permissionRequested", "requestId": "req-2",
+            "toolCallId": "tool-2", "action": "edit", "target": "src/lib.rs"
+        }),
+        old_reply: json!({
+            "kind": "permission", "turn": { "turnId": "t1", "submissionId": "s1" },
+            "requestId": "req-1", "decision": "allowOnce"
+        }),
+        fresh_reply: json!({
+            "kind": "permission", "turn": { "turnId": "t1", "submissionId": "s1" },
+            "requestId": "req-2", "decision": "allowOnce"
+        }),
+        fresh_resolved: json!({
+            "kind": "permissionResolved", "requestId": "req-2", "decision": "allowOnce"
+        }),
+        expected_fresh_resolution: machina_persistence::RequestResolution::ResolvedPermission {
+            decision: machina_persistence::PermissionDecision::AllowOnce,
+        },
+    })
+    .await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn sqlite_reattach_blocks_reissued_expired_input_and_allows_fresh_request() -> TestResult {
+    assert_reissued_blocked_and_fresh_works(ReissuedRequestCase {
+        db_name: "reissued-input.sqlite3",
+        old_id: "inp-1",
+        fresh_id: "inp-2",
+        cmd_kind: "input",
+        marker: "after-expired-input",
+        old_event: json!({
+            "kind": "inputRequested", "requestId": "inp-1",
+            "prompt": "Pick mode?", "choices": ["yes", "no"]
+        }),
+        fresh_event: json!({
+            "kind": "inputRequested", "requestId": "inp-2",
+            "prompt": "Confirm?", "choices": ["yes", "no"]
+        }),
+        old_reply: json!({
+            "kind": "input", "turn": { "turnId": "t1", "submissionId": "s1" },
+            "requestId": "inp-1", "answer": "yes"
+        }),
+        fresh_reply: json!({
+            "kind": "input", "turn": { "turnId": "t1", "submissionId": "s1" },
+            "requestId": "inp-2", "answer": "yes"
+        }),
+        fresh_resolved: json!({ "kind": "inputResolved", "requestId": "inp-2" }),
+        expected_fresh_resolution: machina_persistence::RequestResolution::ResolvedInput {
+            answer: Some("yes".to_owned()),
+        },
+    })
+    .await
 }

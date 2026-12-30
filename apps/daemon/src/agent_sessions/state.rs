@@ -177,6 +177,7 @@ pub(super) struct TurnTracker {
     pub(super) turn: TurnRef,
     pub(super) dispatch_scope: SessionScope,
     pub(super) seen_submissions: HashMap<DomainSubmissionId, SessionScope>,
+    pub(super) seen_requests: HashSet<String>,
     pub(super) expired_requests: HashSet<String>,
     pub(super) pending: Option<PendingRequest>,
     pub(super) unsettled: Option<PendingRequest>,
@@ -190,10 +191,16 @@ impl TurnTracker {
             turn,
             dispatch_scope,
             seen_submissions,
+            seen_requests: HashSet::new(),
             expired_requests: HashSet::new(),
             pending: None,
             unsettled: None,
         }
+    }
+
+    pub(super) fn is_request_retired(&self, request_id: &RequestId) -> bool {
+        let id = request_id.0.as_str();
+        self.expired_requests.contains(id) || self.seen_requests.contains(id)
     }
 
     pub(super) fn expected_origin_for(&self, turn: &TurnRef) -> Option<&SessionScope> {

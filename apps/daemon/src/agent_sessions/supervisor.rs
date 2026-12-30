@@ -310,15 +310,15 @@ where
                 let mut expired = Vec::new();
                 if let Some(tracker) = session.turn.tracker_mut() {
                     if let Some(req) = tracker.pending.take() {
-                        tracker
-                            .expired_requests
-                            .insert(req.request_id.0.as_str().to_owned());
+                        let id = req.request_id.0.as_str().to_owned();
+                        tracker.seen_requests.insert(id.clone());
+                        tracker.expired_requests.insert(id);
                         expired.push(req.request_id);
                     }
                     if let Some(req) = tracker.unsettled.take() {
-                        tracker
-                            .expired_requests
-                            .insert(req.request_id.0.as_str().to_owned());
+                        let id = req.request_id.0.as_str().to_owned();
+                        tracker.seen_requests.insert(id.clone());
+                        tracker.expired_requests.insert(id);
                         expired.push(req.request_id);
                     }
                 }
@@ -1999,6 +1999,9 @@ where
                     && tracker.turn == *turn
                     && tracker.pending.is_none()
                 {
+                    tracker
+                        .seen_requests
+                        .insert(request_id.0.as_str().to_owned());
                     tracker.pending = Some(PendingRequest {
                         turn: turn.clone(),
                         request_id: request_id.clone(),
@@ -2012,6 +2015,9 @@ where
                     && tracker.turn == *turn
                     && tracker.pending.is_none()
                 {
+                    tracker
+                        .seen_requests
+                        .insert(request_id.0.as_str().to_owned());
                     tracker.pending = Some(PendingRequest {
                         turn: turn.clone(),
                         request_id: request_id.clone(),
@@ -2264,17 +2270,19 @@ fn should_accept_driver_event(session: &ConversationState, event: &SessionEvent)
                 return false;
             }
             match update {
-                TurnUpdate::PermissionRequested { .. } => {
+                TurnUpdate::PermissionRequested { request_id, .. } => {
                     session.effective_capabilities.permissions
                         && !matches!(session.turn, ActiveTurnSlot::Cancelling(_))
                         && tracker.pending.is_none()
                         && tracker.unsettled.is_none()
+                        && !tracker.is_request_retired(request_id)
                 }
-                TurnUpdate::InputRequested { .. } => {
+                TurnUpdate::InputRequested { request_id, .. } => {
                     session.effective_capabilities.input
                         && !matches!(session.turn, ActiveTurnSlot::Cancelling(_))
                         && tracker.pending.is_none()
                         && tracker.unsettled.is_none()
+                        && !tracker.is_request_retired(request_id)
                 }
                 TurnUpdate::PermissionResolved { request_id, .. }
                 | TurnUpdate::InputResolved { request_id } => {
