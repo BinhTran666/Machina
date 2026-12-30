@@ -10,7 +10,9 @@ import {
 } from "./live-id-allocator";
 import type { LiveChatAction } from "./live-session-actions";
 import {
+  canMutateLiveSession,
   createLiveChatStore,
+  isSupersededScope,
   projectChatView,
   reduceLiveChatStore,
   selectConversationDraft,
@@ -104,6 +106,7 @@ export function createLiveSessionController(
     const scope = decodeSessionScope(rawScope);
     const prev = store.activeScopesByConversation[toConversationKey(scope)];
     if (prev && !isSameSession(prev, scope)) {
+      draftSaver.cancel(prev);
       abortLoop(prev);
       dispatch({
         type: "disconnect_session",
@@ -121,7 +124,7 @@ export function createLiveSessionController(
       modelOptions: opts?.modelOptions,
     });
     if (!(await loadValidatedSnapshot(loopCtx, scope, ctrl.signal, opts?.modelOptions))) return;
-    if (ctrl.signal.aborted || disposed) return;
+    if (ctrl.signal.aborted || disposed || isSupersededScope(store, scope)) return;
     const state = selectLiveSessionState(store, scope);
     const after = Math.max(opts?.resumeAfter ?? 0, state.lastEventSequence);
     const cmd = buildConnectCommand(
@@ -131,19 +134,22 @@ export function createLiveSessionController(
       opts?.mcpServers,
     );
     const res = await sendValidatedCommand(hostClient, scope, cmd);
-    if (ctrl.signal.aborted || disposed) return;
+    if (ctrl.signal.aborted || disposed || isSupersededScope(store, scope)) return;
     if (!res.ok) {
       dispatch({ type: "set_connection_status", scope, status: "disconnected", error: res.error });
       return;
     }
     void runSessionEventLoop(loopCtx, scope, ctrl.signal);
   };
+  const isMutable = (scope: SessionScope) => !disposed && canMutateLiveSession(store, scope).ok;
   const replyToPending: LiveChatController["replyToPending"] = async (scope, reply) => {
+    if (!isMutable(scope)) return false;
     if (!matchesPendingReply(projectChatView(store, scope, noopReply), reply)) return false;
     const before = selectLiveSessionState(store, scope);
     if (!before.pending || before.pending.submitting) return false;
     dispatch({ type: "mark_reply_submitting", scope, reply });
     const res = await sendValidatedCommand(hostClient, scope, reply.command);
+    if (disposed || isSupersededScope(store, scope)) return false;
     if (!res.ok) {
       dispatch({ type: "reply_submit_failed", scope, reply, error: res.error });
       return false;
@@ -159,24 +165,28 @@ export function createLiveSessionController(
       projectChatView(store, scope, (reply) => void replyToPending(scope, reply)),
     connectSession,
     async resyncSession(scope) {
-      if (disposed || !snapshotSource) return;
+      if (disposed || !snapshotSource || isSupersededScope(store, scope)) return;
       const ctrl = startLoop(scope);
       const ok = await loadValidatedSnapshot(loopCtx, scope, ctrl.signal);
-      if (ok && !ctrl.signal.aborted && !disposed) {
+      if (ok && !ctrl.signal.aborted && !disposed && !isSupersededScope(store, scope)) {
         void runSessionEventLoop(loopCtx, scope, ctrl.signal);
       }
     },
     disconnectSession(scope, reason) {
+      if (isSupersededScope(store, scope)) return;
       draftSaver.cancel(scope);
       abortLoop(scope);
       dispatch({ type: "disconnect_session", scope, reason });
     },
     setDraft(scope, draft) {
+      if (isSupersededScope(store, scope)) return;
       dispatch({ type: "set_draft", scope, draft });
       draftSaver.schedule(scope);
     },
-    setDraftSelection: (scope, selection) =>
-      dispatch({ type: "set_draft_selection", scope, selection }),
+    setDraftSelection(scope, selection) {
+      if (isSupersededScope(store, scope)) return;
+      dispatch({ type: "set_draft_selection", scope, selection });
+    },
     flushDraft: draftSaver.flush,
     submitDraft: (scope, attachments = []) =>
       submitValidatedTurn(
@@ -189,6 +199,7 @@ export function createLiveSessionController(
         syncAfterSubmit,
       ),
     async queueFollowUp(scope, attachments = []) {
+      if (!isMutable(scope)) return false;
       const state = selectLiveSessionState(store, scope);
       const text = selectConversationDraft(store, scope).draft;
       const check = validateLiveSubmit(state, "queue", text, attachments);
@@ -214,6 +225,7 @@ export function createLiveSessionController(
         syncAfterSubmit,
       ),
     async stopTurn(scope) {
+      if (!isMutable(scope)) return false;
       const state = selectLiveSessionState(store, scope);
       if (!state.activeTurn || state.stopPending) return false;
       dispatch({ type: "set_stop_pending", scope, pending: true });
@@ -221,10 +233,12 @@ export function createLiveSessionController(
         kind: "stop",
         turn: state.activeTurn,
       });
+      if (disposed || isSupersededScope(store, scope)) return false;
       if (!res.ok) dispatch({ type: "set_stop_pending", scope, pending: false });
       return res.ok;
     },
     async selectModel(scope, model: ModelSelection) {
+      if (!isMutable(scope)) return false;
       const check = validateLiveModelChange(selectLiveSessionState(store, scope), model);
       if (!check.ok) {
         dispatch({
@@ -236,11 +250,13 @@ export function createLiveSessionController(
         return false;
       }
       const res = await sendValidatedCommand(hostClient, scope, { kind: "selectModel", model });
+      if (disposed || isSupersededScope(store, scope)) return false;
       if (res.ok) dispatch({ type: "model_selected", scope, model });
       return res.ok;
     },
     replyToPending,
     retryKnownFailure(scope, source = "current_draft") {
+      if (!isMutable(scope)) return Promise.resolve(false);
       const state = selectLiveSessionState(store, scope);
       if (state.notice.kind !== "known_failure") return Promise.resolve(false);
       const draft = selectConversationDraft(store, scope).draft;
@@ -254,14 +270,23 @@ export function createLiveSessionController(
         syncAfterSubmit,
       );
     },
-    restoreUncertainDraft: (scope) => dispatch({ type: "restore_uncertain_draft", scope }),
-    dismissNotice: (scope) => dispatch({ type: "dismiss_notice", scope }),
+    restoreUncertainDraft(scope) {
+      if (!isSupersededScope(store, scope)) dispatch({ type: "restore_uncertain_draft", scope });
+    },
+    dismissNotice(scope) {
+      if (!isSupersededScope(store, scope)) dispatch({ type: "dismiss_notice", scope });
+    },
     async resumeQueue(scope) {
+      if (!isMutable(scope)) return;
       dispatch({ type: "resume_queue", scope });
       await dispatchNextQueuedItem(loopCtx, scope);
     },
-    removeQueuedFollowUp: (scope, id) => dispatch({ type: "remove_queued_follow_up", scope, id }),
-    restoreQueuedFollowUp: (scope, id) => dispatch({ type: "restore_queued_follow_up", scope, id }),
+    removeQueuedFollowUp(scope, id) {
+      if (isMutable(scope)) dispatch({ type: "remove_queued_follow_up", scope, id });
+    },
+    restoreQueuedFollowUp(scope, id) {
+      if (isMutable(scope)) dispatch({ type: "restore_queued_follow_up", scope, id });
+    },
     dispose() {
       disposed = true;
       draftSaver.dispose();

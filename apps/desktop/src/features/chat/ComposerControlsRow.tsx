@@ -150,6 +150,7 @@ export function ComposerControlsRow({
     <LiveModelControls
       enabled={liveControls.capabilities.modelSelection}
       effortEnabled={liveControls.capabilities.effort}
+      disabled={connectionUnavailable}
       options={liveControls.modelOptions}
       selected={liveControls.selectedModel}
       onSelect={liveControls.onSelectModel}

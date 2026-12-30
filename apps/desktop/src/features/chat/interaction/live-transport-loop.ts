@@ -12,7 +12,12 @@ import { toSessionKey } from "../session-identity";
 import { collectUsedTurnIdentities, type TurnIdentityAllocator } from "./live-id-allocator";
 import type { LiveChatAction } from "./live-session-actions";
 import { formatSessionError } from "./live-session-errors";
-import { selectLiveSessionState, validateLiveSubmit } from "./live-session-reducer";
+import {
+  canMutateLiveSession,
+  isSupersededScope,
+  selectLiveSessionState,
+  validateLiveSubmit,
+} from "./live-session-reducer";
 import type {
   ConnectSessionOptions,
   LiveChatStoreState,
@@ -57,7 +62,7 @@ export async function submitValidatedTurn(
   clearDraft: boolean,
   onSubmitted: (scope: SessionScope) => void,
 ): Promise<boolean> {
-  if (ctx.isDisposed()) return false;
+  if (ctx.isDisposed() || !canMutateLiveSession(ctx.getStore(), scope).ok) return false;
   const state = selectLiveSessionState(ctx.getStore(), scope);
   const check = validateLiveSubmit(state, mode, text, attachments);
   if (!check.ok) {
@@ -81,6 +86,7 @@ export async function submitValidatedTurn(
     text,
     attachments: [...attachments],
   });
+  if (ctx.isDisposed() || isSupersededScope(ctx.getStore(), scope)) return false;
   if (!res.ok) {
     ctx.dispatch({ type: "submit_failed", scope, turn, mode, text, attachments, error: res.error });
     return false;
@@ -97,7 +103,7 @@ export async function loadValidatedSnapshot(
 ): Promise<boolean> {
   if (!ctx.snapshotSource) return true;
   const loaded = await ctx.snapshotSource.load(scope, signal);
-  if (signal.aborted || ctx.isDisposed()) return false;
+  if (signal.aborted || ctx.isDisposed() || isSupersededScope(ctx.getStore(), scope)) return false;
   if (!loaded.ok) {
     ctx.dispatch({
       type: "set_connection_status",
@@ -109,7 +115,7 @@ export async function loadValidatedSnapshot(
   }
   if (loaded.value === null) return true;
   try {
-    const { snapshot, rejectedCount } = validateSessionSnapshot(loaded.value);
+    const { snapshot, rejectedCount } = validateSessionSnapshot(loaded.value, scope);
     ctx.dispatch({ type: "apply_snapshot", scope, snapshot, modelOptions });
     for (let i = 0; i < rejectedCount; i += 1) {
       ctx.dispatch({
@@ -119,8 +125,18 @@ export async function loadValidatedSnapshot(
       });
     }
     return true;
-  } catch {
-    ctx.dispatch({ type: "record_rejected_event", scope, reason: "Rejected malformed snapshot." });
+  } catch (err) {
+    ctx.dispatch({
+      type: "record_rejected_event",
+      scope,
+      reason: err instanceof Error ? err.message : "Rejected malformed snapshot.",
+    });
+    ctx.dispatch({
+      type: "set_connection_status",
+      scope,
+      status: "disconnected",
+      error: "stale",
+    });
     return false;
   }
 }
@@ -129,9 +145,9 @@ export async function dispatchNextQueuedItem(
   ctx: TransportLoopContext,
   scope: SessionScope,
 ): Promise<void> {
-  if (ctx.isDisposed()) return;
+  if (ctx.isDisposed() || !canMutateLiveSession(ctx.getStore(), scope).ok) return;
   const state = selectLiveSessionState(ctx.getStore(), scope);
-  if (state.queuePaused || !state.capabilities.queue || state.connectionStatus !== "ready") return;
+  if (state.queuePaused || !state.capabilities.queue) return;
   if (
     state.queuedFollowUps.some((item) => item.status === "submitting" || item.status === "queued")
   ) {
@@ -154,6 +170,7 @@ export async function dispatchNextQueuedItem(
     text: nextItem.text,
     attachments: [...nextItem.attachments],
   });
+  if (ctx.isDisposed() || isSupersededScope(ctx.getStore(), scope)) return;
   if (!res.ok) {
     ctx.dispatch({ type: "queue_item_submit_failed", scope, id: nextItem.id, error: res.error });
   }
@@ -171,7 +188,7 @@ export async function runSessionEventLoop(
     while (!signal.aborted && !ctx.isDisposed()) {
       const after = selectLiveSessionState(ctx.getStore(), scope).lastEventSequence;
       const result = await ctx.hostClient.next(scope, after, signal);
-      if (signal.aborted || ctx.isDisposed()) break;
+      if (signal.aborted || ctx.isDisposed() || isSupersededScope(ctx.getStore(), scope)) break;
       if (!result.ok) {
         if (result.error === "stale") {
           ctx.dispatch({

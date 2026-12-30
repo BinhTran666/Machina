@@ -87,8 +87,9 @@ export function LiveQueueStrip({
                 variant="ghost"
                 size="icon-xs"
                 data-chat-queue-restore={item.id}
+                disabled={disabled}
                 aria-label="Edit queued message in draft"
-                title="Edit in draft"
+                title={disabled ? "Resynchronize session before editing queue" : "Edit in draft"}
                 onClick={() => onRestore(item.id)}
               >
                 <Undo2 aria-hidden className="size-3.5" />
@@ -97,8 +98,9 @@ export function LiveQueueStrip({
                 variant="ghost"
                 size="icon-xs"
                 data-chat-queue-remove={item.id}
+                disabled={disabled}
                 aria-label="Remove queued message"
-                title="Remove"
+                title={disabled ? "Resynchronize session before removing" : "Remove"}
                 onClick={() => onRemove(item.id)}
               >
                 <Trash2 aria-hidden className="size-3.5" />
@@ -179,12 +181,14 @@ export function LiveAttachmentBar({
 export function LiveModelControls({
   enabled,
   effortEnabled,
+  disabled = false,
   options,
   selected,
   onSelect,
 }: {
   readonly enabled: boolean;
   readonly effortEnabled: boolean;
+  readonly disabled?: boolean | undefined;
   readonly options: readonly ModelOption[];
   readonly selected: ModelSelection | null;
   readonly onSelect?: ((model: ModelSelection) => void) | undefined;
@@ -198,15 +202,27 @@ export function LiveModelControls({
       : effortEnabled
         ? (activeOption.efforts[0] ?? "")
         : "";
+  const controlClass = disabled
+    ? "relative inline-flex max-w-[140px] items-center gap-1 rounded-md px-1.5 py-1 text-xs text-fg-muted opacity-50"
+    : "relative inline-flex max-w-[140px] items-center gap-1 rounded-md px-1.5 py-1 text-xs text-fg-muted hover:text-fg focus-within:ring-2 focus-within:ring-focus-ring";
+  const effortClass = disabled
+    ? "relative inline-flex max-w-[100px] items-center gap-1 rounded-md px-1.5 py-1 text-xs text-fg-muted opacity-50"
+    : "relative inline-flex max-w-[100px] items-center gap-1 rounded-md px-1.5 py-1 text-xs text-fg-muted hover:text-fg focus-within:ring-2 focus-within:ring-focus-ring";
+  const selectClass = disabled
+    ? "absolute inset-0 h-full w-full cursor-not-allowed opacity-0"
+    : "absolute inset-0 h-full w-full cursor-pointer opacity-0";
+  const disabledTitle = disabled ? "Resynchronize session before changing model" : undefined;
 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1">
-      <div className="relative inline-flex max-w-[140px] items-center gap-1 rounded-md px-1.5 py-1 text-xs text-fg-muted hover:text-fg focus-within:ring-2 focus-within:ring-focus-ring">
+      <div className={controlClass} title={disabledTitle}>
         <span className="truncate">{activeOption.modelId}</span>
         <ChevronDown aria-hidden className="size-3.5 shrink-0" />
         <select
           data-chat-live-model-select
           aria-label="Model"
+          disabled={disabled}
+          title={disabledTitle}
           value={activeOption.modelId}
           onChange={(event) => {
             const nextOpt = options.find((opt) => opt.modelId === event.target.value);
@@ -216,7 +232,7 @@ export function LiveModelControls({
               effort: effortEnabled ? (nextOpt.efforts[0] ?? null) : null,
             });
           }}
-          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          className={selectClass}
         >
           {options.map((opt) => (
             <option key={opt.modelId} value={opt.modelId} className="bg-elevated text-fg">
@@ -226,17 +242,19 @@ export function LiveModelControls({
         </select>
       </div>
       {effortEnabled && activeOption.efforts.length > 0 ? (
-        <div className="relative inline-flex max-w-[100px] items-center gap-1 rounded-md px-1.5 py-1 text-xs text-fg-muted hover:text-fg focus-within:ring-2 focus-within:ring-focus-ring">
+        <div className={effortClass} title={disabledTitle}>
           <span className="truncate">{activeEffort}</span>
           <ChevronDown aria-hidden className="size-3.5 shrink-0" />
           <select
             data-chat-live-effort-select
             aria-label="Reasoning effort"
+            disabled={disabled}
+            title={disabledTitle}
             value={activeEffort}
             onChange={(event) =>
               onSelect({ modelId: activeOption.modelId, effort: event.target.value })
             }
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            className={selectClass}
           >
             {activeOption.efforts.map((effort) => (
               <option key={effort} value={effort} className="bg-elevated text-fg">

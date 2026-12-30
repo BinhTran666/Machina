@@ -1,19 +1,27 @@
 import { isBlankMessage } from "../keyboard-submission";
+import type { ChatReply } from "../session-contract";
 import type { LiveChatAction } from "./live-session-actions";
 import { formatSessionError, isUncertainDeliveryError } from "./live-session-errors";
 import {
+  canMutateLiveSession,
+  isSupersededScope,
   projectChatView,
   reduceQueueAndDraftAction,
   restoreIntoDraft,
   selectConversationDraft,
   selectLiveSessionState,
   validateLiveModelChange,
+  validateLiveSessionMutable,
   validateLiveSubmit,
   withDraft,
   withSession,
 } from "./live-session-queue";
-import type { LiveChatStoreState, LiveTurnState } from "./live-session-types";
-import { applyLiveEventFrame, foldSessionSnapshot } from "./live-snapshot-folding";
+import type { LiveChatStoreState, LiveSessionState, LiveTurnState } from "./live-session-types";
+import {
+  applyDisconnectSession,
+  applyLiveEventFrame,
+  foldSessionSnapshot,
+} from "./live-snapshot-folding";
 import {
   closePendingAsReceipt,
   createEmptyTurn,
@@ -22,41 +30,56 @@ import {
 } from "./live-turn-state";
 
 export {
+  canMutateLiveSession,
+  isSupersededScope,
   projectChatView,
   selectConversationDraft,
   selectLiveSessionState,
   validateLiveModelChange,
+  validateLiveSessionMutable,
   validateLiveSubmit,
 };
 
+function matchesPending(state: LiveSessionState, reply: ChatReply): boolean {
+  return (
+    state.pending !== null &&
+    state.pending.request.requestId === reply.command.requestId &&
+    state.pending.turn.turnId === reply.command.turn.turnId
+  );
+}
+
 export function createLiveChatStore(): LiveChatStoreState {
-  return {
-    sessions: {},
-    activeScopesByConversation: {},
-    draftsByConversation: {},
-  };
+  return { sessions: {}, activeScopesByConversation: {}, draftsByConversation: {} };
 }
 
 export function reduceLiveChatStore(
   store: LiveChatStoreState,
   action: LiveChatAction,
 ): LiveChatStoreState {
+  if (action.type !== "ensure_session" && isSupersededScope(store, action.scope)) {
+    return store;
+  }
   const state = selectLiveSessionState(store, action.scope);
   const handled = reduceQueueAndDraftAction(store, state, action);
   if (handled !== null) return handled;
 
   switch (action.type) {
     case "ensure_session":
-      return withSession(store, action.scope, {
-        ...state,
-        scope: action.scope,
-        ...(action.connectionStatus !== undefined
-          ? { connectionStatus: action.connectionStatus }
-          : {}),
-        ...(action.capabilities !== undefined ? { capabilities: action.capabilities } : {}),
-        ...(action.model !== undefined ? { model: action.model } : {}),
-        ...(action.modelOptions !== undefined ? { modelOptions: action.modelOptions } : {}),
-      });
+      return withSession(
+        store,
+        action.scope,
+        {
+          ...state,
+          scope: action.scope,
+          ...(action.connectionStatus !== undefined
+            ? { connectionStatus: action.connectionStatus }
+            : {}),
+          ...(action.capabilities !== undefined ? { capabilities: action.capabilities } : {}),
+          ...(action.model !== undefined ? { model: action.model } : {}),
+          ...(action.modelOptions !== undefined ? { modelOptions: action.modelOptions } : {}),
+        },
+        { activate: true },
+      );
     case "set_connection_status":
       return withSession(store, action.scope, {
         ...state,
@@ -64,25 +87,23 @@ export function reduceLiveChatStore(
         ...(action.error !== undefined ? { sessionError: action.error } : {}),
       });
     case "apply_snapshot": {
-      const { state: folded, snapshotDraft } = foldSessionSnapshot(
-        action.scope,
-        action.snapshot,
-        action.modelOptions ?? state.modelOptions,
-      );
-      let nextStore = withSession(store, action.scope, folded);
-      if (snapshotDraft !== null) {
-        nextStore = withDraft(nextStore, action.scope, (cur) => ({
-          draft: isBlankMessage(cur.draft) ? snapshotDraft : cur.draft,
-          selection: isBlankMessage(cur.draft) ? null : cur.selection,
+      const opts = action.modelOptions ?? state.modelOptions;
+      const {
+        state: folded,
+        snapshotDraft,
+        rejected,
+      } = foldSessionSnapshot(action.scope, action.snapshot, opts, state);
+      const nextStore = withSession(store, action.scope, folded);
+      if (rejected) return nextStore;
+      return withDraft(nextStore, action.scope, (cur) => {
+        if (snapshotDraft === null) return { ...cur, lastSavedDraft: cur.lastSavedDraft ?? "" };
+        const blank = isBlankMessage(cur.draft);
+        return {
+          draft: blank ? snapshotDraft : cur.draft,
+          selection: blank ? null : cur.selection,
           lastSavedDraft: snapshotDraft,
-        }));
-      } else {
-        nextStore = withDraft(nextStore, action.scope, (cur) => ({
-          ...cur,
-          lastSavedDraft: cur.lastSavedDraft ?? "",
-        }));
-      }
-      return nextStore;
+        };
+      });
     }
     case "apply_event_frame": {
       const outcome = applyLiveEventFrame(state, action.frame);
@@ -207,11 +228,7 @@ export function reduceLiveChatStore(
     case "set_stop_pending":
       return withSession(store, action.scope, { ...state, stopPending: action.pending });
     case "mark_reply_submitting":
-      if (
-        !state.pending ||
-        state.pending.submitting ||
-        state.pending.request.requestId !== action.reply.command.requestId
-      ) {
+      if (!state.pending || state.pending.submitting || !matchesPending(state, action.reply)) {
         return store;
       }
       return withSession(store, action.scope, {
@@ -219,6 +236,7 @@ export function reduceLiveChatStore(
         pending: { ...state.pending, submitting: true },
       });
     case "reply_submit_failed": {
+      if (!matchesPending(state, action.reply)) return store;
       const expired = action.error === "stale" || action.error === "timeout";
       return withSession(store, action.scope, {
         ...closePendingAsReceipt(state, expired ? "expired" : "interrupted"),
@@ -262,37 +280,12 @@ export function reduceLiveChatStore(
       return state.notice.kind === "none"
         ? store
         : withSession(store, action.scope, { ...state, notice: { kind: "none" } });
-    case "disconnect_session": {
-      const reason = action.reason ?? formatSessionError("interrupted");
-      let notice = state.notice;
-      const turns = state.turns.map((turn) => {
-        if (turn.status !== "submitting") return turn;
-        notice = {
-          kind: "uncertain_delivery",
-          uncertainTurnId: turn.turn.turnId,
-          messageText: turn.prompt,
-          reason,
-        };
-        return {
-          ...turn,
-          delivery: "unconfirmed" as const,
-          status: "uncertain_delivery" as const,
-          sealed: true,
-        };
-      });
-      const closed = closePendingAsReceipt(
-        {
-          ...state,
-          turns,
-          activeTurn: null,
-          stopPending: false,
-          connectionStatus: "disconnected",
-          notice,
-        },
-        "interrupted",
+    case "disconnect_session":
+      return withSession(
+        store,
+        action.scope,
+        applyDisconnectSession(state, action.reason ?? formatSessionError("interrupted")),
       );
-      return withSession(store, action.scope, pauseQueuedItems(closed, reason));
-    }
     default:
       return store;
   }

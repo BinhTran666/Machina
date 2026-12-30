@@ -2,7 +2,11 @@ import type { SessionScope } from "../../../bindings/bindings";
 import type { AgentHostClient } from "../session-contract";
 import { toConversationKey } from "../session-identity";
 import type { LiveChatAction } from "./live-session-actions";
-import { selectConversationDraft, selectLiveSessionState } from "./live-session-queue";
+import {
+  canMutateLiveSession,
+  isSupersededScope,
+  selectConversationDraft,
+} from "./live-session-queue";
 import type { LiveChatStoreState } from "./live-session-types";
 import { sendValidatedCommand } from "./live-transport-loop";
 
@@ -58,8 +62,7 @@ export function createDraftSaver(options: {
     if (isDisposed()) return Promise.resolve();
 
     const store = getStore();
-    const state = selectLiveSessionState(store, scope);
-    if (state.connectionStatus !== "ready") return Promise.resolve();
+    if (!canMutateLiveSession(store, scope).ok) return Promise.resolve();
 
     const draft = selectConversationDraft(store, scope).draft;
     if (entry.inFlight !== null) {
@@ -78,18 +81,17 @@ export function createDraftSaver(options: {
         kind: "saveDraft",
         text: sentText,
       });
-      if (res.ok && !isDisposed()) {
+      if (res.ok && !isDisposed() && !isSupersededScope(getStore(), scope)) {
         dispatch({ type: "mark_draft_saved", scope, draft: sentText });
       }
       entry.inFlight = null;
       entry.inFlightText = null;
-      if (isDisposed()) return;
+      if (isDisposed() || isSupersededScope(getStore(), scope)) return;
       const latestStore = getStore();
-      const latestState = selectLiveSessionState(latestStore, scope);
       const latestDraft = selectConversationDraft(latestStore, scope).draft;
       const shouldFollowUp = entry.needsSync || (res.ok && latestDraft !== sentText);
       entry.needsSync = false;
-      if (shouldFollowUp && latestState.connectionStatus === "ready") {
+      if (shouldFollowUp && canMutateLiveSession(latestStore, scope).ok) {
         const confirmed = selectConversationDraft(latestStore, scope).lastSavedDraft ?? "";
         if (latestDraft !== confirmed) {
           await flush(scope);
@@ -104,7 +106,7 @@ export function createDraftSaver(options: {
     schedule(scope) {
       const entry = getEntry(scope);
       clearTimer(entry);
-      if (draftSaveDebounceMs <= 0 || isDisposed()) return;
+      if (draftSaveDebounceMs <= 0 || isDisposed() || isSupersededScope(getStore(), scope)) return;
       entry.timer = globalThis.setTimeout(() => {
         entry.timer = null;
         void flush(scope);
@@ -114,7 +116,7 @@ export function createDraftSaver(options: {
     syncAfterSubmit(scope) {
       const entry = getEntry(scope);
       clearTimer(entry);
-      if (isDisposed()) return Promise.resolve();
+      if (isDisposed() || !canMutateLiveSession(getStore(), scope).ok) return Promise.resolve();
       const store = getStore();
       const draft = selectConversationDraft(store, scope).draft;
       const lastSaved = selectConversationDraft(store, scope).lastSavedDraft ?? "";

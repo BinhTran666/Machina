@@ -7,7 +7,7 @@ import type {
 } from "../../../bindings/bindings";
 import { isBlankMessage } from "../keyboard-submission";
 import type { ChatReply, ChatView } from "../session-contract";
-import { toConversationKey, toSessionKey } from "../session-identity";
+import { isSameSession, toConversationKey, toSessionKey } from "../session-identity";
 import type { LiveChatAction } from "./live-session-actions";
 import { formatSessionError, isUncertainDeliveryError } from "./live-session-errors";
 import type {
@@ -42,20 +42,54 @@ export function selectConversationDraft(
   return store.draftsByConversation[toConversationKey(scope)] ?? EMPTY_DRAFT;
 }
 
+export function isSupersededScope(store: LiveChatStoreState, scope: SessionScope): boolean {
+  const active = store.activeScopesByConversation[toConversationKey(scope)];
+  return active !== undefined && !isSameSession(active, scope);
+}
+
+export function validateLiveSessionMutable(state: LiveSessionState): ValidationResult {
+  if (state.resyncRequired || state.connectionStatus === "stale") {
+    return { ok: false, reason: "Session is out of date. Resynchronize before continuing." };
+  }
+  if (state.connectionStatus === "disconnected") {
+    return { ok: false, reason: "Session is disconnected. Reconnect before continuing." };
+  }
+  if (state.connectionStatus !== "ready") {
+    return { ok: false, reason: "Session is not ready yet." };
+  }
+  return { ok: true };
+}
+
+export function canMutateLiveSession(
+  store: LiveChatStoreState,
+  scope: SessionScope,
+): ValidationResult {
+  if (isSupersededScope(store, scope)) {
+    return { ok: false, reason: "Session attempt has been superseded." };
+  }
+  return validateLiveSessionMutable(selectLiveSessionState(store, scope));
+}
+
 export function withSession(
   store: LiveChatStoreState,
   scope: SessionScope,
   next: LiveSessionState,
+  options?: { readonly activate?: boolean | undefined },
 ): LiveChatStoreState {
   const key = toSessionKey(scope);
   const convKey = toConversationKey(scope);
-  if (store.sessions[key] === next && store.activeScopesByConversation[convKey] === scope) {
+  const currentActive = store.activeScopesByConversation[convKey];
+  const shouldActivate = options?.activate === true || currentActive === undefined;
+  const nextActive = shouldActivate ? scope : currentActive;
+  if (store.sessions[key] === next && currentActive === nextActive) {
     return store;
   }
   return {
     ...store,
     sessions: { ...store.sessions, [key]: next },
-    activeScopesByConversation: { ...store.activeScopesByConversation, [convKey]: scope },
+    activeScopesByConversation: shouldActivate
+      ? { ...store.activeScopesByConversation, [convKey]: scope }
+      : store.activeScopesByConversation,
   };
 }
 
@@ -82,6 +116,8 @@ export function validateLiveSubmit(
   text: string,
   attachments: readonly AttachmentId[],
 ): ValidationResult {
+  const mutable = validateLiveSessionMutable(state);
+  if (!mutable.ok) return mutable;
   if (isBlankMessage(text) && attachments.length === 0) {
     return { ok: false, reason: "Enter a message or attach a file before sending." };
   }
@@ -107,6 +143,8 @@ export function validateLiveModelChange(
   state: LiveSessionState,
   model: ModelSelection,
 ): ValidationResult {
+  const mutable = validateLiveSessionMutable(state);
+  if (!mutable.ok) return mutable;
   if (!state.capabilities.modelSelection) {
     return { ok: false, reason: "Model selection is not supported by this session." };
   }

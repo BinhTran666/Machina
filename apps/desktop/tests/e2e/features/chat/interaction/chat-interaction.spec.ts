@@ -313,6 +313,14 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
         if (id.endsWith("StaleAndPausedQueue390")) {
           await expect(page.locator("[data-chat-send]")).toBeDisabled();
           await expect(page.locator("[data-chat-resume-queue]")).toBeDisabled();
+          await expect(page.locator("[data-chat-live-model-select]")).toBeDisabled();
+          await expect(page.locator("[data-chat-live-effort-select]")).toBeDisabled();
+          for (const btn of await page.locator("[data-chat-queue-restore]").all()) {
+            await expect(btn).toBeDisabled();
+          }
+          for (const btn of await page.locator("[data-chat-queue-remove]").all()) {
+            await expect(btn).toBeDisabled();
+          }
         }
         if (id.endsWith("PendingApprovalAndInput390")) {
           await expect(page.locator("[data-chat-steer]")).toBeDisabled();

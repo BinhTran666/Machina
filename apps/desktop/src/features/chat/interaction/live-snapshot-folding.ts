@@ -25,25 +25,67 @@ import {
   UNCONFIRMED_REASON,
 } from "./live-turn-state";
 
-export function validateSessionSnapshot(raw: SessionSnapshot): {
+export function validateSessionSnapshot(
+  raw: SessionSnapshot,
+  expectedScope?: SessionScope,
+): {
   readonly snapshot: SessionSnapshot;
   readonly rejectedCount: number;
 } {
   const scope = decodeSessionScope(raw.scope);
+  const expectedKey = toConversationKey(expectedScope ?? scope);
+  if (toConversationKey(scope) !== expectedKey) {
+    throw new Error("Snapshot scope does not match requested conversation.");
+  }
   const records: SessionSnapshotRecord[] = [];
   let rejectedCount = 0;
   for (const record of raw.records) {
     try {
-      records.push(
+      const decoded: SessionSnapshotRecord =
         record.kind === "intent"
           ? { kind: "intent", frame: decodeCommandFrame(record.frame) }
-          : { kind: "event", frame: decodeEventFrame(record.frame) },
-      );
+          : { kind: "event", frame: decodeEventFrame(record.frame) };
+      if (toConversationKey(decoded.frame.scope) !== expectedKey) {
+        rejectedCount += 1;
+        continue;
+      }
+      records.push(decoded);
     } catch {
       rejectedCount += 1;
     }
   }
   return { snapshot: { ...raw, scope, records }, rejectedCount };
+}
+
+export function applyDisconnectSession(state: LiveSessionState, reason: string): LiveSessionState {
+  let notice = state.notice;
+  const turns = state.turns.map((turn) => {
+    if (turn.status !== "submitting") return turn;
+    notice = {
+      kind: "uncertain_delivery",
+      uncertainTurnId: turn.turn.turnId,
+      messageText: turn.prompt,
+      reason,
+    };
+    return {
+      ...turn,
+      delivery: "unconfirmed" as const,
+      status: "uncertain_delivery" as const,
+      sealed: true,
+    };
+  });
+  const closed = closePendingAsReceipt(
+    {
+      ...state,
+      turns,
+      activeTurn: null,
+      stopPending: false,
+      connectionStatus: "disconnected",
+      notice,
+    },
+    "interrupted",
+  );
+  return pauseQueuedItems(closed, reason);
 }
 
 export function applyLiveEventFrame(state: LiveSessionState, frame: EventFrame): FoldOutcome {
@@ -115,8 +157,23 @@ export function foldSessionSnapshot(
   scope: SessionScope,
   snapshot: SessionSnapshot,
   modelOptions: readonly ModelOption[] = [],
-): { readonly state: LiveSessionState; readonly snapshotDraft: string | null } {
+  existingState?: LiveSessionState,
+): {
+  readonly state: LiveSessionState;
+  readonly snapshotDraft: string | null;
+  readonly rejected: boolean;
+} {
   const conversationKey = toConversationKey(scope);
+  if (toConversationKey(snapshot.scope) !== conversationKey) {
+    return {
+      state: rejectLiveEvent(
+        existingState ?? createEmptyLiveSession(scope, modelOptions),
+        "Snapshot scope does not match requested conversation.",
+      ).state,
+      snapshotDraft: null,
+      rejected: true,
+    };
+  }
   const sameAttempt = isSameSession(snapshot.scope, scope);
   let state = createEmptyLiveSession(scope, modelOptions);
   if (snapshot.capabilities) state = { ...state, capabilities: snapshot.capabilities };
@@ -232,5 +289,6 @@ export function foldSessionSnapshot(
       stopPending: false,
     },
     snapshotDraft,
+    rejected: false,
   };
 }
