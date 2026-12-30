@@ -78,6 +78,7 @@ fn acquire_endpoint_lock(lock_path: &Path) -> Result<HeldLock, TransportError> {
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .mode(0o600)
         .open(lock_path)
         .map_err(|_| TransportError::Io)?;

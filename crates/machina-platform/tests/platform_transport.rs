@@ -551,13 +551,27 @@ fn windows_private_file_blocks_inherited_directory_read_access()
         .map(str::trim)
         .nth(1)
         .ok_or("missing SDDL line")?;
+    let expected_trustee = match owner_sid {
+        "S-1-5-18" => "SY",
+        "S-1-5-32-544" => "BA",
+        "S-1-5-19" => "LS",
+        "S-1-5-20" => "NS",
+        sid if sid.starts_with("S-1-5-21-") && sid.ends_with("-500") => "LA",
+        sid if sid.starts_with("S-1-5-21-") && sid.ends_with("-501") => "LG",
+        sid => sid,
+    };
     assert!(sddl.starts_with("D:P"), "expected protected DACL: {sddl}");
     assert_eq!(sddl.matches('(').count(), 1, "expected single ACE: {sddl}");
-    assert!(sddl.contains(&format!(";;;{owner_sid})")), "sddl={sddl}");
-    for forbidden in [";;;WD)", ";;;BU)", ";;;AU)", ";;;BA)", ";;;SY)"] {
-        if (forbidden == ";;;SY)" && owner_sid == "S-1-5-18")
-            || (forbidden == ";;;BA)" && owner_sid == "S-1-5-32-544")
-        {
+    assert!(
+        sddl.contains(&format!(";;;{owner_sid})"))
+            || sddl.contains(&format!(";;;{expected_trustee})")),
+        "sddl={sddl}"
+    );
+    for forbidden in [
+        ";;;WD)", ";;;BU)", ";;;AU)", ";;;BA)", ";;;SY)", ";;;LA)", ";;;LG)",
+    ] {
+        let allowed = format!(";;;{expected_trustee})");
+        if forbidden == allowed {
             continue;
         }
         assert!(

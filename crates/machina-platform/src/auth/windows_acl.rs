@@ -179,6 +179,12 @@ fn trustee_matches_owner(trustee: &str, owner_sid: &str) -> bool {
     if trustee == owner_sid {
         return true;
     }
+    if owner_sid.starts_with("S-1-5-21-")
+        && ((trustee == "LA" && owner_sid.ends_with("-500"))
+            || (trustee == "LG" && owner_sid.ends_with("-501")))
+    {
+        return true;
+    }
     matches!(
         (trustee, owner_sid),
         ("SY", "S-1-5-18") | ("BA", "S-1-5-32-544") | ("LS", "S-1-5-19") | ("NS", "S-1-5-20")
@@ -260,6 +266,14 @@ mod tests {
             "D:PAI(A;;FA;;;BA)",
             "S-1-5-32-544"
         ));
+        assert!(validate_windows_owner_only_sddl(
+            "D:PAI(A;;FA;;;LA)",
+            "S-1-5-21-1-2-3-500"
+        ));
+        assert!(validate_windows_owner_only_sddl(
+            "D:PAI(A;;FA;;;LG)",
+            "S-1-5-21-1-2-3-501"
+        ));
     }
 
     #[test]
@@ -273,6 +287,10 @@ mod tests {
             format!("D:PAI(A;;FR;;;AU)(A;;FA;;;{OWNER})"),
             format!("D:PAI(A;;FA;;;BA)(A;;FA;;;{OWNER})"),
             format!("D:PAI(A;;FA;;;SY)(A;;FA;;;{OWNER})"),
+            format!("D:PAI(A;;FA;;;LA)(A;;FA;;;{OWNER})"),
+            format!("D:PAI(A;;FA;;;LG)(A;;FA;;;{OWNER})"),
+            "D:PAI(A;;FA;;;LA)".to_owned(),
+            "D:PAI(A;;FA;;;LG)".to_owned(),
             format!("D:PAI(A;;FA;;;S-1-5-21-1-2-3-999)(A;;FA;;;{OWNER})"),
             format!("D:PAI(XA;;FA;;;{OWNER})"),
             format!("D:PAI(A;;FA;;;{OWNER})garbage"),
