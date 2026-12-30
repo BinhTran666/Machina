@@ -101,6 +101,29 @@ pub(super) fn restrict_file_to_owner(path: &Path) -> Result<(), TransportError> 
     if !status.success() {
         return Err(TransportError::Io);
     }
+    let sddl = read_file_sddl(&abs)?;
+    if validate_windows_owner_only_sddl(&sddl, sid) {
+        return Ok(());
+    }
+    let extra_sids = extract_non_owner_sids(&sddl, sid).ok_or(TransportError::Unauthorized)?;
+    if extra_sids.is_empty() {
+        return Err(TransportError::Unauthorized);
+    }
+    let mut cmd = Command::new(system32_tool("icacls.exe"));
+    cmd.arg(&abs);
+    for extra in extra_sids {
+        cmd.args(["/remove", &format!("*{extra}")]);
+    }
+    let rm_status = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|_| TransportError::Io)?;
+    if !rm_status.success() {
+        return Err(TransportError::Io);
+    }
     verify_owner_only_acl(&abs)
 }
 
@@ -119,14 +142,13 @@ fn decode_utf16_le(bytes: &[u8]) -> Option<String> {
 }
 
 #[cfg(windows)]
-pub(super) fn verify_owner_only_acl(path: &Path) -> Result<(), TransportError> {
-    let abs = absolute_tool_path(path)?;
+fn read_file_sddl(abs: &Path) -> Result<String, TransportError> {
     let dump_path = std::env::temp_dir().join(format!("machina-acl-{}.tmp", random_id_hex()?));
     let _guard = TempFileGuard {
         path: dump_path.clone(),
     };
     let status = Command::new(system32_tool("icacls.exe"))
-        .arg(&abs)
+        .arg(abs)
         .arg("/save")
         .arg(&dump_path)
         .stdin(Stdio::null())
@@ -148,8 +170,15 @@ pub(super) fn verify_owner_only_acl(path: &Path) -> Result<(), TransportError> {
     let [_, sddl] = lines.as_slice() else {
         return Err(TransportError::Unauthorized);
     };
+    Ok((*sddl).to_owned())
+}
+
+#[cfg(windows)]
+pub(super) fn verify_owner_only_acl(path: &Path) -> Result<(), TransportError> {
+    let abs = absolute_tool_path(path)?;
+    let sddl = read_file_sddl(&abs)?;
     let owner_sid = current_user_sid()?;
-    if validate_windows_owner_only_sddl(sddl, owner_sid) {
+    if validate_windows_owner_only_sddl(&sddl, owner_sid) {
         Ok(())
     } else {
         Err(TransportError::Unauthorized)
@@ -192,25 +221,90 @@ fn trustee_matches_owner(trustee: &str, owner_sid: &str) -> bool {
 }
 
 #[cfg(any(windows, test))]
+fn sddl_trustee_to_sid(trustee: &str) -> Option<&str> {
+    if let Some(rest) = trustee.strip_prefix("S-1-")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+    {
+        return Some(trustee);
+    }
+    match trustee {
+        "SY" => Some("S-1-5-18"),
+        "LS" => Some("S-1-5-19"),
+        "NS" => Some("S-1-5-20"),
+        "BA" => Some("S-1-5-32-544"),
+        "BU" => Some("S-1-5-32-545"),
+        "BG" => Some("S-1-5-32-546"),
+        "PU" => Some("S-1-5-32-547"),
+        "WD" => Some("S-1-1-0"),
+        "AU" => Some("S-1-5-11"),
+        "IU" => Some("S-1-5-4"),
+        "SU" => Some("S-1-5-6"),
+        "AN" => Some("S-1-5-7"),
+        "PS" => Some("S-1-5-10"),
+        "CO" => Some("S-1-3-0"),
+        "CG" => Some("S-1-3-1"),
+        "OW" => Some("S-1-3-4"),
+        "AC" => Some("S-1-15-2-1"),
+        _ => None,
+    }
+}
+
+#[cfg(any(windows, test))]
+fn parse_dacl_aces(sddl: &str) -> Option<(&str, Vec<[&str; 6]>)> {
+    let dacl = dacl_section(sddl)?;
+    let (flags, mut rest_aces) = dacl.split_once('(')?;
+    let mut parsed = Vec::new();
+    loop {
+        let (ace, rest) = rest_aces.split_once(')')?;
+        let mut iter = ace.split(';');
+        let fields = [
+            iter.next()?,
+            iter.next()?,
+            iter.next()?,
+            iter.next()?,
+            iter.next()?,
+            iter.next()?,
+        ];
+        if iter.next().is_some() {
+            return None;
+        }
+        parsed.push(fields);
+        if rest.is_empty() {
+            break;
+        }
+        rest_aces = rest.strip_prefix('(')?;
+    }
+    Some((flags, parsed))
+}
+
+#[cfg(any(windows, test))]
+fn extract_non_owner_sids(sddl: &str, owner_sid: &str) -> Option<Vec<String>> {
+    let (_, aces) = parse_dacl_aces(sddl)?;
+    let mut sids: Vec<String> = Vec::new();
+    for fields in aces {
+        let trustee = fields[5];
+        if trustee_matches_owner(trustee, owner_sid) {
+            continue;
+        }
+        let sid = sddl_trustee_to_sid(trustee)?;
+        if !sids.iter().any(|existing| existing == sid) {
+            sids.push(sid.to_owned());
+        }
+    }
+    Some(sids)
+}
+
+#[cfg(any(windows, test))]
 pub(super) fn validate_windows_owner_only_sddl(sddl: &str, owner_sid: &str) -> bool {
-    let Some(dacl) = dacl_section(sddl) else {
-        return false;
-    };
-    let Some((flags, mut aces)) = dacl.split_once('(') else {
+    let Some((flags, aces)) = parse_dacl_aces(sddl) else {
         return false;
     };
     if !flags.contains('P') || flags.contains("NO_ACCESS_CONTROL") {
         return false;
     }
     let mut saw_owner_allow = false;
-    loop {
-        let Some((ace, rest)) = aces.split_once(')') else {
-            return false;
-        };
-        let fields: Vec<&str> = ace.split(';').collect();
-        if fields.len() != 6 {
-            return false;
-        }
+    for fields in aces {
         match fields[0] {
             "A" => {
                 if !trustee_matches_owner(fields[5], owner_sid) {
@@ -221,20 +315,13 @@ pub(super) fn validate_windows_owner_only_sddl(sddl: &str, owner_sid: &str) -> b
             "D" => {}
             _ => return false,
         }
-        if rest.is_empty() {
-            break;
-        }
-        let Some(next) = rest.strip_prefix('(') else {
-            return false;
-        };
-        aces = next;
     }
     saw_owner_allow
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_whoami_sid, validate_windows_owner_only_sddl};
+    use super::{extract_non_owner_sids, parse_whoami_sid, validate_windows_owner_only_sddl};
 
     const OWNER: &str = "S-1-12-1-3873209187-1194618552-1975961485-402852206";
 
@@ -298,5 +385,24 @@ mod tests {
         ] {
             assert!(!validate_windows_owner_only_sddl(&bad, OWNER), "bad={bad}");
         }
+    }
+
+    #[test]
+    fn extracts_deduplicated_non_owner_sids_and_rejects_unknown_aliases() {
+        let default_dacl = format!(
+            "D:PAI(A;;FA;;;{OWNER})(A;;FA;;;SY)(A;;0x1200a9;;;S-1-5-5-0-3537063)(A;;FR;;;SY)"
+        );
+        assert_eq!(
+            extract_non_owner_sids(&default_dacl, OWNER),
+            Some(vec!["S-1-5-18".to_owned(), "S-1-5-5-0-3537063".to_owned(),])
+        );
+        assert_eq!(
+            extract_non_owner_sids(
+                "D:PAI(A;;FA;;;LA)(A;;FA;;;BA)(A;;FA;;;SY)",
+                "S-1-5-21-1-2-3-500"
+            ),
+            Some(vec!["S-1-5-32-544".to_owned(), "S-1-5-18".to_owned()])
+        );
+        assert_eq!(extract_non_owner_sids("D:PAI(A;;FA;;;ZZ)", OWNER), None);
     }
 }

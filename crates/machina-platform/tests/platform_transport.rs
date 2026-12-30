@@ -591,3 +591,40 @@ fn windows_private_file_blocks_inherited_directory_read_access()
     );
     Ok(())
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_private_file_strips_explicit_default_dacl_in_non_inheritable_dir()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::process::Command;
+
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+    let sys32 = std::path::PathBuf::from(root).join("System32");
+    let who_out = Command::new(sys32.join("whoami.exe"))
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()?;
+    assert!(who_out.status.success());
+    let who_text = String::from_utf8(who_out.stdout)?;
+    let (_, raw_sid) = who_text
+        .trim()
+        .rsplit_once(',')
+        .ok_or("missing SID in whoami output")?;
+    let owner_sid = raw_sid.trim().trim_matches('"');
+
+    let dir = tempfile::tempdir()?;
+    let lock_dir = Command::new(sys32.join("icacls.exe"))
+        .arg(dir.path())
+        .args(["/inheritance:r", "/grant:r"])
+        .arg(format!("*{owner_sid}:(F)"))
+        .status()?;
+    assert!(lock_dir.success());
+
+    let secret = AuthSecret::generate()?;
+    let path = dir.path().join("token.hex");
+    secret.write_private_file(&path)?;
+    assert_eq!(
+        AuthSecret::read_private_file(&path)?.to_hex(),
+        secret.to_hex()
+    );
+    Ok(())
+}
