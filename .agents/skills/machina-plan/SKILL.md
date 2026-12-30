@@ -15,6 +15,12 @@ Use GitHub Issues as the single source of truth for feature specs, implementatio
 - Use `to-tickets` for vertical, independently verifiable child slices. Only apply `state:ready` when native blockers are closed and unresolved decisions are cleared.
 - Reserve `grill-with-docs` and `grilling` for consequential product, security, compatibility or scope decisions that genuinely need owner judgment.
 
+## Decide what can run in parallel
+
+Follow the [parallel worktree pilot](../../../docs/parallel-work.md) when several briefs touch the same decision, recovery path or external effect. Trace the caller, enforcement point and test at the checked SHA. Ask a fresh read-only session to apply the [bounded planning prompt](../../../docs/parallel-planning-check.md) to overlapping tasks. For independent changes keep the normal brief and focused regression.
+
+Give each unresolved rule one owner. For queued submissions, the supervisor and journal must agree exactly when promotion can reuse the original ID. Require a concrete failure trace before combining or sequencing tasks for a conflict. Reuse an existing tested commit or seed a green shared check before dependent workers branch. Record each base SHA, protected paths, merge owner and release gate in the affected briefs.
+
 ## Implementation brief structure
 
 Every implementation issue uses these six required sections:

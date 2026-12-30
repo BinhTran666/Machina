@@ -183,3 +183,26 @@ test("tracker-config.json is valid and sync plan computes minimal updates withou
   assert.equal(plan.milestonesToCreate.length, config.milestones.length - 1);
   assert.equal(plan.milestonesToUpdate.length, 0);
 });
+
+test("tracker sync renames legacy milestones in place and prefers current titles on rerun", () => {
+  const config = JSON.parse(readFileSync(".github/tracker-config.json", "utf8"));
+  const previous = [
+    "M0 — Workspace and feasibility",
+    "M1 — Worktrees, ACP runtime and persistence",
+    "M2 — Chat UI, sessions and MCP toggles",
+    "M3 — Modular workbench, review queue, diff and docs",
+    "M4 — Browser preview, element picker and ACL hardening",
+    "M5 — Context providers, customization and packaging",
+  ].map((title, i) => ({ title, number: 20 - i, description: config.milestones[i].description }));
+  const plan = computeTrackerSyncPlan(config, [], [...previous].reverse());
+  assert.deepEqual(plan.milestonesToCreate, []);
+  assert.deepEqual(
+    plan.milestonesToUpdate.map(({ number, title }) => [number, title]),
+    config.milestones.map(({ title }, i) => [previous[i].number, title]),
+  );
+
+  const duplicate = { ...previous[0], number: 99 };
+  const rerun = computeTrackerSyncPlan(config, [], [...plan.milestonesToUpdate, duplicate]);
+  assert.deepEqual(rerun.milestonesToCreate, []);
+  assert.deepEqual(rerun.milestonesToUpdate, []);
+});
