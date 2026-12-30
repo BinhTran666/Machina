@@ -1,6 +1,6 @@
 import type { SessionScope } from "../../../bindings/bindings";
 import type { AgentHostClient } from "../session-contract";
-import { toConversationKey } from "../session-identity";
+import { isSameSession, toConversationKey } from "../session-identity";
 import type { LiveChatAction } from "./live-session-actions";
 import {
   canMutateLiveSession,
@@ -12,9 +12,11 @@ import { sendValidatedCommand } from "./live-transport-loop";
 
 type DraftEntry = {
   timer: ReturnType<typeof globalThis.setTimeout> | null;
+  timerScope: SessionScope | null;
   inFlight: Promise<void> | null;
+  inFlightScope: SessionScope | null;
   inFlightText: string | null;
-  needsSync: boolean;
+  pendingSyncScope: SessionScope | null;
 };
 
 export type DraftSaver = {
@@ -43,7 +45,14 @@ export function createDraftSaver(options: {
     const key = toConversationKey(scope);
     let entry = entries.get(key);
     if (!entry) {
-      entry = { timer: null, inFlight: null, inFlightText: null, needsSync: false };
+      entry = {
+        timer: null,
+        timerScope: null,
+        inFlight: null,
+        inFlightScope: null,
+        inFlightText: null,
+        pendingSyncScope: null,
+      };
       entries.set(key, entry);
     }
     return entry;
@@ -54,20 +63,27 @@ export function createDraftSaver(options: {
       globalThis.clearTimeout(entry.timer);
       entry.timer = null;
     }
+    entry.timerScope = null;
   };
 
   const flush = (scope: SessionScope): Promise<void> => {
-    const entry = getEntry(scope);
-    clearTimer(entry);
     if (isDisposed()) return Promise.resolve();
-
     const store = getStore();
     if (!canMutateLiveSession(store, scope).ok) return Promise.resolve();
 
+    const entry = getEntry(scope);
+    clearTimer(entry);
+
     const draft = selectConversationDraft(store, scope).draft;
     if (entry.inFlight !== null) {
-      if (entry.inFlightText === draft) return entry.inFlight;
-      entry.needsSync = true;
+      if (
+        entry.inFlightScope !== null &&
+        isSameSession(entry.inFlightScope, scope) &&
+        entry.inFlightText === draft
+      ) {
+        return entry.inFlight;
+      }
+      entry.pendingSyncScope = scope;
       return entry.inFlight;
     }
 
@@ -75,27 +91,30 @@ export function createDraftSaver(options: {
     if (draft === lastSaved) return Promise.resolve();
 
     const sentText = draft;
+    entry.inFlightScope = scope;
     entry.inFlightText = sentText;
     const run = (async () => {
       const res = await sendValidatedCommand(hostClient, scope, {
         kind: "saveDraft",
         text: sentText,
       });
-      if (res.ok && !isDisposed() && !isSupersededScope(getStore(), scope)) {
+      const superseded = isSupersededScope(getStore(), scope);
+      if (res.ok && !isDisposed() && !superseded) {
         dispatch({ type: "mark_draft_saved", scope, draft: sentText });
       }
       entry.inFlight = null;
+      entry.inFlightScope = null;
       entry.inFlightText = null;
-      if (isDisposed() || isSupersededScope(getStore(), scope)) return;
+      if (isDisposed()) return;
+      const followUpScope = entry.pendingSyncScope ?? (!superseded && res.ok ? scope : null);
+      entry.pendingSyncScope = null;
+      if (followUpScope === null) return;
       const latestStore = getStore();
-      const latestDraft = selectConversationDraft(latestStore, scope).draft;
-      const shouldFollowUp = entry.needsSync || (res.ok && latestDraft !== sentText);
-      entry.needsSync = false;
-      if (shouldFollowUp && canMutateLiveSession(latestStore, scope).ok) {
-        const confirmed = selectConversationDraft(latestStore, scope).lastSavedDraft ?? "";
-        if (latestDraft !== confirmed) {
-          await flush(scope);
-        }
+      if (!canMutateLiveSession(latestStore, followUpScope).ok) return;
+      const latestDraft = selectConversationDraft(latestStore, followUpScope).draft;
+      const confirmed = selectConversationDraft(latestStore, followUpScope).lastSavedDraft ?? "";
+      if (latestDraft !== confirmed) {
+        await flush(followUpScope);
       }
     })();
     entry.inFlight = run;
@@ -104,19 +123,21 @@ export function createDraftSaver(options: {
 
   return {
     schedule(scope) {
+      if (draftSaveDebounceMs <= 0 || isDisposed() || isSupersededScope(getStore(), scope)) return;
       const entry = getEntry(scope);
       clearTimer(entry);
-      if (draftSaveDebounceMs <= 0 || isDisposed() || isSupersededScope(getStore(), scope)) return;
+      entry.timerScope = scope;
       entry.timer = globalThis.setTimeout(() => {
         entry.timer = null;
+        entry.timerScope = null;
         void flush(scope);
       }, draftSaveDebounceMs);
     },
     flush,
     syncAfterSubmit(scope) {
+      if (isDisposed() || !canMutateLiveSession(getStore(), scope).ok) return Promise.resolve();
       const entry = getEntry(scope);
       clearTimer(entry);
-      if (isDisposed() || !canMutateLiveSession(getStore(), scope).ok) return Promise.resolve();
       const store = getStore();
       const draft = selectConversationDraft(store, scope).draft;
       const lastSaved = selectConversationDraft(store, scope).lastSavedDraft ?? "";
@@ -126,8 +147,11 @@ export function createDraftSaver(options: {
       return Promise.resolve();
     },
     cancel(scope) {
+      if (isSupersededScope(getStore(), scope)) return;
       const entry = entries.get(toConversationKey(scope));
-      if (entry) clearTimer(entry);
+      if (entry && (entry.timerScope === null || isSameSession(entry.timerScope, scope))) {
+        clearTimer(entry);
+      }
     },
     dispose() {
       for (const entry of entries.values()) clearTimer(entry);

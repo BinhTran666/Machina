@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AttachmentId,
   Capabilities,
@@ -10,6 +10,7 @@ import type {
   TurnId,
   TurnRef,
 } from "../../../../../src/bindings/bindings";
+import { createDraftSaver } from "../../../../../src/features/chat/interaction/live-draft-saver";
 import {
   createLiveChatStore,
   reduceLiveChatStore,
@@ -572,6 +573,215 @@ describe("live session guards, snapshot envelope, and supersession races", () =>
         expect(await controller.submitDraft(WSL)).toBe(true);
       }
       controller.dispose();
+    }
+  });
+
+  it("4a: drains an explicit a2 flush queued behind delayed a1 saveDraft on success and failure without marking a2 saved", async () => {
+    for (const outcome of ["ok", "fail"] as const) {
+      const { client, controller } = setup();
+      await controller.connectSession(WSL, { capabilities: FULL_CAPS });
+      client.enqueueEvent(
+        makeEvent(WSL, 1, { kind: "ready", capabilities: FULL_CAPS, model: null }),
+      );
+      await flushMicrotasks();
+
+      let settleA1!: () => void;
+      client.setSubmitHandler((frame) => {
+        if (frame.scope.attemptId === "a1" && frame.command.kind === "saveDraft") {
+          return new Promise((resolve) => {
+            settleA1 = () =>
+              resolve(
+                outcome === "ok"
+                  ? { ok: true, value: undefined }
+                  : { ok: false, error: "unavailable" },
+              );
+          });
+        }
+        return { ok: true, value: undefined };
+      });
+
+      controller.setDraft(WSL, "old text");
+      const pA1 = controller.flushDraft(WSL);
+      await flushMicrotasks();
+
+      await controller.connectSession(WSL_A2, { capabilities: FULL_CAPS });
+      client.enqueueEvent(
+        makeEvent(WSL_A2, 1, { kind: "ready", capabilities: FULL_CAPS, model: null }),
+      );
+      await flushMicrotasks();
+
+      controller.setDraft(WSL_A2, "newer text");
+      const pA2 = controller.flushDraft(WSL_A2);
+      await flushMicrotasks();
+      expect(
+        client.getRecordedCommands().filter((c) => c.command.kind === "saveDraft"),
+      ).toHaveLength(1);
+      settleA1();
+      await Promise.all([pA1, pA2]);
+      await flushMicrotasks();
+
+      const a2Saves = client
+        .getRecordedCommands()
+        .filter((c) => c.scope.attemptId === "a2" && c.command.kind === "saveDraft");
+      expect(a2Saves.map((c) => (c.command.kind === "saveDraft" ? c.command.text : ""))).toEqual([
+        "newer text",
+      ]);
+      expect(controller.getDraftState(WSL_A2).lastSavedDraft).toBe("newer text");
+
+      // Unchanged text on a2 must not emit duplicate saves.
+      await controller.flushDraft(WSL_A2);
+      expect(
+        client
+          .getRecordedCommands()
+          .filter((c) => c.scope.attemptId === "a2" && c.command.kind === "saveDraft"),
+      ).toHaveLength(1);
+
+      // Cold restore from recorded saveDraft intent frames restores "newer text".
+      const coldClient = createScriptedHostClient();
+      coldClient.setSnapshot(WSL_A2, {
+        scope: WSL_A2,
+        resumeAfter: 1,
+        capabilities: FULL_CAPS,
+        records: client
+          .getRecordedCommands()
+          .filter((c) => c.command.kind === "saveDraft")
+          .map((frame) => ({ kind: "intent" as const, frame })),
+      });
+      const coldCtrl = createLiveSessionController({
+        hostClient: coldClient,
+        snapshotSource: coldClient.snapshotSource,
+        draftSaveDebounceMs: 0,
+      });
+      activeControllers.push(coldCtrl);
+      await coldCtrl.connectSession(WSL_A2, { capabilities: FULL_CAPS });
+      await flushMicrotasks();
+      expect(coldCtrl.getDraftState(WSL_A2).draft).toBe("newer text");
+      coldCtrl.dispose();
+      controller.dispose();
+    }
+
+    // Delayed a1 success without an explicit a2 flush must neither mark a2 saved nor replay onto a2.
+    const { client, controller } = setup();
+    await controller.connectSession(WSL, { capabilities: FULL_CAPS });
+    client.enqueueEvent(makeEvent(WSL, 1, { kind: "ready", capabilities: FULL_CAPS, model: null }));
+    await flushMicrotasks();
+
+    let resolveA1!: () => void;
+    client.setSubmitHandler((frame) =>
+      frame.scope.attemptId === "a1" && frame.command.kind === "saveDraft"
+        ? new Promise((resolve) => {
+            resolveA1 = () => resolve({ ok: true, value: undefined });
+          })
+        : { ok: true, value: undefined },
+    );
+
+    controller.setDraft(WSL, "old text");
+    const pA1 = controller.flushDraft(WSL);
+    await flushMicrotasks();
+    await controller.connectSession(WSL_A2, { capabilities: FULL_CAPS });
+    client.enqueueEvent(
+      makeEvent(WSL_A2, 1, { kind: "ready", capabilities: FULL_CAPS, model: null }),
+    );
+    await flushMicrotasks();
+
+    resolveA1();
+    await pA1;
+    await flushMicrotasks();
+    expect(controller.getDraftState(WSL_A2).lastSavedDraft).not.toBe("old text");
+    expect(
+      client
+        .getRecordedCommands()
+        .filter((c) => c.scope.attemptId === "a2" && c.command.kind === "saveDraft"),
+    ).toHaveLength(0);
+  });
+
+  it("4b: old scope flush, cancel, schedule, and syncAfterSubmit never clear a2 debounce timers", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = createScriptedHostClient();
+      const controller = createLiveSessionController({
+        hostClient: client,
+        snapshotSource: client.snapshotSource,
+        draftSaveDebounceMs: 50,
+      });
+      activeControllers.push(controller);
+      await controller.connectSession(WSL, { capabilities: FULL_CAPS });
+      client.enqueueEvent(
+        makeEvent(WSL, 1, { kind: "ready", capabilities: FULL_CAPS, model: null }),
+      );
+      await flushMicrotasks();
+
+      await controller.connectSession(WSL_A2, { capabilities: FULL_CAPS });
+      client.enqueueEvent(
+        makeEvent(WSL_A2, 1, { kind: "ready", capabilities: FULL_CAPS, model: null }),
+      );
+      await flushMicrotasks();
+      client.clearRecordedCommands();
+
+      controller.setDraft(WSL_A2, "a2 debounced");
+      await controller.flushDraft(WSL);
+      controller.setDraft(WSL, "stale a1 edit");
+      controller.disconnectSession(WSL, "retired");
+
+      await vi.advanceTimersByTimeAsync(50);
+      await flushMicrotasks();
+
+      const saves = client.getRecordedCommands().filter((c) => c.command.kind === "saveDraft");
+      expect(saves).toHaveLength(1);
+      expect(saves[0]?.scope.attemptId).toBe("a2");
+      expect(saves[0]?.command.kind === "saveDraft" ? saves[0].command.text : "").toBe(
+        "a2 debounced",
+      );
+      expect(controller.getDraftState(WSL_A2).lastSavedDraft).toBe("a2 debounced");
+      controller.dispose();
+
+      // Direct DraftSaver check covering cancel, flush, schedule, and syncAfterSubmit from retired a1.
+      const directClient = createScriptedHostClient();
+      let store = reduceLiveChatStore(createLiveChatStore(), {
+        type: "ensure_session",
+        scope: WSL,
+        connectionStatus: "ready",
+        capabilities: FULL_CAPS,
+      });
+      store = reduceLiveChatStore(store, {
+        type: "ensure_session",
+        scope: WSL_A2,
+        connectionStatus: "ready",
+        capabilities: FULL_CAPS,
+      });
+      store = reduceLiveChatStore(store, {
+        type: "set_draft",
+        scope: WSL_A2,
+        draft: "direct a2",
+      });
+      const saver = createDraftSaver({
+        hostClient: directClient,
+        getStore: () => store,
+        isDisposed: () => false,
+        dispatch: (action) => {
+          store = reduceLiveChatStore(store, action);
+        },
+        draftSaveDebounceMs: 50,
+      });
+      saver.schedule(WSL_A2);
+      saver.cancel(WSL);
+      await saver.flush(WSL);
+      saver.schedule(WSL);
+      await saver.syncAfterSubmit(WSL);
+      await vi.advanceTimersByTimeAsync(50);
+      await flushMicrotasks();
+
+      const directSaves = directClient
+        .getRecordedCommands()
+        .filter((c) => c.command.kind === "saveDraft");
+      expect(directSaves).toHaveLength(1);
+      expect(directSaves[0]?.scope.attemptId).toBe("a2");
+      expect(directSaves[0]?.command.kind === "saveDraft" ? directSaves[0].command.text : "").toBe(
+        "direct a2",
+      );
+      saver.dispose();
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
