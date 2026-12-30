@@ -1,0 +1,26 @@
+/* Scoped interaction styles for live session controls and status banners.
+   Uses semantic design tokens only; never alters shared chat-surfaces.css. */
+
+.chat-live-queue-strip {
+  background-color: var(--elevated);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-md);
+}
+
+.chat-live-attachment-chip {
+  background-color: var(--secondary);
+  border: 1px solid var(--line-subtle);
+  color: var(--secondary-fg);
+}
+
+.chat-live-receipt-row {
+  background-color: var(--surface);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.chat-live-status-pill {
+  background-color: var(--elevated);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-xs);
+}

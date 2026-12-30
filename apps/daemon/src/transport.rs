@@ -3,6 +3,18 @@
 use crate::agent_catalog::AgentCatalog;
 use machina_ipc_protocol::{CommandFrame, EventFrame, SessionError, SessionScope};
 
+mod buffer;
+mod client;
+mod router;
+mod server;
+mod wire;
+
+pub use buffer::EventHub;
+pub use client::{ReconnectOutcome, TransportClient, TransportClientConfig};
+pub use router::HostRouter;
+pub use server::{ServerHandle, TransportServer, TransportServerConfig};
+pub use wire::{NextRequestPayload, execution_host_matches, map_transport_error, to_platform_host};
+
 pub trait HostChannel: AgentCatalog {
     fn submit(
         &self,

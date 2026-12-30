@@ -6,7 +6,7 @@ Start with the relevant row in [Where to work](README.md#where-to-work). Check a
 
 Choose the appropriate project skill when helpful. Read the linked SKILL.md directly if your client does not discover local skills. Run `just skills` for the [catalog](docs/skills.md) or `just skills <topic>` for entry paths. Load only the relevant rules. Local workflows own repository commands, permissions and platform requirements.
 
-- [Plan](.agents/skills/machina-plan/SKILL.md) for specs, dependencies and acceptance tests.
+- [Plan](.agents/skills/machina-plan/SKILL.md) for specs, dependencies and acceptance tests. For overlapping assignments use the [parallel worktree pilot](docs/parallel-work.md) before dispatch.
 - [Implement](.agents/skills/machina-implement/SKILL.md) for one tested behavior at a time.
 - [Diagnose](.agents/skills/machina-diagnose/SKILL.md) for a reproducible failure or host discrepancy.
 - [PR](.agents/skills/machina-pr/SKILL.md) for authorized CodeRabbit review and PR handoff.
