@@ -4,8 +4,8 @@
 use machina_acp_runtime::{Account, Adapter, Failure, Findings, Handshake, Help, Tools, Version};
 use machina_daemon::agent_catalog::{
     AdapterAuthState, AgentCatalog, CatalogProbe, HostAgentCatalog, LaunchSelection,
-    ModelCatalogReport, ProbeObservation, ProbeRequest, ProfileKind, ProfileSpec, RuntimeProbe,
-    sanitize_profile_label,
+    ModelCatalogReport, ProbeObservation, ProbeRequest, ProfileKind, ProfileOwnerDigest,
+    ProfileSpec, RuntimeProbe, SavedProfileOwner, SessionAuthority, sanitize_profile_label,
 };
 use machina_domain::session as domain;
 use machina_ipc_protocol::{
@@ -401,7 +401,7 @@ async fn ac1_delayed_windows_probe_never_leaks_into_wsl_catalog_or_selection() -
         }),
     };
     assert_eq!(
-        catalog.validate_selection(&cross_host, None),
+        catalog.validate_selection(&cross_host, SessionAuthority::NewSession),
         Err(SessionError::Stale)
     );
     Ok(())
@@ -460,7 +460,7 @@ async fn ac2_four_providers_isolated_across_timeout_missing_and_unsupported() ->
                 effort: Some("high".into()),
             }),
         },
-        None,
+        SessionAuthority::NewSession,
     )?;
     assert!(launched.account_verified);
     assert!(launched.adapter_verified);
@@ -520,7 +520,7 @@ async fn ac2_unknown_account_and_rejected_adapter_auth_block_launch() -> TestRes
                 profile_id: cl_id,
                 model: None,
             },
-            None,
+            SessionAuthority::NewSession,
         ),
         Err(SessionError::Unavailable)
     );
@@ -710,7 +710,7 @@ async fn ac3_login_retry_and_recheck_preserve_unverified_status() -> TestResult 
                 effort: None,
             }),
         },
-        None,
+        SessionAuthority::NewSession,
     )?;
     assert!(!oc_launch.account_verified);
     assert!(!oc_launch.adapter_verified);
@@ -857,10 +857,20 @@ async fn ac4_profile_change_applies_only_to_new_sessions_and_rejects_cross_host(
         }),
     };
     assert_eq!(
-        catalog.validate_selection(&changed, Some(&existing)),
+        catalog.validate_selection(
+            &changed,
+            SessionAuthority::RecoveredSession {
+                conversation: &existing,
+                expected_owner: catalog.owner_digest(&win, &claude, first)?,
+            },
+        ),
         Err(SessionError::Conflict)
     );
-    assert!(catalog.validate_selection(&changed, None).is_ok());
+    assert!(
+        catalog
+            .validate_selection(&changed, SessionAuthority::NewSession)
+            .is_ok()
+    );
 
     let cross = LaunchSelection {
         query: query(ubuntu, wt, attempt("s-1")?),
@@ -872,7 +882,7 @@ async fn ac4_profile_change_applies_only_to_new_sessions_and_rejects_cross_host(
         }),
     };
     assert_eq!(
-        catalog.validate_selection(&cross, None),
+        catalog.validate_selection(&cross, SessionAuthority::NewSession),
         Err(SessionError::Stale)
     );
     Ok(())
@@ -927,7 +937,7 @@ async fn ac5_capability_intersection_and_no_silent_model_or_effort_substitution(
                 profile_id: cx_id,
                 model,
             },
-            None,
+            SessionAuthority::NewSession,
         )
     };
     assert_eq!(
@@ -1047,6 +1057,7 @@ async fn profile_handle_never_aliases_b_when_registry_recreated_in_reverse_order
     assert!(!format!("{spec_a:?}").contains("SENTINEL_HOME_A"));
     assert!(!format!("{spec_b:?}").contains("SENTINEL_HOME_B"));
     let id_a = c1.register_profile(spec_a)?;
+    let owner_a = c1.owner_digest(&host, &claude, id_a)?;
     let id_b = c1.register_profile(spec_b)?;
     assert_ne!(id_a, id_b);
 
@@ -1061,6 +1072,10 @@ async fn profile_handle_never_aliases_b_when_registry_recreated_in_reverse_order
         provider: claude.0.clone(),
         profile: domain::ProfileId(id_a.0),
         session: domain::SessionId::new("main").map_err(|_| "invalid session")?,
+    };
+    let recovered_a = || SessionAuthority::RecoveredSession {
+        conversation: &existing_a,
+        expected_owner: owner_a,
     };
 
     // Catalog 2: recreate fresh and register B then A (reverse order).
@@ -1083,20 +1098,20 @@ async fn profile_handle_never_aliases_b_when_registry_recreated_in_reverse_order
     let q2 = query(host, wt, attempt("r-2")?);
     let _r2 = c2.discover(q2.clone()).await?;
     let a_on_a = select_claude(&q2, id_a, "model-a")?;
-    let launch_new = c2.validate_selection(&a_on_a, None)?;
+    let launch_new = c2.validate_selection(&a_on_a, SessionAuthority::NewSession)?;
     assert!(!format!("{launch_new:?}").contains("SENTINEL_HOME_A"));
-    let _launch_existing = c2.validate_selection(&a_on_a, Some(&existing_a))?;
+    let _launch_existing = c2.validate_selection(&a_on_a, recovered_a())?;
     let a_on_b_model = select_claude(&q2, id_a, "model-b")?;
     assert_eq!(
-        c2.validate_selection(&a_on_b_model, None),
+        c2.validate_selection(&a_on_b_model, SessionAuthority::NewSession),
         Err(SessionError::Unsupported)
     );
     assert_eq!(
-        c2.validate_selection(&a_on_b_model, Some(&existing_a)),
+        c2.validate_selection(&a_on_b_model, recovered_a()),
         Err(SessionError::Unsupported)
     );
     assert_eq!(
-        c2.validate_selection(&select_claude(&q2, id_b_2, "model-b")?, Some(&existing_a)),
+        c2.validate_selection(&select_claude(&q2, id_b_2, "model-b")?, recovered_a()),
         Err(SessionError::Conflict)
     );
     Ok(())
@@ -1116,6 +1131,7 @@ async fn profile_handle_never_aliases_b_when_registry_recreated_with_only_b() ->
         "Alpha",
         "probe-a",
     )?)?;
+    let owner_a = c1.owner_digest(&host, &claude, id_a)?;
     let id_b = c1.register_profile(claude_profile_spec(
         &host,
         "SENTINEL_HOME_B",
@@ -1128,6 +1144,10 @@ async fn profile_handle_never_aliases_b_when_registry_recreated_with_only_b() ->
         provider: claude.0.clone(),
         profile: domain::ProfileId(id_a.0),
         session: domain::SessionId::new("main").map_err(|_| "invalid session")?,
+    };
+    let recovered_a = || SessionAuthority::RecoveredSession {
+        conversation: &existing_a,
+        expected_owner: owner_a,
     };
 
     // Catalog 3: recreate fresh and register only B.
@@ -1145,27 +1165,112 @@ async fn profile_handle_never_aliases_b_when_registry_recreated_with_only_b() ->
     let _r3 = c3.discover(q3.clone()).await?;
     let stale_a_with_b_model = select_claude(&q3, id_a, "model-b")?;
     assert_eq!(
-        c3.validate_selection(&stale_a_with_b_model, None),
+        c3.validate_selection(&stale_a_with_b_model, SessionAuthority::NewSession),
         Err(SessionError::Stale)
     );
     assert_eq!(
-        c3.validate_selection(&stale_a_with_b_model, Some(&existing_a)),
+        c3.validate_selection(&stale_a_with_b_model, recovered_a()),
         Err(SessionError::Stale)
     );
     let stale_a_with_a_model = select_claude(&q3, id_a, "model-a")?;
     assert_eq!(
-        c3.validate_selection(&stale_a_with_a_model, None),
+        c3.validate_selection(&stale_a_with_a_model, SessionAuthority::NewSession),
         Err(SessionError::Stale)
     );
     assert_eq!(
-        c3.validate_selection(&stale_a_with_a_model, Some(&existing_a)),
+        c3.validate_selection(&stale_a_with_a_model, recovered_a()),
         Err(SessionError::Stale)
     );
     let b_selection = select_claude(&q3, id_b_3, "model-b")?;
     assert_eq!(
-        c3.validate_selection(&b_selection, Some(&existing_a)),
+        c3.validate_selection(&b_selection, recovered_a()),
         Err(SessionError::Conflict)
     );
-    let _b_new_launch = c3.validate_selection(&b_selection, None)?;
+    let _b_new_launch = c3.validate_selection(&b_selection, SessionAuthority::NewSession)?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn recovered_handle_rejects_conflicting_saved_owner_in_fresh_registry() -> TestResult {
+    let host = ExecutionHost::Windows {};
+    let wt = worktree("Oak/a")?;
+    let claude = provider("claude")?;
+    let seed = HostAgentCatalog::new(profile_by_tool_probe(), Duration::from_secs(5));
+    let id_b = seed.register_profile(claude_profile_spec(
+        &host,
+        "SENTINEL_HOME_B",
+        "Beta",
+        "probe-b",
+    )?)?;
+    let actual_owner_b = seed.owner_digest(&host, &claude, id_b)?;
+    let conflicting_owner = ProfileOwnerDigest::from_bytes([0xAB; 32]);
+    let saved_conflict = SavedProfileOwner {
+        host: host.clone(),
+        provider_id: claude.clone(),
+        profile_id: id_b,
+        owner_digest: conflicting_owner,
+    };
+
+    // Hydrated fresh registry rejects conflicting profile registration either order.
+    let hydrated = HostAgentCatalog::new(profile_by_tool_probe(), Duration::from_secs(5));
+    hydrated.restore_saved_owner(saved_conflict.clone())?;
+    assert_eq!(
+        hydrated.register_profile(claude_profile_spec(
+            &host,
+            "SENTINEL_HOME_B",
+            "Beta",
+            "probe-b",
+        )?),
+        Err(SessionError::Conflict)
+    );
+
+    // Unhydrated fresh registry rejects launch under conflicting recovered owner digest,
+    // while explicit new-session reselection succeeds cleanly.
+    let unhydrated = HostAgentCatalog::new(profile_by_tool_probe(), Duration::from_secs(5));
+    let live_b = unhydrated.register_profile(claude_profile_spec(
+        &host,
+        "SENTINEL_HOME_B",
+        "Beta",
+        "probe-b",
+    )?)?;
+    assert_eq!(
+        unhydrated.restore_saved_owner(saved_conflict),
+        Err(SessionError::Conflict)
+    );
+    let q = query(host.clone(), wt.clone(), attempt("owner-check")?);
+    let _reply = unhydrated.discover(q.clone()).await?;
+    let recovered_at_b = domain::Conversation {
+        host: (&host).into(),
+        worktree: wt.0,
+        provider: claude.0.clone(),
+        profile: domain::ProfileId(live_b.0),
+        session: domain::SessionId::new("main").map_err(|_| "invalid session")?,
+    };
+    let b_sel = select_claude(&q, live_b, "model-b")?;
+    assert_eq!(
+        unhydrated.validate_selection(
+            &b_sel,
+            SessionAuthority::RecoveredSession {
+                conversation: &recovered_at_b,
+                expected_owner: conflicting_owner,
+            },
+        ),
+        Err(SessionError::Conflict)
+    );
+    let reselected = unhydrated.validate_selection(&b_sel, SessionAuthority::NewSession)?;
+    assert_eq!(reselected.owner_digest, actual_owner_b);
+    unhydrated.restore_saved_owner(SavedProfileOwner {
+        host,
+        provider_id: claude,
+        profile_id: live_b,
+        owner_digest: actual_owner_b,
+    })?;
+    let _matched = unhydrated.validate_selection(
+        &b_sel,
+        SessionAuthority::RecoveredSession {
+            conversation: &recovered_at_b,
+            expected_owner: actual_owner_b,
+        },
+    )?;
     Ok(())
 }

@@ -13,6 +13,7 @@ workspace = true
 machina-acp-runtime = { path = "../../crates/machina-acp-runtime" }
 machina-domain.workspace = true
 machina-ipc-protocol.workspace = true
+sha2 = "0.11.3"
 tokio = { workspace = true, features = ["sync", "time"] }
 
 [dev-dependencies]

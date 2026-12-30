@@ -1,10 +1,11 @@
 //! Concurrent host-scoped agent catalog service implementing [`AgentCatalog`].
 use super::{
     AgentCatalog,
+    handle_hash::ProfileOwnerDigest,
     login::{LoginHandoff, LoginTracker, login_command_for},
     probe::{CatalogProbe, ProbeRequest, build_catalog_entry, build_failed_entry},
-    profiles::{ProfileRegistry, ProfileSpec},
-    selection::{LaunchSelection, ValidatedLaunch, validate_launch_selection},
+    profiles::{ProfileRegistry, ProfileSpec, SavedProfileOwner},
+    selection::{LaunchSelection, SessionAuthority, ValidatedLaunch, validate_launch_selection},
 };
 use machina_acp_runtime::Failure;
 use machina_domain::session as domain;
@@ -62,11 +63,41 @@ impl<P: CatalogProbe> HostAgentCatalog<P> {
         }
     }
 
+    /// Hydrates a persisted owner binding from `#22`/`#27` storage into this catalog.
+    ///
+    /// # Errors
+    /// Returns [`SessionError::Conflict`] if the saved handle or owner digest conflicts
+    /// with an existing or retired binding, or [`SessionError::Unavailable`] if the internal
+    /// lock is poisoned.
+    pub fn restore_saved_owner(&self, saved: SavedProfileOwner) -> Result<(), SessionError> {
+        let mut state = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+        state.registry.restore_saved_owner(saved)
+    }
+
+    /// Returns the opaque host-local ownership digest for a registered profile.
+    ///
+    /// # Errors
+    /// Returns [`SessionError::Stale`] if the profile is not registered, or
+    /// [`SessionError::Unavailable`] if the internal lock is poisoned.
+    pub fn owner_digest(
+        &self,
+        host: &ExecutionHost,
+        provider_id: &ProviderId,
+        profile_id: ProfileId,
+    ) -> Result<ProfileOwnerDigest, SessionError> {
+        let state = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+        state
+            .registry
+            .get(host, provider_id, profile_id)
+            .map(|profile| profile.owner_digest)
+            .ok_or(SessionError::Stale)
+    }
+
     /// Registers a host-local profile and returns its stable opaque handle.
     ///
     /// # Errors
     /// Returns [`SessionError::Invalid`] for a mismatched profile kind,
-    /// [`SessionError::Conflict`] for a duplicate `SharedHostLogin` or handle overflow,
+    /// [`SessionError::Conflict`] for a duplicate `SharedHostLogin` or owner-digest collision,
     /// or [`SessionError::Unavailable`] if the internal lock is poisoned.
     pub fn register_profile(&self, spec: ProfileSpec) -> Result<ProfileId, SessionError> {
         let mut state = self.state.lock().map_err(|_| SessionError::Unavailable)?;
@@ -176,14 +207,14 @@ impl<P: CatalogProbe> HostAgentCatalog<P> {
         self.discover(query).await
     }
 
-    /// Validates a requested launch selection against the active discovery reply for its host.
+    /// Validates a requested launch selection against the active discovery reply and session authority.
     ///
     /// # Errors
     /// Returns [`SessionError`] matching the exact validation failure (see [`validate_launch_selection`]).
     pub fn validate_selection(
         &self,
         selection: &LaunchSelection,
-        existing_session: Option<&domain::Conversation>,
+        authority: SessionAuthority<'_>,
     ) -> Result<ValidatedLaunch, SessionError> {
         let state = self.state.lock().map_err(|_| SessionError::Unavailable)?;
         let scope_key: ScopeKey = (
@@ -211,7 +242,8 @@ impl<P: CatalogProbe> HostAgentCatalog<P> {
             selection,
             active_attempt,
             profile.kind,
-            existing_session,
+            profile.owner_digest,
+            authority,
         )
     }
 }

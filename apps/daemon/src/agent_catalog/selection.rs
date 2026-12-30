@@ -1,11 +1,27 @@
-//! Validated launch selection checks enforcing scope, account state, and exact models.
-use super::profiles::ProfileKind;
+//! Validated launch selection checks enforcing scope, durable owner binding,
+//! account state, and exact models.
+use super::{handle_hash::ProfileOwnerDigest, profiles::ProfileKind};
 use machina_domain::session as domain;
 use machina_ipc_protocol::{
     AccountState, AttemptId, Availability, Capabilities, CatalogQuery, CatalogReply, ExecutionHost,
     ModelSelection, ProfileId, ProviderId, SessionError, WorktreeId,
 };
 use std::fmt;
+
+/// Distinguishes explicit new-session selection from authorizing a recovered
+/// conversation handle persisted across restarts.
+pub enum SessionAuthority<'a> {
+    /// Explicit selection from the current catalog reply for a new session.
+    NewSession,
+    /// Resuming or continuing a recovered session. Requires the host-persisted
+    /// [`ProfileOwnerDigest`] so a colliding handle in a fresh registry can never
+    /// authorize the wrong profile; without saved owner evidence, require explicit
+    /// reselection via [`Self::NewSession`].
+    RecoveredSession {
+        conversation: &'a domain::Conversation,
+        expected_owner: ProfileOwnerDigest,
+    },
+}
 
 /// Client-requested launch selection referencing a specific discovery query and profile handle.
 #[derive(Clone, PartialEq, Eq)]
@@ -24,6 +40,7 @@ pub struct ValidatedLaunch {
     pub provider_id: ProviderId,
     pub profile_id: ProfileId,
     pub profile_kind: ProfileKind,
+    pub owner_digest: ProfileOwnerDigest,
     pub capabilities: Capabilities,
     pub model: Option<ModelSelection>,
     pub account_verified: bool,
@@ -38,6 +55,7 @@ impl fmt::Debug for ValidatedLaunch {
             .field("provider_id", &self.provider_id)
             .field("profile_id", &self.profile_id)
             .field("profile_kind", &self.profile_kind)
+            .field("owner_digest", &self.owner_digest)
             .field("capabilities", &self.capabilities)
             .field(
                 "model",
@@ -111,14 +129,15 @@ fn check_model_selection(
     Ok(Some(chosen.clone()))
 }
 
-/// Validates a launch selection against the active catalog reply and optional existing session.
+/// Validates a launch selection against the active catalog reply and session authority.
 ///
 /// # Errors
 /// Returns:
 /// - [`SessionError::Stale`] if the query/attempt does not match the active reply or the profile
 ///   is absent from the reply.
-/// - [`SessionError::Conflict`] if `existing_session` differs in host, worktree, provider, or
-///   profile, or if a login handoff is currently pending.
+/// - [`SessionError::Conflict`] if `authority` is [`SessionAuthority::RecoveredSession`] and
+///   either the conversation identity or persisted `expected_owner` digest does not match the
+///   live registered profile.
 /// - [`SessionError::Unavailable`] if CLI, adapter, or required model list is unavailable.
 /// - [`SessionError::Unsupported`] if CLI/adapter is incompatible or the requested model/effort
 ///   is not advertised.
@@ -130,20 +149,27 @@ pub fn validate_launch_selection(
     selection: &LaunchSelection,
     active_attempt: Option<&AttemptId>,
     profile_kind: ProfileKind,
-    existing_session: Option<&domain::Conversation>,
+    live_owner: ProfileOwnerDigest,
+    authority: SessionAuthority<'_>,
 ) -> Result<ValidatedLaunch, SessionError> {
     if selection.query != reply.query || active_attempt != Some(&reply.query.attempt_id) {
         return Err(SessionError::Stale);
     }
 
-    if let Some(existing) = existing_session {
-        let target_host: domain::ExecutionHost = (&reply.query.host).into();
-        let same_identity = existing.host == target_host
-            && existing.worktree == reply.query.worktree_id.0
-            && existing.provider == selection.provider_id.0
-            && existing.profile.0 == selection.profile_id.0;
-        if !same_identity {
-            return Err(SessionError::Conflict);
+    match authority {
+        SessionAuthority::NewSession => {}
+        SessionAuthority::RecoveredSession {
+            conversation,
+            expected_owner,
+        } => {
+            let target_host: domain::ExecutionHost = (&reply.query.host).into();
+            let same_identity = conversation.host == target_host
+                && conversation.worktree == reply.query.worktree_id.0
+                && conversation.provider == selection.provider_id.0
+                && conversation.profile.0 == selection.profile_id.0;
+            if !same_identity || live_owner != expected_owner {
+                return Err(SessionError::Conflict);
+            }
         }
     }
 
@@ -165,6 +191,7 @@ pub fn validate_launch_selection(
         provider_id: entry.provider_id.clone(),
         profile_id: entry.profile_id,
         profile_kind,
+        owner_digest: live_owner,
         capabilities: entry.capabilities,
         model,
         account_verified,

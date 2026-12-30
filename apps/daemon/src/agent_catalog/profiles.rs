@@ -1,4 +1,12 @@
-//! Host-local profile registry with opaque monotonic handles and safe aliases.
+//! Host-local profile registry with deterministic opaque handles and safe aliases.
+//!
+//! An in-memory [`ProfileRegistry::default`] only tracks ownership digests seen
+//! during its own lifetime. Cross-restart collision detection and recovered-handle
+//! authorization require hydrating persisted [`SavedProfileOwner`] bindings via
+//! [`ProfileRegistry::restore_saved_owner`] and passing the saved owner digest into
+//! [`super::selection::SessionAuthority::RecoveredSession`] (or requiring explicit
+//! reselection via [`super::selection::SessionAuthority::NewSession`]).
+use super::handle_hash::{ProfileOwnerDigest, derive_owner_digest, profile_id_from_digest};
 use machina_acp_runtime::Tools;
 use machina_domain::session as domain;
 use machina_ipc_protocol::{Capabilities, ExecutionHost, ProfileId, ProviderId, SessionError};
@@ -107,7 +115,30 @@ impl ProfileSpec {
     }
 }
 
-/// Registered host-local profile paired with its opaque handle and safe display alias.
+/// Durable host-local binding persisted by `#22`/`#27` and restored on startup
+/// so a fresh [`ProfileRegistry`] detects collisions against prior or retired handles
+/// without storing raw host identities.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SavedProfileOwner {
+    pub host: ExecutionHost,
+    pub provider_id: ProviderId,
+    pub profile_id: ProfileId,
+    pub owner_digest: ProfileOwnerDigest,
+}
+
+impl fmt::Debug for SavedProfileOwner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SavedProfileOwner")
+            .field("host", &self.host)
+            .field("provider_id", &self.provider_id)
+            .field("profile_id", &self.profile_id)
+            .field("owner_digest", &self.owner_digest)
+            .finish()
+    }
+}
+
+/// Registered host-local profile paired with its opaque handle, redacted ownership
+/// digest, and safe display alias.
 #[derive(Clone)]
 pub struct RegisteredProfile {
     pub id: ProfileId,
@@ -116,6 +147,7 @@ pub struct RegisteredProfile {
     pub kind: ProfileKind,
     pub label: String,
     pub is_default: bool,
+    pub owner_digest: ProfileOwnerDigest,
     pub(super) tools: Tools,
     pub policy: Capabilities,
 }
@@ -129,6 +161,7 @@ impl fmt::Debug for RegisteredProfile {
             .field("kind", &self.kind)
             .field("label", &self.label)
             .field("is_default", &self.is_default)
+            .field("owner_digest", &self.owner_digest)
             .field("tools", &"<redacted>")
             .field("policy", &self.policy)
             .finish()
@@ -197,28 +230,65 @@ pub fn sanitize_profile_label(raw: &str, profile_id: ProfileId, is_default: bool
     }
 }
 
-type IdentityKey = (domain::ExecutionHost, domain::ProviderId, String);
+type IdentityKey = (
+    domain::ExecutionHost,
+    domain::ProviderId,
+    ProfileOwnerDigest,
+);
 type EntryKey = (domain::ExecutionHost, domain::ProviderId, NonZeroU32);
 type HostProviderKey = (domain::ExecutionHost, domain::ProviderId);
 
-/// Host-local profile handle allocator that derives order-independent handles
-/// and never reuses or aliases a handle across distinct identities.
+/// In-memory host-local profile handle allocator that derives order-independent
+/// handles via SHA-256 and retains ownership digests for this registry lifetime
+/// (plus any persisted bindings hydrated via [`Self::restore_saved_owner`]).
+/// Raw `host_identity` values are never retained after hashing.
 #[derive(Default)]
 pub struct ProfileRegistry {
     handles: HashMap<IdentityKey, ProfileId>,
-    id_owners: HashMap<EntryKey, (ProfileKind, String)>,
+    id_owners: HashMap<EntryKey, ProfileOwnerDigest>,
     entries: HashMap<EntryKey, RegisteredProfile>,
     insertion_order: Vec<EntryKey>,
 }
 
 impl ProfileRegistry {
+    /// Hydrates a persisted `(host, provider, profile_id) <-> owner_digest` binding
+    /// into this registry so subsequent registrations cannot alias a saved or retired handle.
+    ///
+    /// # Errors
+    /// Returns [`SessionError::Conflict`] if `profile_id` is already bound to a different
+    /// owner digest or if `owner_digest` is already bound to a different `profile_id`.
+    pub fn restore_saved_owner(&mut self, saved: SavedProfileOwner) -> Result<(), SessionError> {
+        let domain_host: domain::ExecutionHost = (&saved.host).into();
+        let entry_key: EntryKey = (
+            domain_host.clone(),
+            saved.provider_id.0.clone(),
+            saved.profile_id.0,
+        );
+        let identity_key: IdentityKey = (domain_host, saved.provider_id.0, saved.owner_digest);
+
+        if let Some(existing_owner) = self.id_owners.get(&entry_key)
+            && *existing_owner != saved.owner_digest
+        {
+            return Err(SessionError::Conflict);
+        }
+        if let Some(existing_id) = self.handles.get(&identity_key)
+            && *existing_id != saved.profile_id
+        {
+            return Err(SessionError::Conflict);
+        }
+
+        self.id_owners.insert(entry_key, saved.owner_digest);
+        self.handles.insert(identity_key, saved.profile_id);
+        Ok(())
+    }
+
     /// Registers or updates a host-local profile and returns its stable opaque handle.
     ///
     /// # Errors
     /// Returns [`SessionError::Invalid`] if the profile kind contradicts the provider's
     /// isolation model, or [`SessionError::Conflict`] if a second active `SharedHostLogin`
     /// is registered for the same host/provider or if the derived handle collides with
-    /// another active or retired identity.
+    /// another active, retired, or hydrated owner digest.
     pub fn register(&mut self, spec: ProfileSpec) -> Result<ProfileId, SessionError> {
         if let Some(expected) = expected_profile_kind(&spec.provider_id)
             && spec.kind != expected
@@ -227,10 +297,16 @@ impl ProfileRegistry {
         }
 
         let domain_host: domain::ExecutionHost = (&spec.host).into();
+        let owner_digest = derive_owner_digest(
+            &domain_host,
+            &spec.provider_id.0,
+            spec.kind,
+            &spec.host_identity,
+        );
         let identity_key: IdentityKey = (
             domain_host.clone(),
             spec.provider_id.0.clone(),
-            spec.host_identity.clone(),
+            owner_digest,
         );
 
         let existing_id = self.handles.get(&identity_key).copied();
@@ -246,23 +322,15 @@ impl ProfileRegistry {
             }
         }
 
-        let profile_id = existing_id.unwrap_or_else(|| {
-            super::handle_hash::derive_profile_id(
-                &domain_host,
-                &spec.provider_id.0,
-                spec.kind,
-                &spec.host_identity,
-            )
-        });
+        let profile_id = existing_id.unwrap_or_else(|| profile_id_from_digest(owner_digest));
         let entry_key: EntryKey = (domain_host, spec.provider_id.0.clone(), profile_id.0);
-        if let Some((owner_kind, owner_identity)) = self.id_owners.get(&entry_key)
-            && (*owner_kind != spec.kind || owner_identity != &spec.host_identity)
+        if let Some(existing_owner) = self.id_owners.get(&entry_key)
+            && *existing_owner != owner_digest
         {
             return Err(SessionError::Conflict);
         }
         self.handles.insert(identity_key, profile_id);
-        self.id_owners
-            .insert(entry_key.clone(), (spec.kind, spec.host_identity));
+        self.id_owners.insert(entry_key.clone(), owner_digest);
 
         let label = sanitize_profile_label(&spec.requested_label, profile_id, spec.is_default);
         let registered = RegisteredProfile {
@@ -272,6 +340,7 @@ impl ProfileRegistry {
             kind: spec.kind,
             label,
             is_default: spec.is_default,
+            owner_digest,
             tools: spec.tools,
             policy: spec.policy,
         };
@@ -328,27 +397,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn register_rejects_handle_collision_with_active_or_retired_owner() -> Result<(), SessionError>
-    {
+    fn restore_saved_owner_rejects_conflicting_active_or_retired_identity()
+    -> Result<(), SessionError> {
         let mut registry = ProfileRegistry::default();
         let host = ExecutionHost::Windows {};
         let provider =
             ProviderId(domain::ProviderId::new("claude").map_err(|_| SessionError::Invalid)?);
         let domain_host: domain::ExecutionHost = (&host).into();
-        let target_id = super::super::handle_hash::derive_profile_id(
+        let actual_owner = derive_owner_digest(
             &domain_host,
             &provider.0,
             ProfileKind::NamedProfile,
             "new-identity",
         );
-        let entry_key: EntryKey = (domain_host, provider.0.clone(), target_id.0);
+        let target_id = profile_id_from_digest(actual_owner);
+        let conflicting_owner = ProfileOwnerDigest::from_bytes([0xAB; 32]);
 
-        // Simulate a retired or pre-existing owner that already claimed this handle.
-        registry.id_owners.insert(
-            entry_key,
-            (ProfileKind::NamedProfile, "retired-owner".to_owned()),
-        );
-
+        registry.restore_saved_owner(SavedProfileOwner {
+            host: host.clone(),
+            provider_id: provider.clone(),
+            profile_id: target_id,
+            owner_digest: conflicting_owner,
+        })?;
+        // Same owner digest is idempotent; a different owner or handle is rejected.
+        registry.restore_saved_owner(SavedProfileOwner {
+            host: host.clone(),
+            provider_id: provider.clone(),
+            profile_id: target_id,
+            owner_digest: conflicting_owner,
+        })?;
         let spec = ProfileSpec::new(host, provider, ProfileKind::NamedProfile, "new-identity")?;
         assert_eq!(registry.register(spec), Err(SessionError::Conflict));
         Ok(())

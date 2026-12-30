@@ -163,7 +163,7 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
 
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-agent-picker-panel]")).toHaveCount(0);
-    expect(await trigger.evaluate((el) => el === document.activeElement)).toBe(true);
+    await expect(trigger).toBeFocused();
     assertNoErrors();
 
     const emptyError = await openFixture(

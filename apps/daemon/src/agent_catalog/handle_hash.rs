@@ -1,172 +1,51 @@
-//! Deterministic, domain-separated `ProfileId` derivation using pure-Rust SHA-256
-//! (FIPS 180-4) so profile handles stay independent of registration order across
-//! registry restarts without adding any dependency or leaking raw identities.
+//! Deterministic, domain-separated `ProfileId` and owner digest derivation
+//! backed by the workspace `sha2` crate so profile identities never depend on
+//! registration order or leak raw host identities.
 use super::profiles::ProfileKind;
 use machina_domain::session as domain;
 use machina_ipc_protocol::ProfileId;
-use std::num::NonZeroU32;
+use sha2::{Digest, Sha256};
+use std::{fmt, num::NonZeroU32};
 
 const DOMAIN_TAG: &[u8] = b"machina.agent_catalog.profile_id.v1\0";
 
-const INITIAL_HASH: [u32; 8] = [
-    0x6a09_e667,
-    0xbb67_ae85,
-    0x3c6e_f372,
-    0xa54f_f53a,
-    0x510e_527f,
-    0x9b05_688c,
-    0x1f83_d9ab,
-    0x5be0_cd19,
-];
+/// Opaque 256-bit ownership digest bound to `(host, provider, kind, host_identity)`.
+/// Execution-host only: persist alongside recovered conversations in `#22`/`#27`
+/// so restarts can verify recovered `ProfileId` handles without storing raw paths.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ProfileOwnerDigest([u8; 32]);
 
-const ROUND_CONSTANTS: [u32; 64] = [
-    0x428a_2f98,
-    0x7137_4491,
-    0xb5c0_fbcf,
-    0xe9b5_dba5,
-    0x3956_c25b,
-    0x59f1_11f1,
-    0x923f_82a4,
-    0xab1c_5ed5,
-    0xd807_aa98,
-    0x1283_5b01,
-    0x2431_85be,
-    0x550c_7dc3,
-    0x72be_5d74,
-    0x80de_b1fe,
-    0x9bdc_06a7,
-    0xc19b_f174,
-    0xe49b_69c1,
-    0xefbe_4786,
-    0x0fc1_9dc6,
-    0x240c_a1cc,
-    0x2de9_2c6f,
-    0x4a74_84aa,
-    0x5cb0_a9dc,
-    0x76f9_88da,
-    0x983e_5152,
-    0xa831_c66d,
-    0xb003_27c8,
-    0xbf59_7fc7,
-    0xc6e0_0bf3,
-    0xd5a7_9147,
-    0x06ca_6351,
-    0x1429_2967,
-    0x27b7_0a85,
-    0x2e1b_2138,
-    0x4d2c_6dfc,
-    0x5338_0d13,
-    0x650a_7354,
-    0x766a_0abb,
-    0x81c2_c92e,
-    0x9272_2c85,
-    0xa2bf_e8a1,
-    0xa81a_664b,
-    0xc24b_8b70,
-    0xc76c_51a3,
-    0xd192_e819,
-    0xd699_0624,
-    0xf40e_3585,
-    0x106a_a070,
-    0x19a4_c116,
-    0x1e37_6c08,
-    0x2748_774c,
-    0x34b0_bcb5,
-    0x391c_0cb3,
-    0x4ed8_aa4a,
-    0x5b9c_ca4f,
-    0x682e_6ff3,
-    0x748f_82ee,
-    0x78a5_636f,
-    0x84c8_7814,
-    0x8cc7_0208,
-    0x90be_fffa,
-    0xa450_6ceb,
-    0xbef9_a3f7,
-    0xc671_78f2,
-];
-
-fn compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
-    let mut schedule = [0u32; 64];
-    for (slot, word) in schedule.iter_mut().take(16).zip(block.as_chunks::<4>().0) {
-        *slot = u32::from_be_bytes(*word);
-    }
-    for i in 16..64 {
-        let s0 = schedule[i - 15].rotate_right(7)
-            ^ schedule[i - 15].rotate_right(18)
-            ^ (schedule[i - 15] >> 3);
-        let s1 = schedule[i - 2].rotate_right(17)
-            ^ schedule[i - 2].rotate_right(19)
-            ^ (schedule[i - 2] >> 10);
-        schedule[i] = schedule[i - 16]
-            .wrapping_add(s0)
-            .wrapping_add(schedule[i - 7])
-            .wrapping_add(s1);
+impl ProfileOwnerDigest {
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
     }
 
-    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
-    for (k, w) in ROUND_CONSTANTS.into_iter().zip(schedule) {
-        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let ch = (e & f) ^ ((!e) & g);
-        let temp1 = h
-            .wrapping_add(s1)
-            .wrapping_add(ch)
-            .wrapping_add(k)
-            .wrapping_add(w);
-        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let maj = (a & b) ^ (a & c) ^ (b & c);
-        let temp2 = s0.wrapping_add(maj);
-
-        h = g;
-        g = f;
-        f = e;
-        e = d.wrapping_add(temp1);
-        d = c;
-        c = b;
-        b = a;
-        a = temp1.wrapping_add(temp2);
-    }
-
-    for (dst, delta) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-        *dst = dst.wrapping_add(delta);
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
     }
 }
 
-fn sha256(input: &[u8]) -> [u8; 32] {
-    let mut padded = Vec::with_capacity(input.len() + 72);
-    padded.extend_from_slice(input);
-    padded.push(0x80);
-    while padded.len() % 64 != 56 {
-        padded.push(0x00);
+impl fmt::Debug for ProfileOwnerDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ProfileOwnerDigest(<redacted>)")
     }
-    let bit_len = (input.len() as u64).wrapping_mul(8);
-    padded.extend_from_slice(&bit_len.to_be_bytes());
-
-    let mut state = INITIAL_HASH;
-    for block in padded.as_chunks::<64>().0 {
-        compress_block(&mut state, block);
-    }
-
-    let mut digest = [0u8; 32];
-    for (dst, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(state) {
-        dst.copy_from_slice(&word.to_be_bytes());
-    }
-    digest
 }
 
-fn push_len_prefixed(buf: &mut Vec<u8>, bytes: &[u8]) {
-    buf.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
-    buf.extend_from_slice(bytes);
+fn push_len_prefixed(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u64).to_be_bytes());
+    hasher.update(bytes);
 }
 
-fn host_tag(buf: &mut Vec<u8>, host: &domain::ExecutionHost) {
+fn hash_host(hasher: &mut Sha256, host: &domain::ExecutionHost) {
     match host {
-        domain::ExecutionHost::Windows => buf.push(1),
-        domain::ExecutionHost::MacOS => buf.push(2),
-        domain::ExecutionHost::Linux => buf.push(3),
+        domain::ExecutionHost::Windows => hasher.update([1u8]),
+        domain::ExecutionHost::MacOS => hasher.update([2u8]),
+        domain::ExecutionHost::Linux => hasher.update([3u8]),
         domain::ExecutionHost::Wsl(distro) => {
-            buf.push(4);
-            push_len_prefixed(buf, distro.as_str().as_bytes());
+            hasher.update([4u8]);
+            push_len_prefixed(hasher, distro.as_str().as_bytes());
         }
     }
 }
@@ -181,22 +60,27 @@ fn kind_tag(kind: ProfileKind) -> u8 {
     }
 }
 
-/// Derives a stable, nonzero `ProfileId` from the canonical host-local identity tuple.
-pub(super) fn derive_profile_id(
+/// Computes the canonical SHA-256 ownership digest for a host-local profile identity.
+pub(super) fn derive_owner_digest(
     host: &domain::ExecutionHost,
     provider: &domain::ProviderId,
     kind: ProfileKind,
     host_identity: &str,
-) -> ProfileId {
-    let mut input = Vec::with_capacity(DOMAIN_TAG.len() + 64 + host_identity.len());
-    input.extend_from_slice(DOMAIN_TAG);
-    host_tag(&mut input, host);
-    input.push(kind_tag(kind));
-    push_len_prefixed(&mut input, provider.as_str().as_bytes());
-    push_len_prefixed(&mut input, host_identity.as_bytes());
+) -> ProfileOwnerDigest {
+    let mut hasher = Sha256::new();
+    hasher.update(DOMAIN_TAG);
+    hash_host(&mut hasher, host);
+    hasher.update([kind_tag(kind)]);
+    push_len_prefixed(&mut hasher, provider.as_str().as_bytes());
+    push_len_prefixed(&mut hasher, host_identity.as_bytes());
+    ProfileOwnerDigest(hasher.finalize().into())
+}
 
-    let digest = sha256(&input);
-    for bytes in digest.as_chunks::<4>().0 {
+/// Projects the first non-zero big-endian `u32` chunk from `digest` into a `ProfileId`.
+/// Callers must pair this 32-bit wire handle with [`ProfileOwnerDigest`] to detect
+/// collisions across restarts.
+pub(super) fn profile_id_from_digest(digest: ProfileOwnerDigest) -> ProfileId {
+    for bytes in digest.0.as_chunks::<4>().0 {
         if let Some(id) = NonZeroU32::new(u32::from_be_bytes(*bytes)) {
             return ProfileId(id);
         }
@@ -208,9 +92,9 @@ pub(super) fn derive_profile_id(
 mod tests {
     use super::*;
 
-    fn hex(bytes: [u8; 32]) -> String {
+    fn hex(bytes: &[u8]) -> String {
         use std::fmt::Write;
-        let mut out = String::with_capacity(64);
+        let mut out = String::with_capacity(bytes.len() * 2);
         for byte in bytes {
             let _written = write!(&mut out, "{byte:02x}");
         }
@@ -218,25 +102,17 @@ mod tests {
     }
 
     #[test]
-    fn sha256_matches_fips_180_4_vectors() {
+    fn sha2_crate_matches_standard_vector_and_redacts_debug() {
+        let digest = ProfileOwnerDigest::from_bytes(Sha256::digest(b"abc").into());
         assert_eq!(
-            hex(sha256(b"")),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert_eq!(
-            hex(sha256(b"abc")),
+            hex(digest.as_bytes()),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-        assert_eq!(
-            hex(sha256(
-                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
-            )),
-            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
-        );
+        assert_eq!(format!("{digest:?}"), "ProfileOwnerDigest(<redacted>)");
     }
 
     #[test]
-    fn derive_profile_id_is_deterministic_and_separated_by_host_provider_and_identity()
+    fn derive_owner_digest_and_profile_id_separate_host_provider_kind_and_identity()
     -> Result<(), domain::InvalidId> {
         let win = domain::ExecutionHost::Windows;
         let ubuntu = domain::ExecutionHost::Wsl(domain::DistroId::new("Ubuntu")?);
@@ -244,18 +120,35 @@ mod tests {
         let claude = domain::ProviderId::new("claude")?;
         let codex = domain::ProviderId::new("codex")?;
 
-        let a = derive_profile_id(&win, &claude, ProfileKind::NamedProfile, "home-a");
-        let a_again = derive_profile_id(&win, &claude, ProfileKind::NamedProfile, "home-a");
-        let b = derive_profile_id(&win, &claude, ProfileKind::NamedProfile, "home-b");
-        let a_ubuntu = derive_profile_id(&ubuntu, &claude, ProfileKind::NamedProfile, "home-a");
-        let a_debian = derive_profile_id(&debian, &claude, ProfileKind::NamedProfile, "home-a");
-        let a_codex = derive_profile_id(&win, &codex, ProfileKind::AccountHome, "home-a");
+        let a_digest = derive_owner_digest(&win, &claude, ProfileKind::NamedProfile, "home-a");
+        let a_again = derive_owner_digest(&win, &claude, ProfileKind::NamedProfile, "home-a");
+        let b_digest = derive_owner_digest(&win, &claude, ProfileKind::NamedProfile, "home-b");
+        let ubuntu_digest =
+            derive_owner_digest(&ubuntu, &claude, ProfileKind::NamedProfile, "home-a");
+        let debian_digest =
+            derive_owner_digest(&debian, &claude, ProfileKind::NamedProfile, "home-a");
+        let codex_digest = derive_owner_digest(&win, &codex, ProfileKind::AccountHome, "home-a");
+        let kind_digest = derive_owner_digest(&win, &claude, ProfileKind::Custom, "home-a");
 
-        assert_eq!(a, a_again);
-        assert_ne!(a, b);
-        assert_ne!(a, a_ubuntu);
-        assert_ne!(a_ubuntu, a_debian);
-        assert_ne!(a, a_codex);
+        assert_eq!(a_digest, a_again);
+        assert_eq!(
+            profile_id_from_digest(a_digest),
+            profile_id_from_digest(a_again)
+        );
+        for other in [
+            b_digest,
+            ubuntu_digest,
+            debian_digest,
+            codex_digest,
+            kind_digest,
+        ] {
+            assert_ne!(a_digest, other);
+            assert_ne!(
+                profile_id_from_digest(a_digest),
+                profile_id_from_digest(other)
+            );
+        }
+        assert_ne!(ubuntu_digest, debian_digest);
         Ok(())
     }
 }
