@@ -10,14 +10,16 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+machina-acp-runtime = { path = "../../crates/machina-acp-runtime" }
 machina-domain.workspace = true
 machina-ipc-protocol.workspace = true
 machina-persistence = { path = "../../crates/machina-persistence" }
 machina-platform = { path = "../../crates/machina-platform" }
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11.3"
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
 tempfile = "3"
-tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time", "io-util", "sync", "net"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "time", "io-util", "sync", "net"] }
