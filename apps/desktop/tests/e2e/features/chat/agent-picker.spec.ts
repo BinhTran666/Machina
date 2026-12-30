@@ -1,6 +1,48 @@
 import { expect, test } from "../../../support/fixture-page";
 
 test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
+  test("parent can clear and restore a selection without rediscovery on an equivalent host", async ({
+    openFixture,
+  }) => {
+    const { page, assertNoErrors } = await openFixture(
+      "features/chat/agent-picker/AgentPicker:Interactive",
+    );
+    const radio = page.locator("[data-agent-picker-select]").first();
+    await radio.click();
+    const emitted = page.locator("[data-fixture-emitted-selection]");
+    await expect(emitted).toContainText("opencode");
+    const original = await emitted.innerText();
+    await page.getByRole("button", { name: "Clear choice" }).click();
+    await expect(radio).toHaveAttribute("aria-checked", "false");
+    await page.getByRole("button", { name: "Restore choice" }).click();
+    await expect(radio).toHaveAttribute("aria-checked", "true");
+    await page.locator("[data-fixture-hold-windows]").click();
+    await expect(page.locator("[data-fixture-release-windows]")).toContainText("(0)");
+    await expect(emitted).toHaveText(original);
+    await page.locator("[data-agent-picker-refresh]").click();
+    await expect(emitted).toHaveText("null");
+    await page.locator("[data-fixture-release-windows]").click();
+    await expect(emitted).toContainText("opencode");
+    expect(await emitted.innerText()).not.toBe(original);
+    assertNoErrors();
+  });
+
+  test("Escape cancels external sign-in inside the open popover", async ({ openFixture }) => {
+    const { page, assertNoErrors } = await openFixture(
+      "features/chat/agent-picker/AgentPicker:Surroundings390",
+    );
+    await page.locator("[data-agent-picker-trigger]").click();
+    await page.locator('[data-agent-picker-sign-in*="codex"]').click();
+    await expect(page.locator("[data-agent-picker-login-panel]")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator('[data-agent-picker-login-panel="cancelled"]')).toBeVisible();
+    await expect(page.locator("[data-agent-picker-trigger]")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    assertNoErrors();
+  });
+
   test("AC1 delayed Windows reply after switching to WSL Ubuntu never contaminates WSL state", async ({
     openFixture,
   }) => {

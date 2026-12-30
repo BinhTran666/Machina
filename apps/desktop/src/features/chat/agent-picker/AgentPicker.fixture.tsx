@@ -26,6 +26,7 @@ type DeferredWindows = {
 function InteractiveHarness() {
   const [host, setHost] = useState<ExecutionHost>(SEED_WINDOWS);
   const [selection, setSelection] = useState<AgentSelection | null>(null);
+  const [saved, setSaved] = useState<AgentSelection | null>(null);
   const [holdWindows, setHoldWindows] = useState(false);
   const [codexSignedIn, setCodexSignedIn] = useState(false);
   const [shrunkModels, setShrunkModels] = useState(false);
@@ -136,7 +137,8 @@ function InteractiveHarness() {
       <div className="grid grid-cols-1 gap-3 @md:grid-cols-[minmax(0,1fr)_280px]">
         <AgentPicker
           inline
-          host={host}
+          host={{ ...host }}
+          selection={selection}
           hosts={SEED_HOSTS}
           onHostChange={setHost}
           worktreeId={SEED_WORKTREE}
@@ -149,6 +151,19 @@ function InteractiveHarness() {
         />
 
         <div className="flex flex-col gap-1.5 rounded-lg border border-line-subtle bg-surface p-2.5">
+          <Button
+            variant="outline"
+            size="xs"
+            disabled={!selection && !saved}
+            onClick={() => {
+              if (selection) {
+                setSaved(selection);
+                setSelection(null);
+              } else setSelection(saved);
+            }}
+          >
+            {selection ? "Clear choice" : "Restore choice"}
+          </Button>
           <span className="font-semibold text-fg-muted">Emitted AgentSelection</span>
           <pre
             data-fixture-emitted-selection

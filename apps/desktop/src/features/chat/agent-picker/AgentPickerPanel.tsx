@@ -192,7 +192,8 @@ export function AgentPickerPanel({
       ) : null}
 
       {resolutionNotice &&
-      (resolutionNotice.reason === "host_changed" ||
+      (!chosenEntry?.capabilities.modelSelection ||
+        resolutionNotice.reason === "host_changed" ||
         resolutionNotice.reason === "profile_unavailable") ? (
         <div
           role="alert"

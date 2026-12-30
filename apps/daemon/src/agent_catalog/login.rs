@@ -138,6 +138,16 @@ impl LoginTracker {
         self.cancel(handoff);
     }
 
+    pub(super) fn remove_profile(
+        &mut self,
+        host: &ExecutionHost,
+        provider_id: &ProviderId,
+        profile_id: ProfileId,
+    ) {
+        self.active
+            .remove(&(host.into(), provider_id.0.clone(), profile_id.0));
+    }
+
     /// Revokes every pending login on `host` without affecting other hosts.
     pub fn disconnect_host(&mut self, host: &ExecutionHost) {
         let target: domain::ExecutionHost = host.into();

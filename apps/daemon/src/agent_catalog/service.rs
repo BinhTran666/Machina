@@ -45,6 +45,21 @@ struct CatalogState {
     logins: LoginTracker,
 }
 
+impl CatalogState {
+    fn invalidate_host(&mut self, host: &ExecutionHost, status: AttemptStatus) {
+        let target: domain::ExecutionHost = host.into();
+        self.discoveries.retain(|(entry_host, _), discovery| {
+            if entry_host == &target {
+                let _sent = discovery.sender.send(status);
+                return false;
+            }
+            true
+        });
+        self.latest_replies
+            .retain(|(entry_host, _), _| entry_host != &target);
+    }
+}
+
 /// Host-local catalog service isolating discovery attempts, timeouts, logins,
 /// and cached replies per `(host, worktree)`.
 pub struct HostAgentCatalog<P: CatalogProbe> {
@@ -101,7 +116,10 @@ impl<P: CatalogProbe> HostAgentCatalog<P> {
     /// or [`SessionError::Unavailable`] if the internal lock is poisoned.
     pub fn register_profile(&self, spec: ProfileSpec) -> Result<ProfileId, SessionError> {
         let mut state = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-        state.registry.register(spec)
+        let host = spec.host.clone();
+        let id = state.registry.register(spec)?;
+        state.invalidate_host(&host, AttemptStatus::Superseded);
+        Ok(id)
     }
 
     /// Removes a registered profile while retiring its handle permanently.
@@ -115,10 +133,16 @@ impl<P: CatalogProbe> HostAgentCatalog<P> {
         profile_id: ProfileId,
     ) -> Result<bool, SessionError> {
         let mut state = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-        Ok(state
+        if state
             .registry
             .remove(host, provider_id, profile_id)
-            .is_some())
+            .is_none()
+        {
+            return Ok(false);
+        }
+        state.logins.remove_profile(host, provider_id, profile_id);
+        state.invalidate_host(host, AttemptStatus::Superseded);
+        Ok(true)
     }
 
     /// Invalidates active discovery attempts, cached replies, and pending logins on `host`.
@@ -126,18 +150,7 @@ impl<P: CatalogProbe> HostAgentCatalog<P> {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
-        let target: domain::ExecutionHost = host.into();
-        for (key, discovery) in &state.discoveries {
-            if key.0 == target {
-                let _sent = discovery.sender.send(AttemptStatus::Disconnected);
-            }
-        }
-        state
-            .discoveries
-            .retain(|(entry_host, _), _| entry_host != &target);
-        state
-            .latest_replies
-            .retain(|(entry_host, _), _| entry_host != &target);
+        state.invalidate_host(host, AttemptStatus::Disconnected);
         state.logins.disconnect_host(host);
     }
 
@@ -237,6 +250,12 @@ impl<P: CatalogProbe> HostAgentCatalog<P> {
                 selection.profile_id,
             )
             .ok_or(SessionError::Stale)?;
+        if state
+            .logins
+            .is_profile_pending(&profile.host, &profile.provider_id, profile.id)
+        {
+            return Err(SessionError::Conflict);
+        }
         validate_launch_selection(
             reply,
             selection,

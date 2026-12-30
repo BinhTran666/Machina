@@ -350,3 +350,87 @@ describe("agent-picker AC5 refresh without silent model or effort substitution",
     expect(state.resolutionNotice?.reason).toBe("model_unavailable");
   });
 });
+
+describe("picker launch evidence", () => {
+  const models = [
+    { modelId: "first", efforts: [] },
+    { modelId: "second", efforts: ["low", "high"] },
+  ];
+  const reply = makeReply(WINDOWS, "initial", [entryJson({ models })]);
+  const entry = reply.entries[0]!;
+  const choose = {
+    kind: "select_entry",
+    providerId: entry.providerId,
+    profileId: entry.profileId,
+  } as const;
+  const model = { kind: "select_model", modelId: entry.models[1]!.modelId } as const;
+  function selected() {
+    let state = pickerReducer(createInitialPickerState(), {
+      kind: "discovery_dispatched",
+      query: reply.query,
+    });
+    state = pickerReducer(state, { kind: "discovery_succeeded", reply });
+    state = pickerReducer(state, choose);
+    state = pickerReducer(state, model);
+    return pickerReducer(state, { kind: "select_effort", effort: "high" });
+  }
+  it("keeps model and effort when the checked agent is selected again", () => {
+    expect(pickerReducer(selected(), choose).selection?.model).toEqual({
+      modelId: "second",
+      effort: "high",
+    });
+  });
+  it("withholds launch during refresh and failure until fresh validation", () => {
+    const original = selected();
+    const query = makeQuery(WINDOWS, "pending");
+    const pending = pickerReducer(original, { kind: "discovery_dispatched", query });
+    const failed = pickerReducer(pending, { kind: "discovery_failed", query, error: "timeout" });
+    for (const state of [pending, failed]) {
+      expect(state.selection).toBeNull();
+      expect(pickerReducer(state, choose).selection).toBeNull();
+      expect(pickerReducer(state, model).selection).toBeNull();
+    }
+    const retry = makeReply(WINDOWS, "retry", [entryJson({ models })]);
+    const loading = pickerReducer(failed, { kind: "discovery_dispatched", query: retry.query });
+    expect(pickerReducer(loading, { kind: "discovery_succeeded", reply: retry }).selection).toEqual(
+      { ...original.selection, query: retry.query },
+    );
+  });
+  it.each([
+    { reason: "profile_unavailable", entries: [] },
+    { reason: "model_unavailable", entries: [entryJson()] },
+    {
+      reason: "effort_unavailable",
+      entries: [entryJson({ models: [{ modelId: "second", efforts: ["low"] }] })],
+    },
+  ])("keeps $reason until explicit resolution", ({ reason, entries }) => {
+    let state = selected();
+    for (const attempt of ["one", "two"]) {
+      const next = makeReply(WINDOWS, attempt, entries);
+      state = pickerReducer(state, { kind: "discovery_dispatched", query: next.query });
+      state = pickerReducer(state, { kind: "discovery_succeeded", reply: next });
+      expect(state.resolutionNotice?.reason).toBe(reason);
+    }
+    if (reason === "effort_unavailable") {
+      expect(state.resolutionNotice?.message).toMatch(/reselect the model/i);
+      state = pickerReducer(state, model);
+      state = pickerReducer(state, { kind: "select_effort", effort: "low" });
+      expect(state.selection?.model?.effort).toBe("low");
+      expect(state.resolutionNotice).toBeNull();
+    }
+  });
+  it("requires confirmation before changing an explicit model to provider managed", () => {
+    const managed = makeReply(WINDOWS, "managed", [
+      entryJson({
+        models: [],
+        capabilities: { ...FULL_CAPS, modelSelection: false, effort: false },
+      }),
+    ]);
+    expect(validateAgentSelection(managed, selected().selection)).toMatchObject({
+      selection: null,
+      notice: { reason: "model_unavailable" },
+    });
+    const previous = { query: managed.query, entry: managed.entries[0]!, model: null };
+    expect(validateAgentSelection(managed, previous).selection).toEqual(previous);
+  });
+});

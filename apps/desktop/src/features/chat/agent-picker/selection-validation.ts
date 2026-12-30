@@ -69,6 +69,16 @@ export function validateAgentSelection(
     };
   }
   if (!matching.capabilities.modelSelection) {
+    if (previous.model !== null) {
+      return {
+        selection: null,
+        chosenEntryKey: null,
+        notice: {
+          reason: "model_unavailable",
+          message: "This provider now manages the model. Select the profile again to continue.",
+        },
+      };
+    }
     return {
       selection: { query: reply.query, entry: matching, model: null },
       chosenEntryKey: entryKey,
@@ -106,7 +116,7 @@ export function validateAgentSelection(
       chosenEntryKey: entryKey,
       notice: {
         reason: "effort_unavailable",
-        message: `Effort "${previous.model.effort}" is no longer available for "${listedModel.modelId}". Choose an effort explicitly.`,
+        message: `Effort "${previous.model.effort}" is no longer available for "${listedModel.modelId}". Reselect the model, then choose an available effort if offered.`,
         detail: previous.model.effort,
       },
     };

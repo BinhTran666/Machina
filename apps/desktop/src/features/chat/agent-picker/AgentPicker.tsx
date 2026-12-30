@@ -20,7 +20,6 @@ import {
   isSameCatalogQuery,
   isSameExecutionHost,
   toEntryKey,
-  toExecutionHostKey,
 } from "./catalog-types";
 import { createInitialPickerState, pickerReducer } from "./picker-reducer";
 
@@ -33,7 +32,7 @@ export function AgentPicker({
   onHostChange,
   worktreeId,
   client,
-  selection: _externalSelection,
+  selection: externalSelection,
   onSelectionChange,
   activeSession,
   density = "comfortable",
@@ -44,7 +43,6 @@ export function AgentPicker({
   externalTerminalAction,
   className,
 }: AgentPickerProps) {
-  void _externalSelection;
   const [open, setOpen] = useState(defaultOpen);
   const [manualRefresh, setManualRefresh] = useState(0);
   const [state, dispatch] = useReducer(pickerReducer, undefined, createInitialPickerState);
@@ -69,7 +67,8 @@ export function AgentPicker({
     stateRef.current = state;
   }, [state]);
 
-  const hostKey = toExecutionHostKey(host);
+  const hostKind = host.kind;
+  const distro = host.kind === "wsl" ? host.distro : undefined;
   const emitSelection = useCallback((next: AgentSelection | null) => {
     onSelectionChangeRef.current?.(next);
   }, []);
@@ -86,22 +85,21 @@ export function AgentPicker({
   );
 
   useEffect(() => {
+    // Ignore the parent echoing our published selection, including null during refresh.
+    if (externalSelection !== undefined && externalSelection !== stateRef.current.selection) {
+      commit({ kind: "external_selection", selection: externalSelection });
+    }
+  }, [commit, externalSelection]);
+
+  useEffect(() => {
     attemptCounterRef.current += 1;
     const query = createCatalogQuery({
-      host,
+      host: hostKind === "wsl" ? { kind: hostKind, distro: distro! } : { kind: hostKind },
       worktreeId,
       attemptId: `probe-${attemptCounterRef.current}`,
     });
     activeQueryRef.current = query;
-    const prevSelection = stateRef.current.selection;
-    commit({ kind: "discovery_dispatched", query });
-    if (
-      prevSelection !== null &&
-      (!isSameExecutionHost(prevSelection.query.host, host) ||
-        prevSelection.query.worktreeId !== worktreeId)
-    ) {
-      emitSelection(null);
-    }
+    commit({ kind: "discovery_dispatched", query }, true);
 
     void client.discover(query).then(
       (result) => {
@@ -125,7 +123,7 @@ export function AgentPicker({
         commit({ kind: "discovery_failed", query, error: "unavailable" });
       },
     );
-  }, [client, commit, emitSelection, host, hostKey, manualRefresh, refreshSignal, worktreeId]);
+  }, [client, commit, distro, hostKind, manualRefresh, refreshSignal, worktreeId]);
 
   useEffect(() => {
     if (state.login.kind !== "pending") return;
@@ -276,6 +274,14 @@ export function AgentPicker({
           align="start"
           sideOffset={6}
           collisionPadding={12}
+          onEscapeKeyDown={(event) => {
+            if (
+              event.target instanceof Element &&
+              event.target.closest("[data-agent-picker-login-panel]")
+            ) {
+              event.preventDefault();
+            }
+          }}
           onOpenAutoFocus={(event) => {
             if (!(event.currentTarget instanceof HTMLElement)) return;
             const preferred =

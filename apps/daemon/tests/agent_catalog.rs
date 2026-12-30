@@ -1274,3 +1274,146 @@ async fn recovered_handle_rejects_conflicting_saved_owner_in_fresh_registry() ->
     )?;
     Ok(())
 }
+
+#[tokio::test]
+async fn catalog_update_invalidates_completed_discovery() -> TestResult {
+    let host = ExecutionHost::Windows {};
+    let catalog = HostAgentCatalog::new(profile_by_tool_probe(), Duration::from_secs(5));
+    let id = catalog.register_profile(claude_profile_spec(&host, "home", "Work", "probe-a")?)?;
+    let q = query(host.clone(), worktree("Oak/a")?, attempt("first")?);
+    let selection = select_claude(&q, id, "model-a")?;
+    catalog.discover(q).await?;
+    catalog.validate_selection(&selection, SessionAuthority::NewSession)?;
+    assert_eq!(
+        catalog.register_profile(claude_profile_spec(&host, "home", "Work", "probe-b")?)?,
+        id
+    );
+    assert!(matches!(
+        catalog.validate_selection(&selection, SessionAuthority::NewSession),
+        Err(SessionError::Stale)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_update_supersedes_running_discovery() -> TestResult {
+    let host = ExecutionHost::Windows {};
+    let (tx, rx) = oneshot::channel();
+    let started = Arc::new(Notify::new());
+    let catalog = HostAgentCatalog::new(
+        GatedProbe {
+            win_started: started.clone(),
+            win_gate: Arc::new(Mutex::new(Some(rx))),
+        },
+        Duration::from_secs(5),
+    );
+    catalog.register_profile(claude_profile_spec(&host, "home", "Work", "probe-a")?)?;
+    let q = query(host.clone(), worktree("Oak/a")?, attempt("first")?);
+    let update = claude_profile_spec(&host, "home", "Work", "probe-b")?;
+    let (reply, result) = tokio::join!(catalog.discover(q), async {
+        started.notified().await;
+        let result = catalog.register_profile(update);
+        drop(tx);
+        result
+    });
+    result?;
+    assert!(matches!(reply, Err(SessionError::Stale)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_login_blocks_cached_discovery() -> TestResult {
+    let host = ExecutionHost::Windows {};
+    let wt = worktree("Oak/a")?;
+    let catalog = HostAgentCatalog::new(profile_by_tool_probe(), Duration::from_secs(5));
+    let id = catalog.register_profile(claude_profile_spec(&host, "home", "Work", "probe-a")?)?;
+    let q = query(host.clone(), wt.clone(), attempt("first")?);
+    let selection = select_claude(&q, id, "model-a")?;
+    catalog.discover(q).await?;
+    catalog.begin_login(
+        &host,
+        &wt,
+        &attempt("login")?,
+        &provider("claude")?,
+        id,
+        Duration::from_secs(60),
+    )?;
+    assert!(matches!(
+        catalog.validate_selection(&selection, SessionAuthority::NewSession),
+        Err(SessionError::Conflict)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_login_blocks_discovery_already_in_flight() -> TestResult {
+    let host = ExecutionHost::Windows {};
+    let wt = worktree("Oak/a")?;
+    let (tx, rx) = oneshot::channel();
+    let started = Arc::new(Notify::new());
+    let catalog = HostAgentCatalog::new(
+        GatedProbe {
+            win_started: started.clone(),
+            win_gate: Arc::new(Mutex::new(Some(rx))),
+        },
+        Duration::from_secs(5),
+    );
+    let id = catalog.register_profile(claude_profile_spec(&host, "home", "Work", "probe-a")?)?;
+    let q = query(host.clone(), wt.clone(), attempt("first")?);
+    let selection = select_claude(&q, id, "model-a")?;
+    let (reply, login) = tokio::join!(catalog.discover(q), async {
+        started.notified().await;
+        let handoff = catalog.begin_login(
+            &host,
+            &wt,
+            &attempt("login")?,
+            &provider("claude")?,
+            id,
+            Duration::from_secs(60),
+        )?;
+        let observation = ready_observation(
+            "claude-agent-acp",
+            Account::SignedIn,
+            AdapterAuthState::Verified,
+            vec![model_opt("model-a", &["low"]).map_err(|_| "model")?],
+        );
+        tx.send(observation).map_err(|_| "probe dropped")?;
+        Ok::<_, TestErr>(handoff)
+    });
+    let handoff = login?;
+    reply?;
+    assert!(matches!(
+        catalog.validate_selection(&selection, SessionAuthority::NewSession),
+        Err(SessionError::Conflict)
+    ));
+    catalog.cancel_login(&handoff)?;
+    catalog.validate_selection(&selection, SessionAuthority::NewSession)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_removal_revokes_login_before_reregistration() -> TestResult {
+    let host = ExecutionHost::Windows {};
+    let wt = worktree("Oak/a")?;
+    let catalog = HostAgentCatalog::new(profile_by_tool_probe(), Duration::from_secs(5));
+    let spec = || claude_profile_spec(&host, "home", "Work", "probe-a");
+    let id = catalog.register_profile(spec()?)?;
+    let claude = provider("claude")?;
+    let login = catalog.begin_login(
+        &host,
+        &wt,
+        &attempt("login")?,
+        &claude,
+        id,
+        Duration::from_secs(60),
+    )?;
+    assert!(catalog.remove_profile(&host, &claude, id)?);
+    assert_eq!(catalog.register_profile(spec()?)?, id);
+    let reply = catalog.discover(query(host, wt, attempt("fresh")?)).await?;
+    assert_eq!(
+        reply.entries.first().ok_or("missing entry")?.account,
+        AccountState::SignedIn
+    );
+    assert!(!login.is_pending());
+    Ok(())
+}
