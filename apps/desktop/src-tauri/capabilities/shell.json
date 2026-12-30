@@ -1,6 +1,12 @@
 {
   "identifier": "shell",
-  "description": "The local desktop shell can read its build information.",
+  "description": "The local desktop shell can read its build information and relay typed session requests.",
   "webviews": ["shell"],
-  "permissions": ["allow-shell-info"]
+  "permissions": [
+    "allow-shell-info",
+    "allow-agent-host-discover",
+    "allow-agent-host-submit",
+    "allow-agent-host-next",
+    "allow-agent-host-cancel-next"
+  ]
 }

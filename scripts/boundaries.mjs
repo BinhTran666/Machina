@@ -189,15 +189,29 @@ export function checkSource(file, source) {
   }
 }
 
+const ALLOWED_SHELL_PERMISSIONS = new Set([
+  "allow-shell-info",
+  "allow-agent-host-discover",
+  "allow-agent-host-submit",
+  "allow-agent-host-next",
+  "allow-agent-host-cancel-next",
+]);
+
 export function checkCapability(capability) {
   const { identifier, windows, remote, webviews, permissions, local } = capability;
+  const validPermissions =
+    Array.isArray(permissions) &&
+    permissions.length > 0 &&
+    new Set(permissions).size === permissions.length &&
+    permissions.includes("allow-shell-info") &&
+    permissions.every((p) => typeof p === "string" && ALLOWED_SHELL_PERMISSIONS.has(p));
   if (
     identifier !== "shell" ||
     windows ||
     remote ||
     local === false ||
     JSON.stringify(webviews) !== '["shell"]' ||
-    JSON.stringify(permissions) !== '["allow-shell-info"]'
+    !validPermissions
   ) {
     throw new Error("Unexpected capability: review shell permissions and isolation");
   }

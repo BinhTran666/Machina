@@ -1635,6 +1635,7 @@ dependencies = [
  "machina-domain",
  "machina-ipc-protocol",
  "machina-persistence",
+ "machina-platform",
  "serde",
  "serde_json",
  "tempfile",
@@ -1645,9 +1646,15 @@ dependencies = [
 name = "machina-desktop-tauri"
 version = "0.1.0"
 dependencies = [
+ "machina-domain",
  "machina-ipc-protocol",
+ "machina-platform",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -1678,6 +1685,15 @@ dependencies = [
 [[package]]
 name = "machina-platform"
 version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "machina-domain",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "machina-provider-azdo"
@@ -1702,6 +1718,14 @@ version = "0.1.0"
 [[package]]
 name = "machina-wsl-relay"
 version = "0.1.0"
+dependencies = [
+ "machina-ipc-protocol",
+ "machina-platform",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "markup5ever"
