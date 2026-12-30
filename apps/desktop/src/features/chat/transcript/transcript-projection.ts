@@ -53,7 +53,7 @@ function projectSingleTurn(
   attachments: readonly TranscriptAttachment[],
 ): ProjectedTurn {
   const turnKey = toTurnKey(liveTurn.turn);
-  const items: ProjectedTurnItem[] = [];
+  const items: (ProjectedTurnItem | null)[] = [];
   const toolsById = new Map<string, { itemIndex: number; state: MutableTool }>();
   const standaloneDiffs = new Map<string, number>();
   const childTasks = new Map<string, ProjectedChildTask>();
@@ -96,7 +96,7 @@ function projectSingleTurn(
       }
       case "tool":
         activeTextIndex = null;
-        applyToolUpdate(turnKey, items, toolsById, update);
+        applyToolUpdate(turnKey, items, toolsById, standaloneDiffs, update);
         break;
       case "diff": {
         const addedStandalone = applyDiffUpdate(
@@ -203,7 +203,7 @@ function projectSingleTurn(
     prompt: liveTurn.prompt,
     attachments,
     delivery,
-    items,
+    items: items.filter((item): item is ProjectedTurnItem => item !== null),
     diffSummary: summarizeDiffFiles(allDiffs),
     context,
     receipts,

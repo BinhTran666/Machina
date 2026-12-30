@@ -71,11 +71,65 @@ export type ParsedLinkSyntax = {
   readonly nextCursor: number;
 };
 
+export type InlineLinkIndex = {
+  readonly parens: ReadonlyMap<number, number>;
+  readonly angles: ReadonlyMap<number, number>;
+};
+
+/**
+ * Pre-indexes balanced link destination delimiters in a single O(n) pass so
+ * repeated unclosed `[a](` or `![a](` sequences never rescan the same suffix.
+ */
+export function buildInlineLinkIndex(text: string): InlineLinkIndex {
+  const parens = new Map<number, number>();
+  const angles = new Map<number, number>();
+  if (!text.includes("[") || !text.includes("(")) {
+    return { parens, angles };
+  }
+
+  const openParens: number[] = [];
+  let openAngle = -1;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === "\n") {
+      openParens.length = 0;
+      openAngle = -1;
+      continue;
+    }
+    if (c === " " || c === "\t") {
+      openParens.length = 0;
+      continue;
+    }
+    if (c === "(") {
+      openParens.push(i);
+    } else if (c === ")") {
+      const openIdx = openParens.pop();
+      if (openIdx !== undefined) {
+        parens.set(openIdx, i);
+      }
+    } else if (c === "<") {
+      openAngle = i;
+    } else if (c === ">") {
+      if (openAngle !== -1 && text[i + 1] === ")") {
+        angles.set(openAngle, i);
+      }
+      openAngle = -1;
+    }
+  }
+
+  return { parens, angles };
+}
+
 /**
  * Linear scanner for `[label](destination)` starting at the `[` index.
- * Supports `<...>` destinations and single-level balanced parentheses.
+ * Supports `<...>` destinations and balanced parentheses via a prebuilt index.
  */
-export function scanLinkSyntax(text: string, openBracketIndex: number): ParsedLinkSyntax | null {
+export function scanLinkSyntax(
+  text: string,
+  openBracketIndex: number,
+  linkIndex?: InlineLinkIndex,
+): ParsedLinkSyntax | null {
   let labelEnd = -1;
   for (let i = openBracketIndex + 1; i < text.length; i += 1) {
     const c = text[i];
@@ -87,35 +141,25 @@ export function scanLinkSyntax(text: string, openBracketIndex: number): ParsedLi
   }
   if (labelEnd === -1 || text[labelEnd + 1] !== "(") return null;
 
+  const index = linkIndex ?? buildInlineLinkIndex(text);
+  const openParen = labelEnd + 1;
   const destStart = labelEnd + 2;
+
   if (text[destStart] === "<") {
-    const angleClose = text.indexOf(">", destStart + 1);
-    if (angleClose === -1 || text[angleClose + 1] !== ")") return null;
-    const destination = text.slice(destStart + 1, angleClose);
-    if (destination.includes("\n")) return null;
+    const angleClose = index.angles.get(destStart);
+    if (angleClose === undefined) return null;
     return {
       label: text.slice(openBracketIndex + 1, labelEnd),
-      destination,
+      destination: text.slice(destStart + 1, angleClose),
       nextCursor: angleClose + 2,
     };
   }
 
-  let parenDepth = 0;
-  for (let i = destStart; i < text.length; i += 1) {
-    const c = text[i];
-    if (c === "\n" || (c === " " && parenDepth === 0)) return null;
-    if (c === "(") {
-      parenDepth += 1;
-    } else if (c === ")") {
-      if (parenDepth === 0) {
-        return {
-          label: text.slice(openBracketIndex + 1, labelEnd),
-          destination: text.slice(destStart, i),
-          nextCursor: i + 1,
-        };
-      }
-      parenDepth -= 1;
-    }
-  }
-  return null;
+  const closeParen = index.parens.get(openParen);
+  if (closeParen === undefined) return null;
+  return {
+    label: text.slice(openBracketIndex + 1, labelEnd),
+    destination: text.slice(destStart, closeParen),
+    nextCursor: closeParen + 1,
+  };
 }

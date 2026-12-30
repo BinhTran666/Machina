@@ -218,20 +218,32 @@ export function TurnReceiptRow({ receipt }: { readonly receipt: ProjectedReceipt
       data-transcript-receipt-status={receipt.status}
       className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border border-line-subtle bg-surface px-3 py-1.5 text-xs"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <ReceiptIcon status={receipt.status} />
+      <div className="flex min-w-0 flex-1 items-start gap-2">
+        <span className="mt-0.5 flex shrink-0">
+          <ReceiptIcon status={receipt.status} />
+        </span>
         {receipt.kind === "permission" ? (
-          <>
-            <span className="shrink-0 font-medium text-fg">{receipt.action}</span>
-            <span className="min-w-0 font-mono text-fg-muted">
+          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span
+              data-transcript-receipt-action
+              className="min-w-0 max-w-full font-medium text-fg [overflow-wrap:anywhere]"
+            >
+              {receipt.action}
+            </span>
+            <span
+              data-transcript-receipt-target
+              className="min-w-0 max-w-full font-mono text-fg-muted"
+            >
               <TruncatedLabel text={receipt.target} />
             </span>
-          </>
+          </div>
         ) : (
           <span className="min-w-0 break-words text-fg">{receipt.prompt}</span>
         )}
       </div>
-      <span className={cn("shrink-0 font-medium", status.className)}>{status.label}</span>
+      <span data-transcript-receipt-badge className={cn("shrink-0 font-medium", status.className)}>
+        {status.label}
+      </span>
     </div>
   );
 }

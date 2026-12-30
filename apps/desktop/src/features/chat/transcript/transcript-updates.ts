@@ -52,8 +52,9 @@ export function upsertDiff(list: ParsedDiff[], next: ParsedDiff): void {
 
 export function applyToolUpdate(
   turnKey: string,
-  items: ProjectedTurnItem[],
+  items: (ProjectedTurnItem | null)[],
   toolsById: Map<string, { itemIndex: number; state: MutableTool }>,
+  standaloneDiffs: Map<string, number>,
   update: Extract<TurnUpdate, { kind: "tool" }>,
 ): void {
   const found = toolsById.get(update.toolCallId);
@@ -68,24 +69,33 @@ export function applyToolUpdate(
     };
     return;
   }
+  const adoptedDiffs: ParsedDiff[] = [];
+  for (const [diffKey, idx] of standaloneDiffs) {
+    const existing = items[idx];
+    if (existing?.kind === "diff" && existing.diff.toolCallId === update.toolCallId) {
+      upsertDiff(adoptedDiffs, existing.diff);
+      items[idx] = null;
+      standaloneDiffs.delete(diffKey);
+    }
+  }
   const state: MutableTool = {
     toolCallId: update.toolCallId,
     title: update.title.length > 0 ? update.title : "Tool call",
     status: update.status,
     output: update.output,
-    diffs: [],
+    diffs: adoptedDiffs,
   };
   toolsById.set(update.toolCallId, { itemIndex: items.length, state });
   items.push({
     kind: "tool",
     id: `tool:${turnKey}:${update.toolCallId}`,
-    tool: { ...state, diffs: [] },
+    tool: { ...state, diffs: [...adoptedDiffs] },
   });
 }
 
 export function applyDiffUpdate(
   turnKey: string,
-  items: ProjectedTurnItem[],
+  items: (ProjectedTurnItem | null)[],
   toolsById: Map<string, { itemIndex: number; state: MutableTool }>,
   standaloneDiffs: Map<string, number>,
   allDiffs: ParsedDiff[],
@@ -94,8 +104,14 @@ export function applyDiffUpdate(
 ): boolean {
   const parsed = parseDiffPatch(update.toolCallId, update.path, update.patch, diffKeyPrefix);
   upsertDiff(allDiffs, parsed);
+  const diffKey = JSON.stringify([update.toolCallId, update.path]);
   const owner = toolsById.get(update.toolCallId);
   if (owner) {
+    const retiredIndex = standaloneDiffs.get(diffKey);
+    if (retiredIndex !== undefined) {
+      items[retiredIndex] = null;
+      standaloneDiffs.delete(diffKey);
+    }
     upsertDiff(owner.state.diffs, parsed);
     items[owner.itemIndex] = {
       kind: "tool",
@@ -104,7 +120,6 @@ export function applyDiffUpdate(
     };
     return false;
   }
-  const diffKey = JSON.stringify([update.toolCallId, update.path]);
   const existingIndex = standaloneDiffs.get(diffKey);
   const item: ProjectedTurnItem = {
     kind: "diff",

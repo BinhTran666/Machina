@@ -94,6 +94,48 @@ describe("diff-patch parser and summary", () => {
       ],
     });
   });
+
+  it("treats header-like lines inside a minimal patch body as edits matching unified hunk counts", () => {
+    const minimal = parseDiffPatch(TOOL_1, "script.sh", "-before\n--- old comment\n+after", "m1");
+    const unified = parseDiffPatch(
+      TOOL_1,
+      "script.sh",
+      "@@ -1,2 +1,1 @@\n-before\n--- old comment\n+after",
+      "u1",
+    );
+    expect(minimal.additions).toBe(1);
+    expect(minimal.deletions).toBe(2);
+    expect(unified.additions).toBe(1);
+    expect(unified.deletions).toBe(2);
+    expect(minimal.lines.map((line) => [line.kind, line.oldLine, line.newLine, line.text])).toEqual(
+      [
+        ["del", 1, null, "-before"],
+        ["del", 2, null, "--- old comment"],
+        ["add", null, 1, "+after"],
+      ],
+    );
+  });
+
+  it("discards a trailing final-newline split artifact while preserving space-prefixed blank context lines", () => {
+    const withoutNewline = parseDiffPatch(TOOL_1, "a.ts", "@@ -1 +1 @@\n-before\n+after", "n1");
+    const withNewline = parseDiffPatch(TOOL_1, "a.ts", "@@ -1 +1 @@\n-before\n+after\n", "n2");
+    expect(withNewline.lines.map((l) => [l.kind, l.oldLine, l.newLine, l.text])).toEqual(
+      withoutNewline.lines.map((l) => [l.kind, l.oldLine, l.newLine, l.text]),
+    );
+
+    const blankContext = parseDiffPatch(
+      TOOL_1,
+      "a.ts",
+      "@@ -1,2 +1,2 @@\n-before\n \n+after\n",
+      "n3",
+    );
+    expect(blankContext.lines.map((l) => [l.kind, l.oldLine, l.newLine, l.text])).toEqual([
+      ["hunk", null, null, "@@ -1,2 +1,2 @@"],
+      ["del", 1, null, "-before"],
+      ["context", 2, 1, " "],
+      ["add", null, 2, "+after"],
+    ]);
+  });
 });
 
 describe("safe-links and hostile markdown handling", () => {
@@ -194,6 +236,26 @@ describe("safe-links and hostile markdown handling", () => {
     expect(blocks[4]?.kind).toBe("list");
     if (blocks[4]?.kind === "list") {
       expect(blocks[4].items).toHaveLength(2);
+    }
+  });
+
+  it("keeps repeated unclosed link and image destinations bounded while parsing a trailing closed link", () => {
+    const payloads = [
+      `${"[a](".repeat(16_000)}[ok](https://example.com)`,
+      `${"![a](".repeat(16_000)}[ok](https://example.com)`,
+      `${"[a](<x".repeat(16_000)}[ok](<https://example.com>)`,
+    ];
+    for (const payload of payloads) {
+      const started = performance.now();
+      const blocks = parseMarkdownBlocks(payload, "bounded");
+      const elapsedMs = performance.now() - started;
+      expect(elapsedMs).toBeLessThan(500);
+      const segments = getParagraphSegments(blocks, 0);
+      expect(
+        segments.some(
+          (s) => s.kind === "link" && s.label === "ok" && s.href === "https://example.com/",
+        ),
+      ).toBe(true);
     }
   });
 });

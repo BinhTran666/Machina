@@ -117,7 +117,7 @@ export function LiveInputCard({
           </span>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col gap-2.5">
+        <form noValidate onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col gap-2.5">
           <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain py-0.5 [scrollbar-width:thin]">
             <dl className="m-0 grid grid-cols-1 gap-x-3 gap-y-0.5 text-xs @sm:grid-cols-[auto_minmax(0,1fr)] @sm:gap-y-1">
               <dt className="text-fg-muted">Context</dt>
@@ -141,6 +141,7 @@ export function LiveInputCard({
 
               if (field.kind === "choice") {
                 const counts = new Map<string, number>();
+                const legendId = `${inputId}-legend`;
                 return (
                   <fieldset
                     key={field.id}
@@ -149,11 +150,16 @@ export function LiveInputCard({
                     disabled={!canAct}
                     className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0"
                   >
-                    <legend className="mb-1 text-xs font-medium text-fg">
+                    <legend id={legendId} className="mb-1 text-xs font-medium text-fg">
                       {field.label}
                       {field.required ? <span className="ml-1 text-error">*</span> : null}
                     </legend>
-                    <div className="flex flex-col gap-1">
+                    <div
+                      role="radiogroup"
+                      aria-labelledby={legendId}
+                      aria-required={field.required ? "true" : undefined}
+                      className="flex flex-col gap-1"
+                    >
                       {(field.choices ?? []).map((choice, idx) => {
                         const seen = (counts.get(choice) ?? 0) + 1;
                         counts.set(choice, seen);
@@ -172,6 +178,7 @@ export function LiveInputCard({
                               name={inputId}
                               value={choice}
                               checked={checked}
+                              required={field.required || undefined}
                               data-transcript-input-choice={choice}
                               onChange={() => setFieldValue(field.id, choice)}
                               className="shrink-0 outline-none"
@@ -197,9 +204,11 @@ export function LiveInputCard({
                     id={inputId}
                     type="text"
                     disabled={!canAct}
+                    required={field.required || undefined}
                     data-transcript-input-field={field.id}
                     placeholder={field.placeholder}
                     value={values[field.id] ?? ""}
+                    aria-required={field.required ? "true" : undefined}
                     aria-invalid={fieldError !== undefined || undefined}
                     aria-describedby={fieldError !== undefined ? errorId : undefined}
                     onChange={(event) => setFieldValue(field.id, event.target.value)}

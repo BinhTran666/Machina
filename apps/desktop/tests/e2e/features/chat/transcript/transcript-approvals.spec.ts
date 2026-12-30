@@ -85,6 +85,27 @@ test.describe("transcript approvals, multi-field input, SecuritySurface, and inv
       "features/chat/transcript/AgentTranscriptInteractive:multiFieldInputAndFocus",
     );
 
+    const scopeGroup = page.getByRole("radiogroup", { name: /Scope/ });
+    await expect(scopeGroup).toHaveAttribute("aria-required", "true");
+    await expect(page.locator('[data-transcript-input-choice="Single file"]')).toHaveAttribute(
+      "required",
+      "",
+    );
+    await expect(page.locator('[data-transcript-input-field="target"]')).toHaveAttribute(
+      "required",
+      "",
+    );
+    await expect(page.locator('[data-transcript-input-field="target"]')).toHaveAttribute(
+      "aria-required",
+      "true",
+    );
+    await expect(page.locator('[data-transcript-input-field="reason"]')).not.toHaveAttribute(
+      "required",
+    );
+    await expect(page.locator('[data-transcript-input-field="reason"]')).not.toHaveAttribute(
+      "aria-required",
+    );
+
     const submit = page.locator("[data-transcript-input-submit]");
     await submit.click();
     await expect(page.locator('[data-slot="field-error"]')).toHaveCount(2);

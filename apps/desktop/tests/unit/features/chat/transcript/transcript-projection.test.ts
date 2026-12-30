@@ -565,4 +565,109 @@ describe("transcript-projection", () => {
       },
     ]);
   });
+
+  it("retires standalone diffs when the owning tool arrives in either order without shifting plan or childWork indices", () => {
+    const turn = decodeTurnRef(SAMPLE_SCOPE, "t-diff", "s-diff");
+    const toolFirst = projectChatView(
+      makeView({
+        turns: [
+          {
+            turn,
+            prompt: "tool then diff",
+            updates: [
+              decodeUpdate(SAMPLE_SCOPE, turn, {
+                kind: "tool",
+                toolCallId: "tc-d",
+                title: "Edit",
+                status: "running",
+                output: "",
+              }),
+              decodeUpdate(SAMPLE_SCOPE, turn, {
+                kind: "diff",
+                toolCallId: "tc-d",
+                path: "note.ts",
+                patch: "-v1\n+v2",
+              }),
+              decodeUpdate(SAMPLE_SCOPE, turn, {
+                kind: "diff",
+                toolCallId: "tc-d",
+                path: "note.ts",
+                patch: "-v1\n+v3",
+              }),
+            ],
+          },
+        ],
+      }),
+    );
+    const toolFirstTurn = toolFirst.turns[0];
+    if (!toolFirstTurn) throw new Error("Expected turn");
+    expect(toolFirstTurn.items.filter((item) => item.kind === "diff")).toHaveLength(0);
+    const toolFirstCards = getToolItems(toolFirstTurn);
+    expect(toolFirstCards).toHaveLength(1);
+    expect(toolFirstCards[0]?.diffs).toHaveLength(1);
+    expect(toolFirstCards[0]?.diffs[0]?.lines.at(-1)?.text).toBe("+v3");
+
+    const diffFirst = projectChatView(
+      makeView({
+        turns: [
+          {
+            turn,
+            prompt: "diff then plan then childWork then tool then diff",
+            updates: [
+              decodeUpdate(SAMPLE_SCOPE, turn, {
+                kind: "diff",
+                toolCallId: "tc-d",
+                path: "note.ts",
+                patch: "-v1\n+v2",
+              }),
+              decodeUpdate(SAMPLE_SCOPE, turn, { kind: "plan", steps: ["Step A"] }),
+              decodeUpdate(SAMPLE_SCOPE, turn, {
+                kind: "childWork",
+                taskId: "child-a",
+                title: "Audit",
+                status: "running",
+              }),
+              decodeUpdate(SAMPLE_SCOPE, turn, {
+                kind: "tool",
+                toolCallId: "tc-d",
+                title: "Edit",
+                status: "completed",
+                output: "done",
+              }),
+              decodeUpdate(SAMPLE_SCOPE, turn, {
+                kind: "diff",
+                toolCallId: "tc-d",
+                path: "note.ts",
+                patch: "-v1\n+v3",
+              }),
+              decodeUpdate(SAMPLE_SCOPE, turn, { kind: "plan", steps: ["Step A", "Step B"] }),
+              decodeUpdate(SAMPLE_SCOPE, turn, {
+                kind: "childWork",
+                taskId: "child-a",
+                title: "Audit",
+                status: "completed",
+              }),
+            ],
+          },
+        ],
+      }),
+    );
+    const diffFirstTurn = diffFirst.turns[0];
+    if (!diffFirstTurn) throw new Error("Expected turn");
+    expect(diffFirstTurn.items.filter((item) => item.kind === "diff")).toHaveLength(0);
+    const diffFirstCards = getToolItems(diffFirstTurn);
+    expect(diffFirstCards).toHaveLength(1);
+    expect(diffFirstCards[0]?.diffs).toHaveLength(1);
+    expect(diffFirstCards[0]?.diffs[0]?.lines.at(-1)?.text).toBe("+v3");
+
+    const plans = diffFirstTurn.items.filter((item) => item.kind === "plan");
+    expect(plans).toHaveLength(1);
+    expect(plans[0]?.steps).toEqual(["Step A", "Step B"]);
+
+    const children = diffFirstTurn.items.filter((item) => item.kind === "childWork");
+    expect(children).toHaveLength(1);
+    expect(children[0]?.tasks).toEqual([
+      { taskId: "child-a", title: "Audit", status: "completed" },
+    ]);
+  });
 });

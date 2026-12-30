@@ -71,7 +71,7 @@ export function evaluateInputSubmission(
     second.kind === "text" &&
     !second.required
   ) {
-    const choice = (values.choice ?? "").trim();
+    const choice = values.choice ?? "";
     const detail = (values.detail ?? "").trim();
     if (choice.length === 0 && detail.length === 0) {
       return {
@@ -98,7 +98,8 @@ export function evaluateInputSubmission(
   const lines: string[] = [];
 
   for (const field of fields) {
-    const value = (values[field.id] ?? "").trim();
+    const rawValue = values[field.id] ?? "";
+    const value = field.kind === "choice" ? rawValue : rawValue.trim();
     if (field.required && value.length === 0) {
       errors[field.id] = `${field.label} is required.`;
       continue;

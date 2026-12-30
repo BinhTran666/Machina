@@ -105,6 +105,31 @@ describe("input-form and scoped reply invariants", () => {
       answer: "Scope: File\nTarget path: note.txt\nReason: keep minimal",
       errors: {},
     });
+
+    const paddedChoiceFields = buildDefaultInputFields([" Short ", "Long"]);
+    expect(evaluateInputSubmission(paddedChoiceFields, { choice: " Short ", detail: "" })).toEqual({
+      ok: true,
+      answer: " Short ",
+      errors: {},
+    });
+    expect(
+      evaluateInputSubmission(paddedChoiceFields, { choice: " Short ", detail: "  note  " }),
+    ).toEqual({
+      ok: true,
+      answer: " Short \nnote",
+      errors: {},
+    });
+    expect(
+      evaluateInputSubmission(fields, {
+        scope: " File ",
+        target: "  note.txt  ",
+        note: "",
+      }),
+    ).toEqual({
+      ok: true,
+      answer: "Scope:  File \nTarget path: note.txt",
+      errors: {},
+    });
   });
 
   it("creates exact scoped replies and rejects mismatched host, distro, worktree, provider, profile, attempt, turn, request, error, or capability", () => {

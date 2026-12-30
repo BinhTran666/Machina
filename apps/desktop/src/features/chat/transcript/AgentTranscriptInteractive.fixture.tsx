@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { SessionError, SessionScope, TurnUpdate } from "../../../bindings/bindings";
 import { defineFixture } from "../../../component-fixtures/define-fixture";
 import { Button } from "../../../design-system/primitives";
+import { decodeSessionScope } from "../session-codec";
 import type { ChatReply, ChatView } from "../session-contract";
 import { AgentTranscript } from "./AgentTranscript";
 import {
@@ -19,63 +20,50 @@ import {
 
 const INTERLEAVED_STEPS: readonly TurnUpdate[] = (() => {
   const t1 = fixtureTurn(RICH_SCOPE, "t1", "s1");
-  return [
-    fixtureUpdate(RICH_SCOPE, t1, {
-      kind: "tool",
-      toolCallId: "tc-1",
-      title: "Run check",
-      status: "pending",
-      output: "",
-    }),
-    fixtureUpdate(RICH_SCOPE, t1, {
-      kind: "tool",
-      toolCallId: "tc-2",
-      title: "Run check",
-      status: "pending",
-      output: "",
-    }),
-    fixtureUpdate(RICH_SCOPE, t1, {
-      kind: "tool",
-      toolCallId: "tc-1",
-      title: "Run check",
-      status: "running",
-      output: "tc1-part1\n",
-    }),
-    fixtureUpdate(RICH_SCOPE, t1, {
-      kind: "tool",
-      toolCallId: "tc-2",
-      title: "Run check",
-      status: "running",
-      output: "tc2-part1\n",
-    }),
-    fixtureUpdate(RICH_SCOPE, t1, {
-      kind: "tool",
-      toolCallId: "tc-2",
-      title: "Run check",
-      status: "completed",
-      output: "tc2-part1\ntc2-done\n",
-    }),
-    fixtureUpdate(RICH_SCOPE, t1, {
-      kind: "tool",
-      toolCallId: "tc-1",
-      title: "Run check",
-      status: "completed",
-      output: "tc1-part2\n",
-    }),
-  ];
+  const rows = [
+    ["tc-1", "pending", ""],
+    ["tc-2", "pending", ""],
+    ["tc-1", "running", "tc1-part1\n"],
+    ["tc-2", "running", "tc2-part1\n"],
+    ["tc-2", "completed", "tc2-part1\ntc2-done\n"],
+    ["tc-1", "completed", "tc1-part2\n"],
+  ] as const;
+  return rows.map(([toolCallId, status, output]) =>
+    fixtureUpdate(RICH_SCOPE, t1, { kind: "tool", toolCallId, title: "Run check", status, output }),
+  );
 })();
+
+const SESSION_B_SCOPE: SessionScope = decodeSessionScope({
+  ...RICH_SCOPE,
+  sessionId: "review",
+});
 
 function InterleavedHarness() {
   const [stepCount, setStepCount] = useState(0);
   const [chunks, setChunks] = useState(0);
   const [minimal, setMinimal] = useState(false);
+  const [useSessionB, setUseSessionB] = useState(false);
 
-  const scope = minimal ? MINIMAL_SCOPE : RICH_SCOPE;
+  const scope = minimal ? MINIMAL_SCOPE : useSessionB ? SESSION_B_SCOPE : RICH_SCOPE;
   const t1 = fixtureTurn(scope, "t1", "s1");
   const t2 = fixtureTurn(scope, "t2", "s2");
   const chunkUpdates = Array.from({ length: chunks }, (_, i) =>
     fixtureUpdate(scope, t1, { kind: "text", delta: `Stream chunk ${i + 1}.\n\n` }),
   );
+  const turn1Updates = useSessionB
+    ? [
+        fixtureUpdate(scope, t1, {
+          kind: "tool",
+          toolCallId: "tc-1",
+          title: "Run check",
+          status: "completed",
+          output: "session-b-output\n",
+        }),
+        ...Array.from({ length: Math.max(chunks, 18) }, (_, i) =>
+          fixtureUpdate(scope, t1, { kind: "text", delta: `Session B line ${i + 1}.\n\n` }),
+        ),
+      ]
+    : [...INTERLEAVED_STEPS.slice(0, stepCount), ...chunkUpdates];
   const view: ChatView = {
     scope,
     capabilities: minimal ? MINIMAL_CAPABILITIES : FULL_CAPABILITIES,
@@ -98,8 +86,10 @@ function InterleavedHarness() {
       : [
           {
             turn: t1,
-            prompt: "Run two identical-label checks out of order",
-            updates: [...INTERLEAVED_STEPS.slice(0, stepCount), ...chunkUpdates],
+            prompt: useSessionB
+              ? "Session B review turn"
+              : "Run two identical-label checks out of order",
+            updates: turn1Updates,
           },
           {
             turn: t2,
@@ -133,9 +123,21 @@ function InterleavedHarness() {
           size="xs"
           variant="secondary"
           data-fixture-append-chunk
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => setChunks((n) => n + 1)}
         >
           Append chunk
+        </Button>
+        <Button
+          size="xs"
+          variant="outline"
+          data-fixture-switch-session
+          onClick={() => {
+            setMinimal(false);
+            setUseSessionB((b) => !b);
+          }}
+        >
+          {useSessionB ? "Session A" : "Session B"}
         </Button>
         <Button
           size="xs"
@@ -153,6 +155,7 @@ function InterleavedHarness() {
             setStepCount(0);
             setChunks(0);
             setMinimal(false);
+            setUseSessionB(false);
           }}
         >
           Reset

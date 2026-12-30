@@ -61,7 +61,10 @@ export function parseDiffPatch(
     return { toolCallId, path, lines: [], additions: 0, deletions: 0 };
   }
 
-  const rawLines = patch.replaceAll("\r\n", "\n").split("\n");
+  const normalized = patch.replaceAll("\r\n", "\n");
+  const rawLines = normalized.endsWith("\n")
+    ? normalized.slice(0, -1).split("\n")
+    : normalized.split("\n");
   const lines: ParsedDiffLine[] = [];
   const occurrences = new Map<string, number>();
 
@@ -73,6 +76,7 @@ export function parseDiffPatch(
   };
 
   let inHunk = false;
+  let inBody = false;
   let oldCursor = 1;
   let newCursor = 1;
   let additions = 0;
@@ -93,6 +97,7 @@ export function parseDiffPatch(
     const hunkMatch = HUNK_HEADER_PATTERN.exec(rawLine);
     if (hunkMatch) {
       inHunk = true;
+      inBody = true;
       oldCursor = Number.parseInt(hunkMatch[1] ?? "1", 10);
       newCursor = Number.parseInt(hunkMatch[2] ?? "1", 10);
       lines.push({
@@ -105,7 +110,7 @@ export function parseDiffPatch(
       continue;
     }
 
-    if (!inHunk && isHeaderMetaLine(rawLine)) {
+    if (!inHunk && !inBody && isHeaderMetaLine(rawLine)) {
       lines.push({
         id: nextLineId("meta", null, null),
         kind: "meta",
@@ -117,6 +122,7 @@ export function parseDiffPatch(
     }
 
     if (rawLine.startsWith("+")) {
+      inBody = true;
       const lineNo = newCursor;
       newCursor += 1;
       additions += 1;
@@ -131,6 +137,7 @@ export function parseDiffPatch(
     }
 
     if (rawLine.startsWith("-")) {
+      inBody = true;
       const lineNo = oldCursor;
       oldCursor += 1;
       deletions += 1;
@@ -147,6 +154,8 @@ export function parseDiffPatch(
     if (rawLine.length === 0 && !inHunk) {
       continue;
     }
+
+    inBody = true;
 
     const prevOld = oldCursor;
     const prevNew = newCursor;

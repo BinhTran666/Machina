@@ -1,4 +1,4 @@
-import { scanLinkSyntax, validateSafeLinkUrl } from "./transcript/safe-links";
+import { buildInlineLinkIndex, scanLinkSyntax, validateSafeLinkUrl } from "./transcript/safe-links";
 
 export type InlineSegment =
   | { readonly kind: "text"; readonly id: string; readonly text: string }
@@ -62,6 +62,7 @@ const ORDERED_ITEM_PATTERN = /^\d+\.\s+(.+)$/;
  */
 export function parseInlineSegments(text: string, keyPrefix: string): readonly InlineSegment[] {
   const segments: InlineSegment[] = [];
+  const linkIndex = buildInlineLinkIndex(text);
   let cursor = 0;
   let segmentIndex = 0;
   let plainStart = 0;
@@ -111,7 +112,7 @@ export function parseInlineSegments(text: string, keyPrefix: string): readonly I
     }
 
     if (ch === "!" && text[cursor + 1] === "[") {
-      const parsed = scanLinkSyntax(text, cursor + 1);
+      const parsed = scanLinkSyntax(text, cursor + 1, linkIndex);
       if (parsed) {
         pushPlain(cursor);
         const check = validateSafeLinkUrl(parsed.destination);
@@ -131,7 +132,7 @@ export function parseInlineSegments(text: string, keyPrefix: string): readonly I
     }
 
     if (ch === "[") {
-      const parsed = scanLinkSyntax(text, cursor);
+      const parsed = scanLinkSyntax(text, cursor, linkIndex);
       if (parsed) {
         pushPlain(cursor);
         const check = validateSafeLinkUrl(parsed.destination);
