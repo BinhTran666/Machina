@@ -191,6 +191,7 @@ export function checkSource(file, source) {
 
 const ALLOWED_SHELL_PERMISSIONS = new Set([
   "allow-shell-info",
+  "allow-open-system-link",
   "allow-agent-host-discover",
   "allow-agent-host-submit",
   "allow-agent-host-next",

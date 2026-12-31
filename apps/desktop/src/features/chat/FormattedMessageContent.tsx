@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { cn } from "../../design-system/cn";
 import { Button } from "../../design-system/primitives";
 import "./chat-surfaces.css";
+import { TranscriptLink } from "./transcript/TranscriptLink";
 import type { InlineSegment, MarkdownBlock } from "./markdown-blocks";
 import { parseMarkdownBlocks } from "./markdown-blocks";
 
@@ -31,6 +32,27 @@ function renderInlineSegments(segments: readonly InlineSegment[]) {
         <strong key={segment.id} className="font-semibold text-fg">
           {segment.text}
         </strong>
+      );
+    }
+    if (segment.kind === "link") {
+      return (
+        <TranscriptLink
+          key={JSON.stringify([segment.id, segment.href])}
+          href={segment.href}
+          label={segment.label}
+        />
+      );
+    }
+    if (segment.kind === "blocked_link") {
+      return (
+        <span
+          key={segment.id}
+          data-transcript-blocked-link={segment.rawScheme}
+          className="inline-flex max-w-full flex-wrap items-baseline gap-1 rounded-xs border border-line-subtle bg-elevated px-1 py-0.5 text-xs text-fg-muted"
+        >
+          <span className="break-words text-fg">{segment.label}</span>
+          <span className="font-mono text-warning">(blocked link)</span>
+        </span>
       );
     }
     return <Fragment key={segment.id}>{segment.text}</Fragment>;

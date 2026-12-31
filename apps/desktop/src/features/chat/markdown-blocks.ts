@@ -1,7 +1,23 @@
+import { buildInlineLinkIndex, scanLinkSyntax, validateSafeLinkUrl } from "./transcript/safe-links";
+
 export type InlineSegment =
   | { readonly kind: "text"; readonly id: string; readonly text: string }
   | { readonly kind: "code"; readonly id: string; readonly text: string }
-  | { readonly kind: "strong"; readonly id: string; readonly text: string };
+  | { readonly kind: "strong"; readonly id: string; readonly text: string }
+  | {
+      readonly kind: "link";
+      readonly id: string;
+      readonly text: string;
+      readonly label: string;
+      readonly href: string;
+    }
+  | {
+      readonly kind: "blocked_link";
+      readonly id: string;
+      readonly text: string;
+      readonly label: string;
+      readonly rawScheme: string;
+    };
 
 export type ListItemBlock = {
   readonly id: string;
@@ -41,11 +57,12 @@ const UNORDERED_ITEM_PATTERN = /^[-*]\s+(.+)$/;
 const ORDERED_ITEM_PATTERN = /^\d+\.\s+(.+)$/;
 
 /**
- * Tokenizes inline `code` and **bold** spans.
+ * Tokenizes inline `code`, **bold**, safe links, and blocked links/images.
  * Raw HTML is never parsed and is always emitted as plain text segments.
  */
 export function parseInlineSegments(text: string, keyPrefix: string): readonly InlineSegment[] {
   const segments: InlineSegment[] = [];
+  const linkIndex = buildInlineLinkIndex(text);
   let cursor = 0;
   let segmentIndex = 0;
   let plainStart = 0;
@@ -89,6 +106,57 @@ export function parseInlineSegments(text: string, keyPrefix: string): readonly I
         });
         segmentIndex += 1;
         cursor = closeIndex + 2;
+        plainStart = cursor;
+        continue;
+      }
+    }
+
+    if (ch === "!" && text[cursor + 1] === "[") {
+      const parsed = scanLinkSyntax(text, cursor + 1, linkIndex);
+      if (parsed) {
+        pushPlain(cursor);
+        const check = validateSafeLinkUrl(parsed.destination);
+        const imgLabel = parsed.label.length > 0 ? parsed.label : "image";
+        segments.push({
+          kind: "blocked_link",
+          id: `${keyPrefix}:img${segmentIndex}`,
+          text: imgLabel,
+          label: imgLabel,
+          rawScheme: check.ok ? "image" : check.rawScheme,
+        });
+        segmentIndex += 1;
+        cursor = parsed.nextCursor;
+        plainStart = cursor;
+        continue;
+      }
+    }
+
+    if (ch === "[") {
+      const parsed = scanLinkSyntax(text, cursor, linkIndex);
+      if (parsed) {
+        pushPlain(cursor);
+        const check = validateSafeLinkUrl(parsed.destination);
+        if (check.ok) {
+          const linkLabel = parsed.label.length > 0 ? parsed.label : check.href;
+          segments.push({
+            kind: "link",
+            id: `${keyPrefix}:a${segmentIndex}`,
+            text: linkLabel,
+            label: linkLabel,
+            href: check.href,
+          });
+        } else {
+          const blockedLabel = parsed.label.length > 0 ? parsed.label : "link";
+          segments.push({
+            kind: "blocked_link",
+            id: `${keyPrefix}:b${segmentIndex}`,
+            text: blockedLabel,
+            label: blockedLabel,
+            rawScheme: check.rawScheme,
+          });
+        }
+        segmentIndex += 1;
+        cursor = parsed.nextCursor;
         plainStart = cursor;
         continue;
       }

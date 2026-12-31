@@ -64,6 +64,7 @@ test("window-wide and remote capabilities must fail", () => {
     webviews: ["shell"],
     permissions: [
       "allow-shell-info",
+      "allow-open-system-link",
       "allow-agent-host-discover",
       "allow-agent-host-submit",
       "allow-agent-host-next",
@@ -79,6 +80,7 @@ test("window-wide and remote capabilities must fail", () => {
     { remote: { urls: ["http://localhost:*"] } },
     { local: false },
     { permissions: ["core:default"] },
+    { permissions: [...shell.permissions, "opener:default"] },
     { permissions: ["allow-shell-info", "allow-unreviewed"] },
     { permissions: ["allow-shell-info", "allow-shell-info"] },
     { permissions: ["allow-agent-host-submit"] },

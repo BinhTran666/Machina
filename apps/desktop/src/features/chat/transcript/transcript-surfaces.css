@@ -1,0 +1,25 @@
+/* Scoped semantic surface classes for controlled transcript components.
+   Contains zero raw hex palettes so dark, light, and high-contrast stay aligned. */
+
+.transcript-canvas-surface {
+  background-color: var(--chat-canvas, var(--canvas));
+}
+
+.transcript-user-bubble {
+  background-color: var(--chat-composer, var(--editor-surface, var(--surface)));
+  border: 1px solid var(--line-input, var(--line-subtle));
+  border-radius: 16px;
+}
+
+.transcript-prose-body {
+  color: color-mix(in srgb, var(--fg) 78%, var(--fg-muted));
+}
+
+[data-contrast="high"] .transcript-prose-body,
+[data-theme="high-contrast"] .transcript-prose-body {
+  color: var(--fg);
+}
+
+.transcript-code-fade {
+  background: linear-gradient(to left, var(--canvas), transparent);
+}

@@ -338,9 +338,22 @@ fn assert_denied_calls(
     next_body: &Value,
     cancel_body: &Value,
 ) -> Result<()> {
+    // Reach the registered link handler without launching an external application.
+    let blocked = tauri::test::get_ipc_response(
+        shell,
+        invoke_req(
+            "open_system_link",
+            local_url.clone(),
+            tauri::test::INVOKE_KEY,
+            json!({"href":"file:///blocked"}),
+        ),
+    );
+    assert_eq!(blocked.err(), Some(json!("Unsupported link")));
+
     let remote_url: tauri::Url = "https://untrusted.example/".parse()?;
     for (cmd, body) in [
         ("shell_info", json!({})),
+        ("open_system_link", json!({"href":"https://example.org/"})),
         ("agent_host_discover", query_body.clone()),
         ("agent_host_submit", submit_body.clone()),
         ("agent_host_next", next_body.clone()),

@@ -88,3 +88,26 @@ export const rawHtmlAsLiteralText = defineFixture({
     </div>
   ),
 });
+
+const LINKS_AND_HOSTILE_MARKUP_TEXT = [
+  "## Link policy and untrusted content",
+  "",
+  "Safe external link: [Machina docs](https://example.com/docs/transcript).",
+  "",
+  "Blocked links: [Run script](javascript:alert(1)), [Data URI](data:text/html,<script>alert(1)</script>), and [Local file](file:///etc/passwd).",
+  "",
+  "Blocked image: ![Remote tracker](https://evil.example/pixel.png).",
+  "",
+  'Literal raw markup: <script>alert(1)</script> <img src=x onerror="alert(2)"> <iframe srcdoc="<p>x</p>"></iframe>',
+  "",
+  "- Subsequent clean bullet stays visible after hostile input.",
+].join("\n");
+
+export const linksAndHostileMarkup = defineFixture({
+  width: 560,
+  render: () => (
+    <div className="chat-canvas-surface min-w-0 rounded-md border border-line-subtle p-4">
+      <FormattedMessageContent text={LINKS_AND_HOSTILE_MARKUP_TEXT} keyPrefix="fx-links" />
+    </div>
+  ),
+});
