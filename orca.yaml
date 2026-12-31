@@ -1,0 +1,4 @@
+scripts:
+  setup: |
+    just setup
+setupAgentStartupPolicy: wait-for-setup
