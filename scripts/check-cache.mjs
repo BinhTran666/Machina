@@ -79,36 +79,22 @@ const DESKTOP_INPUT_FILES = [
 ];
 
 function extraInputsForStage(stage, root) {
-  if (stage === "policy") {
-    return [
-      ...collectFilesRecursively(path.join(root, "apps/desktop/src"), root),
-      ...collectFilesRecursively(path.join(root, "apps/desktop/tests"), root),
-    ];
-  }
-  if (stage === "web") {
-    return [
-      ...collectFilesRecursively(path.join(root, "apps/desktop/src"), root),
-      ...collectFilesRecursively(path.join(root, "apps/desktop/tests"), root),
-      ...DESKTOP_INPUT_FILES,
-    ];
-  }
+  // Scoped Rust runs the same desktop import checks as policy, including ignored files.
+  const inputs = [
+    ...collectFilesRecursively(path.join(root, "apps/desktop/src"), root),
+    ...collectFilesRecursively(path.join(root, "apps/desktop/tests"), root),
+  ];
+  if (stage === "web" || stage === "desktop-tests") inputs.push(...DESKTOP_INPUT_FILES);
   if (stage === "desktop-tests") {
-    return [
-      ...collectFilesRecursively(path.join(root, "apps/desktop/src"), root),
-      ...collectFilesRecursively(path.join(root, "apps/desktop/tests"), root),
-      ...collectFilesRecursively(path.join(root, "scripts/fixtures"), root),
-      ...DESKTOP_INPUT_FILES,
-    ];
+    inputs.push(...collectFilesRecursively(path.join(root, "scripts/fixtures"), root));
   }
-  return [];
+  return inputs;
 }
 
 export function computeWorkspaceHash(stage, root = process.cwd(), env = process.env) {
   const hash = createHash("sha256");
   hash.update(`stage:${stage}\0`);
-  if (stage === "policy" || stage === "web" || stage === "desktop-tests") {
-    hash.update(`node:${process.version}\0`);
-  }
+  hash.update(`node:${process.version}\0`);
   if (stage === "desktop-tests") {
     hash.update(`env:MACHINA_FIXTURES_BROWSER:${env.MACHINA_FIXTURES_BROWSER ?? ""}\0`);
     hash.update(`env:PLAYWRIGHT_BROWSERS_PATH:${env.PLAYWRIGHT_BROWSERS_PATH ?? ""}\0`);
@@ -137,7 +123,6 @@ export function computeWorkspaceHash(stage, root = process.cwd(), env = process.
   })
     .split("\0")
     .filter(Boolean);
-  // Policy, web and desktop-tests read desktop sources/configs directly, so include ignored files too.
   const extra = extraInputsForStage(stage, root);
   for (const file of [...new Set([...changed, ...untracked, ...extra])].sort()) {
     hash.update(`file:${file}\0`);

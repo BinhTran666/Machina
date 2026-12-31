@@ -64,6 +64,21 @@ test("computeWorkspaceHash includes ignored files under apps/desktop/src for pol
   assert.notEqual(afterCreate, afterEdit);
 });
 
+test("a cached Rust check misses when an ignored desktop source starts importing a fixture", (t) => {
+  const dir = initTempRepo(t);
+  const ignored = join(dir, "apps/desktop/src/ignored.ts");
+  const cachePath = join(dir, ".git", "check-cache.json");
+  writeFileSync(join(dir, "main.rs"), "fn main() {}\n");
+  writeFileSync(ignored, "export const x = 1;\n");
+  const before = computeWorkspaceHash("rust", dir);
+  recordStagePass({}, "rust", before, computeWorkspaceHash("rust", dir), cachePath);
+  const cache = readCache(cachePath);
+  assert.equal(isStageCached(cache, "rust", computeWorkspaceHash("rust", dir)), true);
+
+  writeFileSync(ignored, 'import "./component.fixture";\n');
+  assert.equal(isStageCached(cache, "rust", computeWorkspaceHash("rust", dir)), false);
+});
+
 test("computeWorkspaceHash distinguishes dangling symlink from deleted file", (t) => {
   const dir = initTempRepo(t);
   const target = join(dir, "apps/desktop/src/a.ts");
@@ -82,7 +97,7 @@ test("computeWorkspaceHash distinguishes dangling symlink from deleted file", (t
   assert.notEqual(deletedHash, symlinkHash);
 });
 
-test("computeWorkspaceHash invalidates policy, web and desktop-tests for ignored test files and configs", (t) => {
+test("computeWorkspaceHash invalidates stages for ignored desktop tests and relevant configs", (t) => {
   const dir = initTempRepo(t);
   mkdirSync(join(dir, "apps/desktop/tests/unit"), { recursive: true });
   mkdirSync(join(dir, "apps/desktop/tests/e2e"), { recursive: true });
@@ -100,41 +115,30 @@ test("computeWorkspaceHash invalidates policy, web and desktop-tests for ignored
   execFileSync("git", ["add", ".gitignore"], { cwd: dir });
   execFileSync("git", ["commit", "-q", "-m", "ignore desktop test inputs"], { cwd: dir });
 
+  const tests = [
+    "apps/desktop/tests/unit/ignored.test.ts",
+    "apps/desktop/tests/e2e/ignored.spec.ts",
+  ];
+  const webInputs = [
+    ...tests,
+    "apps/desktop/vitest.config.ts",
+    "apps/desktop/playwright.config.ts",
+    "apps/desktop/tsconfig.test.json",
+  ];
   for (const [stage, files] of [
-    [
-      "policy",
-      ["apps/desktop/tests/unit/ignored.test.ts", "apps/desktop/tests/e2e/ignored.spec.ts"],
-    ],
-    [
-      "web",
-      [
-        "apps/desktop/tests/unit/ignored.test.ts",
-        "apps/desktop/tests/e2e/ignored.spec.ts",
-        "apps/desktop/vitest.config.ts",
-        "apps/desktop/playwright.config.ts",
-        "apps/desktop/tsconfig.test.json",
-      ],
-    ],
-    [
-      "desktop-tests",
-      [
-        "apps/desktop/tests/unit/ignored.test.ts",
-        "apps/desktop/tests/e2e/ignored.spec.ts",
-        "apps/desktop/vitest.config.ts",
-        "apps/desktop/playwright.config.ts",
-        "apps/desktop/tsconfig.test.json",
-      ],
-    ],
+    ["policy", tests],
+    ["rust", tests],
+    ["web", webInputs],
+    ["desktop-tests", webInputs],
   ]) {
-    let prev = computeWorkspaceHash(stage, dir);
+    const empty = computeWorkspaceHash(stage, dir);
     for (const rel of files) {
       writeFileSync(join(dir, rel), `// ${stage}\n`);
       const created = computeWorkspaceHash(stage, dir);
-      assert.notEqual(prev, created, `${stage} cache must miss when ${rel} is created`);
+      assert.notEqual(empty, created, `${stage} cache must miss when ${rel} is created`);
       writeFileSync(join(dir, rel), `// ${stage} updated\n`);
       const updated = computeWorkspaceHash(stage, dir);
       assert.notEqual(created, updated, `${stage} cache must miss when ${rel} is modified`);
-      prev = updated;
       unlinkSync(join(dir, rel));
     }
   }
