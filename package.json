@@ -4,14 +4,15 @@
   "license": "MIT",
   "packageManager": "pnpm@10.34.3",
   "scripts": {
-    "review:quality": "node scripts/ci/review.mjs && knip --include files,exports,types,dependencies --no-exit-code",
-    "check": "node scripts/tasks.mjs check",
-    "verify": "node scripts/tasks.mjs verify",
+    "review:quality": "node --import tsx scripts/ci/review.mts && knip --include files,exports,types,dependencies --no-exit-code",
+    "check": "node --import tsx scripts/tasks.mts check",
+    "verify": "node --import tsx scripts/tasks.mts verify",
     "dev": "corepack pnpm --filter @machina/desktop tauri dev",
     "test:desktop": "corepack pnpm --filter @machina/desktop test"
   },
   "devDependencies": {
     "@shadcn/lint": "0.2.5",
+    "@types/node": "26.6.12",
     "knip": "6.59.0",
     "oxc-parser": "0.164.0",
     "oxfmt": "0.84.0",
@@ -20,6 +21,7 @@
     "oxlint-tsgolint": "7.1.2000",
     "playwright-core": "1.66.1",
     "smol-toml": "1.9.1",
+    "tsx": "4.23.18",
     "typescript": "7.1.2",
     "yaml": "2.9.1"
   }

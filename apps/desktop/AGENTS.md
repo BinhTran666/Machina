@@ -2,7 +2,7 @@
 
 Keep visual tokens in `src/design-system/tokens.css`, shared primitives in `src/design-system/primitives/`, and feature behavior under its owning directory in `src/features/`. Access sibling features only through their public `index.ts`. Keep `src/picker/` isolated from Tauri, trusted modules, and fixtures. Generated bindings in `src/bindings/bindings.ts` have a single Rust owner.
 
-Follow [docs/styleguide.md](../../docs/styleguide.md) for tokens, elevation, `SecuritySurface` (required for trust, approval, and destructive prompts), button roles, copy discipline, and platform shortcuts. Design-system and React hook rules are enforced by `oxlint` (`oxlint.design-system.json`) and [boundaries.mjs](../../scripts/boundaries.mjs) (no raw colors, no production `*.fixture` imports, no `utils`/`helpers`/`misc` names, `.ts` ≤ 300 lines, `.tsx` ≤ 400 lines).
+Follow [docs/styleguide.md](../../docs/styleguide.md) for tokens, elevation, `SecuritySurface` (required for trust, approval, and destructive prompts), button roles, copy discipline, and platform shortcuts. Design-system and React hook rules are enforced by `oxlint` (`oxlint.design-system.json`) and [boundaries.mts](../../scripts/boundaries.mts) (no raw colors, no production `*.fixture` imports, no `utils`/`helpers`/`misc` names, `.ts` ≤ 300 lines, `.tsx` ≤ 400 lines).
 
 ## Component fixture & visual review loop
 
@@ -19,7 +19,7 @@ After a native build, `just smoke-windows` checks the Windows shell diagnostic, 
 
 ## Desktop tests
 
-Write all desktop tests in strict TypeScript under `apps/desktop/tests/` (mirroring `src/` structure)—keep `src/` free of test runners and helpers (sibling `*.fixture.tsx` visual fixtures stay co-located in `src/`), never add `*.test.mjs` files, and never spin up `vite.createServer` or `ssrLoadModule` inside unit tests:
+Write all desktop tests in strict TypeScript under `apps/desktop/tests/` (mirroring `src/` structure)—keep `src/` free of test runners and helpers (sibling `*.fixture.tsx` visual fixtures stay co-located in `src/`), never add `*.test.mts` files, and never spin up `vite.createServer` or `ssrLoadModule` inside unit tests:
 
 - **Unit tests (Vitest):** `tests/unit/**/*.test.{ts,tsx}` using static typed imports (`import { describe, expect, it } from "vitest"`). Do not mix browser specs into Vitest or add a DOM simulation dependency unless a real test needs one.
 - **Browser interaction tests (Playwright Test, headless):** `tests/e2e/**/*.spec.{ts,tsx}` importing `{ expect, test }` from `tests/support/fixture-page.ts` against `*.fixture.tsx` fixtures. Verify real visible behavior, focus, scrolling, and clipping rather than CSS class strings.

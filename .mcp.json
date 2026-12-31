@@ -3,7 +3,7 @@
     "machina-component-fixtures": {
       "type": "stdio",
       "command": "node",
-      "args": ["scripts/fixtures/fixtures-mcp-server.mjs"]
+      "args": ["--import", "tsx", "scripts/fixtures/fixtures-mcp-server.mts"]
     }
   }
 }

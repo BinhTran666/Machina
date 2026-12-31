@@ -1,4 +1,4 @@
-# Semgrep rule test fixtures (verified via scripts/ci/verify-semgrep-rules.mjs)
+# Semgrep rule test fixtures (verified via scripts/ci/verify-semgrep-rules.mts)
 .semgrep/tests/
 
 # Build outputs, dependencies, and local artifacts

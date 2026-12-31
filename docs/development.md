@@ -30,7 +30,7 @@
 | `just pr-reviews 42` | List all unresolved conversation IDs and show sanitized current CodeRabbit findings for an allowlisted PR |
 | `just tracker-sync` | Dry-run `.github/tracker-config.json` label and milestone sync (pass `--apply` to write) |
 
-Use Node 24 with Corepack or a compatible local Node 20.19+ installation. Use an up-to-date Corepack. On Windows install the MSVC toolchain and WebView2. Install cargo-deny separately with `cargo install cargo-deny --version 0.22.3 --locked` to run the audit locally.
+Use Node 24 with Corepack or a compatible local Node 20.19+ installation. `just` and package scripts select native TypeScript on Node 24 or load `tsx` on Node 20.19+; CI runs native Node 24 without a loader. Use an up-to-date Corepack. On Windows install the MSVC toolchain and WebView2. Install cargo-deny separately with `cargo install cargo-deny --version 0.22.3 --locked` to run the audit locally.
 
 ## Choosing checks
 
@@ -47,7 +47,7 @@ Use the smallest test that demonstrates the requested behavior while iterating. 
 | IPC protocol, generated bindings and compatibility fixtures | Binding drift, Rust and desktop checks |
 | Unknown or shared inputs such as the root package lock | All `just check` stages |
 
-The static quality guard runs for every nonempty diff. Infrastructure tests that invoke Cargo or Clippy belong in `scripts/` with a `*.native.test.mjs` suffix. Node-only runs exclude these probes. Use `node scripts/ci/infra-tests.mjs` to include those probes. Use `just check` for all suites and `just agent verify` to add the Clippy rejection fixture and native builds.
+The static quality guard runs for every nonempty diff. Infrastructure tests that invoke Cargo or Clippy belong in `scripts/` with a `*.native.test.mts` suffix. Node-only runs exclude these probes. Use `node --import tsx scripts/ci/infra-tests.mts` to include those probes. Use `just check` for all suites and `just agent verify` to add the Clippy rejection fixture and native builds.
 
 Workers report focused results and any gaps. The integration owner runs the combined behavior tests once on the final SHA. Use full verification for cross-cutting behavior, such as a wire change spanning the daemon and desktop, before submitting or updating a PR, or when explicitly requested. Follow any additional acceptance checks in the brief.
 
