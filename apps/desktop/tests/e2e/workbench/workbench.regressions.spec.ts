@@ -30,8 +30,8 @@ test.describe("PR #7 CodeRabbit regression suite", () => {
       expect(ids.panelId.length, "Expected non-empty tabpanel id").toBeGreaterThan(0);
       expect(ids.tabControls).toBe(ids.panelId);
       expect(ids.panelLabelledBy).toBe(ids.tabId);
-      expect(await tab.count()).toBe(1);
-      expect(await panel.count()).toBe(1);
+      await expect(tab).toHaveCount(1);
+      await expect(panel).toHaveCount(1);
     };
 
     await checkPair("Source control");
@@ -47,7 +47,7 @@ test.describe("PR #7 CodeRabbit regression suite", () => {
       "features/worktrees/WorktreeNavigator:DesktopDefault",
     );
     await page.getByRole("button", { name: "2 agents" }).click();
-    expect(await page.locator('[data-slot="session-row"][data-worktree-id="oak"]').count()).toBe(0);
+    await expect(page.locator('[data-slot="session-row"][data-worktree-id="oak"]')).toHaveCount(0);
 
     const tabbableRows = await page.evaluate(() =>
       Array.from(document.querySelectorAll('[data-slot="session-row"]'))
@@ -80,14 +80,14 @@ test.describe("PR #7 CodeRabbit regression suite", () => {
     const filter = page.getByLabel("Filter worktrees and sessions");
     await filter.fill("oak");
     const expander = page.getByRole("button", { name: "2 agents" });
-    expect(await expander.isDisabled()).toBe(true);
+    await expect(expander).toBeDisabled();
     await expander.click({ force: true });
-    expect(await page.locator('[data-slot="session-row"][data-worktree-id="oak"]').count()).toBe(2);
+    await expect(page.locator('[data-slot="session-row"][data-worktree-id="oak"]')).toHaveCount(2);
 
     await filter.fill("");
-    expect(await expander.isDisabled()).toBe(false);
-    expect(await expander.getAttribute("aria-expanded")).toBe("true");
-    expect(await page.locator('[data-slot="session-row"][data-worktree-id="oak"]').count()).toBe(2);
+    await expect(expander).not.toBeDisabled();
+    await expect(expander).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator('[data-slot="session-row"][data-worktree-id="oak"]')).toHaveCount(2);
     assertNoErrors();
   });
 
@@ -112,9 +112,10 @@ test.describe("PR #7 CodeRabbit regression suite", () => {
     await page.clock.runFor(250);
     await page.getByRole("button", { name: "Restore catalog" }).click();
     await page.locator('[data-slot="demo-session-stand-in"]').waitFor();
-    expect(
-      await page.locator('[data-slot="workspace-inspector"]').getAttribute("data-inspector-kind"),
-    ).toBe("ready");
+    await expect(page.locator('[data-slot="workspace-inspector"]')).toHaveAttribute(
+      "data-inspector-kind",
+      "ready",
+    );
     assertNoErrors();
   });
 
@@ -139,11 +140,12 @@ test.describe("PR #7 CodeRabbit regression suite", () => {
     await page.locator('[data-slot="workbench-host-unavailable"]').waitFor();
 
     await page.clock.runFor(350);
-    expect(await page.locator('[data-slot="workbench-host-unavailable"]').count()).toBe(1);
-    expect(await page.locator('[data-slot="demo-session-stand-in"]').count()).toBe(0);
-    expect(
-      await page.locator('[data-slot="workspace-inspector"]').getAttribute("data-inspector-kind"),
-    ).toBe("host-unavailable");
+    await expect(page.locator('[data-slot="workbench-host-unavailable"]')).toHaveCount(1);
+    await expect(page.locator('[data-slot="demo-session-stand-in"]')).toHaveCount(0);
+    await expect(page.locator('[data-slot="workspace-inspector"]')).toHaveAttribute(
+      "data-inspector-kind",
+      "host-unavailable",
+    );
     assertNoErrors();
   });
 
@@ -160,7 +162,7 @@ test.describe("PR #7 CodeRabbit regression suite", () => {
       const dlg = document.querySelector('[data-slot="workbench-inspector-overlay"]');
       return Boolean(dlg && dlg.contains(document.activeElement));
     });
-    expect(await overlay.count()).toBe(1);
+    await expect(overlay).toHaveCount(1);
     expect(insideOverlay, "Control+f should not pull focus behind open inspector").toBe(true);
 
     await page.keyboard.press("/");
@@ -182,7 +184,7 @@ test.describe("PR #7 CodeRabbit regression suite", () => {
 
     const filter = overlay.getByLabel("Filter worktrees and sessions");
     await filter.fill("pine");
-    expect(await overlay.locator('[data-slot="session-row"]').count()).toBe(2);
+    await expect(overlay.locator('[data-slot="session-row"]')).toHaveCount(2);
 
     await page.keyboard.press("ArrowDown");
     const onPineMain = await page.evaluate(() => {

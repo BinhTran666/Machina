@@ -25,7 +25,7 @@ const commands = {
   ],
   policy: [
     "node scripts/skills.mjs --check",
-    "node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/github-trust.test.mjs scripts/navigation.test.mjs scripts/rust-scope.test.mjs scripts/spec-check.test.mjs scripts/untrusted-github.test.mjs scripts/fixtures/fixtures.test.mjs scripts/ci/audit-policy.test.mjs scripts/ci/evaluate-required-gate.test.mjs scripts/ci/install-pinned-tool.test.mjs scripts/ci/quality-guard.test.mjs scripts/ci/resolve-ci-paths.test.mjs scripts/ci/run-verify-ci.test.mjs scripts/ci/secret-scan.test.mjs scripts/ci/verify-semgrep-rules.test.mjs scripts/ci/workflow-policy.test.mjs",
+    "node scripts/ci/infra-tests.mjs",
     "node scripts/ci/workflow-policy.mjs",
     "node scripts/ci/quality-guard.mjs",
     "node scripts/check-workspace-invariants.mjs",
@@ -36,6 +36,7 @@ const commands = {
     "corepack pnpm exec oxfmt --check apps/desktop/src apps/desktop/tests apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts apps/desktop/vitest.config.ts apps/desktop/playwright.config.ts scripts tests",
     "corepack pnpm exec oxlint --deny-warnings -c .oxlintrc.json apps/desktop/src apps/desktop/tests apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts apps/desktop/vitest.config.ts apps/desktop/playwright.config.ts scripts tests",
     "corepack pnpm exec oxlint --deny-warnings -c oxlint.design-system.json apps/desktop/src",
+    "corepack pnpm exec oxlint --type-aware -c oxlint.promises.json apps/desktop/src apps/desktop/tests",
     "corepack pnpm exec tsc -p apps/desktop --noEmit",
     "corepack pnpm --filter @machina/desktop run test:types",
   ],

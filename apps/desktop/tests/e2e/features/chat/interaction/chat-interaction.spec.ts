@@ -18,7 +18,7 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
 
     // Switch to WSL Ubuntu, type distinct draft and place caret at offset 3.
     await page.locator('[data-live-session-tab="wsl"]').click();
-    expect(await input.inputValue()).toBe("");
+    await expect(input).toHaveValue("");
     await input.fill("Ubuntu draft value");
     await input.evaluate((el) => {
       if (el instanceof HTMLTextAreaElement) el.setSelectionRange(3, 3);
@@ -27,7 +27,7 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
 
     // Switch back to Windows and confirm draft & selection restored.
     await page.locator('[data-live-session-tab="windows"]').click();
-    expect(await input.inputValue()).toBe("Windows draft value");
+    await expect(input).toHaveValue("Windows draft value");
     const winSel = await input.evaluate((el) =>
       el instanceof HTMLTextAreaElement
         ? { start: el.selectionStart, end: el.selectionEnd }
@@ -40,8 +40,8 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
     await page.locator("[data-script-perm]").click();
     await page.locator("[data-live-pending-request]").waitFor();
     await page.locator('[data-live-session-tab="wsl"]').click();
-    expect(await page.locator("[data-live-pending-request]").count()).toBe(0);
-    expect(await input.inputValue()).toBe("Ubuntu draft value");
+    await expect(page.locator("[data-live-pending-request]")).toHaveCount(0);
+    await expect(input).toHaveValue("Ubuntu draft value");
     const wslSel = await input.evaluate((el) =>
       el instanceof HTMLTextAreaElement
         ? { start: el.selectionStart, end: el.selectionEnd }
@@ -56,7 +56,8 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
     await page.locator('[data-live-turn-status="completed"]').waitFor();
     await page.locator("[data-script-late]").click();
     await page.locator('[data-chat-rejected-events="1"]').waitFor();
-    expect(await page.locator("[data-live-turn-text]").first().innerText()).not.toContain("LATE");
+    const visibleTurnText = await page.locator("[data-live-turn-text]").first().innerText();
+    expect(visibleTurnText).not.toContain("LATE");
     assertNoErrors();
   });
 
@@ -70,7 +71,7 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
     await page.locator("[data-script-tool]").click();
     await page.locator("[data-script-tool]").click();
     await page.locator('[data-live-tool-id="tool-1"]').waitFor();
-    expect(await page.locator('[data-live-tool-id="tool-1"]').count()).toBe(1);
+    await expect(page.locator('[data-live-tool-id="tool-1"]')).toHaveCount(1);
 
     await page.locator("[data-script-gap]").click();
     await page.locator('[data-chat-live-notice="stale"]').waitFor();
@@ -83,9 +84,9 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
     await page.locator("[data-chat-send]").click();
     await page.locator("[data-script-uncertain]").click();
     await page.locator('[data-chat-notice="uncertain_delivery"]').waitFor();
-    expect(await input.inputValue()).toBe("");
+    await expect(input).toHaveValue("");
     await page.locator("[data-chat-restore-draft]").click();
-    expect(await input.inputValue()).toBe("Uncertain message");
+    await expect(input).toHaveValue("Uncertain message");
 
     await input.fill("Cancel me");
     await page.locator("[data-chat-send]").click();
@@ -183,7 +184,7 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
     await input.fill("Survives reconnect");
     await page.locator("[data-script-disconnect]").click();
     await page.locator("[data-script-reconnect]").click();
-    expect(await input.inputValue()).toBe("Survives reconnect");
+    await expect(input).toHaveValue("Survives reconnect");
 
     // Cold remount creates fresh provider without auto-sending pending/submit actions.
     await page.locator("[data-script-remount]").click();
@@ -248,8 +249,8 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
       );
       el.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
     });
-    expect(await input.inputValue()).toBe("日本語");
-    expect(await page.locator("[data-live-turn]").count()).toBe(0);
+    await expect(input).toHaveValue("日本語");
+    await expect(page.locator("[data-live-turn]")).toHaveCount(0);
 
     // Shift+Enter inserts newline, Enter submits, Stop returns focus.
     await input.click();
@@ -257,7 +258,7 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
     await page.keyboard.press("Enter");
     await page.keyboard.up("Shift");
     await page.keyboard.type("line 2");
-    expect(await input.inputValue()).toContain("\nline 2");
+    await expect.poll(() => input.inputValue()).toContain("\nline 2");
     await page.keyboard.press("Enter");
     await page.locator("[data-chat-stop]").waitFor();
     await input.fill("Steer via shortcut");
@@ -267,13 +268,13 @@ test.describe("live chat interaction flows cover AC1-AC5", () => {
 
     // Switch to unsupported fifth provider: basic conversation works, optional controls hidden.
     await page.locator('[data-live-session-tab="fifth"]').click();
-    expect(await page.locator("[data-chat-live-model-select]").count()).toBe(0);
-    expect(await page.locator("[data-chat-attachments-toggle]").count()).toBe(0);
+    await expect(page.locator("[data-chat-live-model-select]")).toHaveCount(0);
+    await expect(page.locator("[data-chat-attachments-toggle]")).toHaveCount(0);
     await input.fill("Hello");
     await page.keyboard.press("Enter");
     await page.locator("[data-script-reply]").click();
     await page.locator("[data-live-turn-text]").waitFor();
-    expect(await page.locator("[data-live-turn-text]").innerText()).toBe("Hello back");
+    await expect.poll(() => page.locator("[data-live-turn-text]").innerText()).toBe("Hello back");
     assertNoErrors();
   });
 

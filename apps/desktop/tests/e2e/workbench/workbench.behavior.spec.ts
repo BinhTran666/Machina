@@ -78,14 +78,16 @@ test.describe("workbench interactive browser suite", () => {
     // Zero matches
     await filter.fill("zzz-no-such-branch");
     await page.getByText("No matching worktrees or sessions").waitFor();
-    expect(await page.locator('[data-slot="session-row"]').count()).toBe(0);
+    await expect(page.locator('[data-slot="session-row"]')).toHaveCount(0);
     const whileEmpty = await readActiveSnapshot(page);
     expect(whileEmpty.standinComposite).toBe("oak/review");
 
     // Clear filter
     await page.getByRole("button", { name: "Clear filter" }).first().click();
-    expect(await filter.inputValue()).toBe("");
-    expect(await page.locator('[data-slot="session-row"]').count()).toBeGreaterThanOrEqual(5);
+    await expect(filter).toHaveValue("");
+    await expect
+      .poll(() => page.locator('[data-slot="session-row"]').count())
+      .toBeGreaterThanOrEqual(5);
 
     // Navigate to pine/main using keyboard only from the filter input
     await filter.focus();
@@ -114,8 +116,8 @@ test.describe("workbench interactive browser suite", () => {
     // Collapse both side panes, verify center stays usable, then restore
     await page.getByRole("button", { name: "Toggle navigator" }).click();
     await page.getByRole("button", { name: "Toggle inspector" }).click();
-    expect(await page.locator('[data-slot="workbench-navigator-pane"]').count()).toBe(0);
-    expect(await page.locator('[data-slot="workbench-inspector-pane"]').count()).toBe(0);
+    await expect(page.locator('[data-slot="workbench-navigator-pane"]')).toHaveCount(0);
+    await expect(page.locator('[data-slot="workbench-inspector-pane"]')).toHaveCount(0);
     const collapsedCenter = await page.locator('[data-slot="workbench-center-pane"]').boundingBox();
     if (!collapsedCenter) {
       throw new Error("Expected collapsed center pane bounding box");
@@ -124,8 +126,8 @@ test.describe("workbench interactive browser suite", () => {
 
     await page.getByRole("button", { name: "Toggle navigator" }).click();
     await page.getByRole("button", { name: "Toggle inspector" }).click();
-    expect(await page.locator('[data-slot="workbench-navigator-pane"]').count()).toBe(1);
-    expect(await page.locator('[data-slot="workbench-inspector-pane"]').count()).toBe(1);
+    await expect(page.locator('[data-slot="workbench-navigator-pane"]')).toHaveCount(1);
+    await expect(page.locator('[data-slot="workbench-inspector-pane"]')).toHaveCount(1);
 
     // Resize navigator via pointer drag
     const navHandle = page.getByRole("separator", { name: "Resize navigator pane" });
@@ -163,7 +165,7 @@ test.describe("workbench interactive browser suite", () => {
     // Simulate host loss on pine and verify no stale center/inspector content and paused row label
     await page.getByRole("button", { name: "Simulate pine loss" }).click();
     await page.locator('[data-slot="workbench-host-unavailable"]').waitFor();
-    expect(await page.locator('[data-slot="demo-session-stand-in"]').count()).toBe(0);
+    await expect(page.locator('[data-slot="demo-session-stand-in"]')).toHaveCount(0);
     const unavailable = await readActiveSnapshot(page);
     expect(unavailable.inspectorKind).toBe("host-unavailable");
     expect(unavailable.inspectorText).not.toMatch(/Stabilize relay reconnect/);
@@ -201,14 +203,14 @@ test.describe("workbench interactive browser suite", () => {
     // Collapse, restore, resize
     await page.getByRole("button", { name: "Toggle navigator" }).click();
     await page.getByRole("button", { name: "Toggle inspector" }).click();
-    expect(await marker.inputValue()).toBe("PERSIST-MARKER-42");
+    await expect(marker).toHaveValue("PERSIST-MARKER-42");
     await page.getByRole("button", { name: "Toggle navigator" }).click();
     await page.getByRole("button", { name: "Toggle inspector" }).click();
 
     const navHandle = page.getByRole("separator", { name: "Resize navigator pane" });
     await navHandle.focus();
     await page.keyboard.press("Shift+ArrowRight");
-    expect(await marker.inputValue()).toBe("PERSIST-MARKER-42");
+    await expect(marker).toHaveValue("PERSIST-MARKER-42");
 
     // Switch valid session oak/main -> pine/main
     await page
@@ -218,7 +220,7 @@ test.describe("workbench interactive browser suite", () => {
     expect(after.standinComposite).toBe("pine/main");
     expect(after.standinInstance).toBe(before.standinInstance);
     expect(after.standinMounts).toBe("1");
-    expect(await marker.inputValue()).toBe("PERSIST-MARKER-42");
+    await expect(marker).toHaveValue("PERSIST-MARKER-42");
 
     assertNoErrors();
   });
@@ -253,7 +255,7 @@ test.describe("workbench interactive browser suite", () => {
     // Remove active worktree clears stale details and center
     await page.getByRole("button", { name: "Remove active" }).click();
     await page.locator('[data-slot="workbench-empty-state"]').waitFor();
-    expect(await page.locator('[data-slot="demo-session-stand-in"]').count()).toBe(0);
+    await expect(page.locator('[data-slot="demo-session-stand-in"]')).toHaveCount(0);
     const afterRemove = await readActiveSnapshot(page);
     expect(afterRemove.inspectorKind).toBe("none");
     expect(afterRemove.inspectorText).not.toMatch(/fix\/wsl-relay-reconnect/);
@@ -305,17 +307,17 @@ test.describe("workbench interactive browser suite", () => {
           await navToggle.click();
           const overlay = page.locator('[data-slot="workbench-navigator-overlay"]');
           await overlay.waitFor();
-          expect(await overlay.getAttribute("role")).toBe("dialog");
-          expect(await overlay.getAttribute("aria-modal")).toBe("true");
+          await expect(overlay).toHaveAttribute("role", "dialog");
+          await expect(overlay).toHaveAttribute("aria-modal", "true");
 
           // Esc clears non-empty filter first without closing overlay; second Esc closes & restores focus.
           const filterInput = overlay.getByLabel("Filter worktrees and sessions");
           await filterInput.fill("pine");
           await page.keyboard.press("Escape");
-          expect(await filterInput.inputValue()).toBe("");
-          expect(await overlay.count()).toBe(1);
+          await expect(filterInput).toHaveValue("");
+          await expect(overlay).toHaveCount(1);
           await page.keyboard.press("Escape");
-          expect(await overlay.count()).toBe(0);
+          await expect(overlay).toHaveCount(0);
           const restoredFocusLabel = await page.evaluate(
             () => document.activeElement?.getAttribute("aria-label") ?? null,
           );

@@ -53,6 +53,23 @@ Every change—human or coding agent—must pass all four static layers before c
 4. **Rust Workspace Safety Lints** ([Cargo.toml](../Cargo.toml), [test-clippy.mjs](../scripts/test-clippy.mjs)):
    - `unsafe_code = "forbid"`, `clippy::all`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, `await_holding_lock`, and `wildcard_enum_match_arm` denied; verified by the negative unwrap-rejection fixture on every `just verify`.
 
+### Tier 1 blocking checks
+
+Run `node scripts/ci/infra-tests.mjs` to discover every `scripts/**/*.test.mjs` suite. Empty discovery fails. Both Fast Checks and `just verify` run this command. The suite parses the CI workflow as YAML and checks that mandatory commands remain in unconditional steps in their owning jobs. Changes to a required command should update [the execution contract](../scripts/ci/workflow-execution.mjs) and its mutation tests together.
+
+- [Type-aware Oxlint](../oxlint.promises.json) checks desktop source and tests for floating promises. Await the operation or handle rejection. Use explicit `void` only for deliberate background tasks with error handling.
+- [The syntax guard](../scripts/ci/code-quality.mjs) checks desktop code and Node scripts for casts through `unknown` or `any` and silent error handlers. For intentional best-effort cleanup, explain why failure can be ignored with a `// reason: ...` comment inside the handler.
+- Tests must observe a result. Constant assertions, self-comparisons and timer sleeps fail. For browser state, use `await expect(locator).toHaveCount(2)` or `await expect.poll(() => locator.inputValue()).toContain(fragment)`. Capture a named snapshot when the value at a particular instant is itself the contract.
+- The Rust guard reads `deny` and `forbid` from workspace lint tables. It rejects production suppressions of protected lints and detects removal or weakening relative to the base manifest. Fast Checks fetches history and sets `REVIEW_BASE` from the event. Local checks default to `HEAD` and can use a full base commit SHA in that variable.
+
+### Tier 2 review warnings
+
+Run `corepack pnpm run review:quality` after `just setup`. The advisory Fast Checks step annotates changed files and prints the full report. Warnings do not affect the job verdict.
+
+- [Review signals](../scripts/ci/review-signals.mjs) scan desktop TypeScript and Node scripts. They flag repeated syntax blocks of at least four statements and 250 characters, functions scoring above 20 for nesting-weighted decisions, three or more suppression comments in one file, desktop exports with only test consumers among resolved relative imports and test callbacks with no detected outcome assertion. Check helper-based assertions manually.
+- [Knip](../knip.json) lists potentially unused files, exports, types and dependencies. Review forwarding modules and compatibility aliases for external consumers before removing anything.
+- The report compares direct runtime dependency names in package and Cargo manifests against the same base as the Rust guard. It includes target-specific dependencies and excludes development dependencies.
+
 ### Designing Lint and Guardrail Rules
 
 When adding or changing a lint, Clippy, Oxlint, Semgrep, or policy rule, treat it as harness engineering that improves the environment for every future crate, provider, and agent—not a one-off patch for today's diff:

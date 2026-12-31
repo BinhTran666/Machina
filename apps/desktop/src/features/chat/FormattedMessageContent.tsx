@@ -116,10 +116,10 @@ function CodeBlockView({ language, code, closed }: CodeBlockViewProps) {
       void Promise.resolve(clipboard.writeText(code))
         .then(markCopied)
         .catch(() => {
-          // Clipboard writes may be rejected in headless or restricted contexts.
+          // reason: Clipboard writes may be rejected in headless or restricted contexts.
         });
     } catch {
-      // Clipboard API may throw synchronously when unavailable.
+      // reason: Clipboard API may throw synchronously when unavailable.
     }
   }
 

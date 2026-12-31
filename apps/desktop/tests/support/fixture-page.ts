@@ -121,7 +121,9 @@ export const test = baseTest.extend<FixtureTestFixtures, FixtureWorkerFixtures>(
     } finally {
       const unexpectedErrors: string[] = [];
       for (const entry of opened) {
-        await entry.context.close().catch(() => {});
+        await entry.context.close().catch(() => {
+          // reason: continue closing remaining contexts after browser shutdown.
+        });
         if (entry.errors.length > 0) {
           unexpectedErrors.push(`${entry.fixtureId}: ${entry.errors.join(" | ")}`);
         }

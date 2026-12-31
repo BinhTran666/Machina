@@ -11,7 +11,7 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     await input.fill("Draft for oak main session");
 
     await page.locator('[data-fixture-session="pine / main"]').click();
-    expect(await input.inputValue()).toBe("");
+    await expect(input).toHaveValue("");
     await page.locator("[data-chat-playback-stepped]").click();
 
     await input.click();
@@ -20,21 +20,21 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     await page.keyboard.press("Enter");
     await page.keyboard.up("Shift");
     await page.keyboard.type("Line two - run tests");
-    expect(await input.inputValue()).toBe("Line one\nLine two - run tests");
+    await expect(input).toHaveValue("Line one\nLine two - run tests");
     await page.keyboard.press("Enter");
 
     await stepUntil(
       page,
       async () => (await page.locator("[data-chat-permission-prompt]").count()) > 0,
     );
-    expect(await page.locator('[data-chat-entry-kind="user_message"]').count()).toBe(2);
+    await expect(page.locator('[data-chat-entry-kind="user_message"]')).toHaveCount(2);
     const secCount = await page.locator(".security-surface[data-chat-permission-prompt]").count();
     expect(secCount).toBe(1);
 
     await page.locator("[data-chat-permission-deny]").click();
-    expect(await page.locator("[data-chat-permission-prompt]").count()).toBe(0);
-    expect(await page.locator('[data-tool-status="denied"]').count()).toBe(1);
-    expect(await page.locator('[data-chat-stop-reason="permission_denied"]').count()).toBe(1);
+    await expect(page.locator("[data-chat-permission-prompt]")).toHaveCount(0);
+    await expect(page.locator('[data-tool-status="denied"]')).toHaveCount(1);
+    await expect(page.locator('[data-chat-stop-reason="permission_denied"]')).toHaveCount(1);
 
     await input.fill("Explain the cancellation flow");
     await page.keyboard.press("Enter");
@@ -47,8 +47,8 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
       .last()
       .innerText();
     await page.locator("[data-chat-stop]").click();
-    expect(await page.locator('[data-chat-phase="cancelled"]').count()).toBe(1);
-    expect(await page.locator("[data-chat-step-next]").count()).toBe(0);
+    await expect(page.locator('[data-chat-phase="cancelled"]')).toHaveCount(1);
+    await expect(page.locator("[data-chat-step-next]")).toHaveCount(0);
 
     await page.locator("[data-chat-inject-late]").click();
     const afterLate = await page
@@ -58,24 +58,24 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     expect(afterLate.includes("LATE SIMULATED CHUNK")).toBe(false);
     expect(afterLate).toContain("Simulated streaming walkthrough");
     expect(partialBeforeStop).toContain("Simulated streaming walkthrough");
-    expect(await page.locator('[data-chat-rejected-events="1"]').count()).toBe(1);
+    await expect(page.locator('[data-chat-rejected-events="1"]')).toHaveCount(1);
 
     await page.locator('[data-fixture-session="oak / main"]').click();
-    expect(await input.inputValue()).toBe("Draft for oak main session");
+    await expect(input).toHaveValue("Draft for oak main session");
 
     await page.locator("[data-chat-scenario-mode]").selectOption("known_failure");
     await page.locator("[data-chat-send]").click();
     await page.locator("[data-chat-retry-send]").waitFor();
-    expect(await input.inputValue()).toBe("Draft for oak main session");
-    expect(await page.locator('[data-chat-entry-kind="user_message"]').count()).toBe(0);
+    await expect(input).toHaveValue("Draft for oak main session");
+    await expect(page.locator('[data-chat-entry-kind="user_message"]')).toHaveCount(0);
 
     await page.locator("[data-chat-retry-send]").click();
-    expect(await input.inputValue()).toBe("");
+    await expect(input).toHaveValue("");
     await stepUntil(
       page,
       async () => (await page.locator('[data-chat-phase="completed"]').count()) === 1,
     );
-    expect(await page.locator('[data-chat-entry-kind="user_message"]').count()).toBe(1);
+    await expect(page.locator('[data-chat-entry-kind="user_message"]')).toHaveCount(1);
     assertNoErrors();
   });
 
@@ -94,17 +94,17 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     );
 
     await page.locator('[data-fixture-session="oak / review"]').click();
-    expect(await page.locator("[data-chat-permission-prompt]").count()).toBe(0);
+    await expect(page.locator("[data-chat-permission-prompt]")).toHaveCount(0);
     await page.locator('[data-fixture-session="oak / main"]').click();
-    expect(await page.locator("[data-chat-permission-prompt]").count()).toBe(1);
+    await expect(page.locator("[data-chat-permission-prompt]")).toHaveCount(1);
 
     await page.locator("[data-chat-permission-allow]").click();
-    expect(await page.locator("[data-chat-permission-prompt]").count()).toBe(0);
+    await expect(page.locator("[data-chat-permission-prompt]")).toHaveCount(0);
     await stepUntil(
       page,
       async () => (await page.locator('[data-chat-phase="completed"]').count()) === 1,
     );
-    expect(await page.locator('[data-tool-status="completed"]').count()).toBe(1);
+    await expect(page.locator('[data-tool-status="completed"]')).toHaveCount(1);
     const receipts = await page.locator("[data-chat-permission-receipt]").innerText();
     expect(receipts).toContain("Allowed once");
 
@@ -116,8 +116,8 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     );
     await page.locator("[data-chat-permission-deny]").focus();
     await page.keyboard.press("Escape");
-    expect(await page.locator("[data-chat-permission-prompt]").count()).toBe(0);
-    expect(await page.locator('[data-tool-status="dismissed"]').count()).toBe(1);
+    await expect(page.locator("[data-chat-permission-prompt]")).toHaveCount(0);
+    await expect(page.locator('[data-tool-status="dismissed"]')).toHaveCount(1);
     assertNoErrors();
   });
 
@@ -131,14 +131,14 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     await input.fill("Ambiguous write request");
     await page.keyboard.press("Enter");
     await page.locator("[data-chat-restore-draft]").waitFor();
-    expect(await input.inputValue()).toBe("");
-    expect(await page.locator('[data-chat-entry-kind="user_message"]').count()).toBe(0);
+    await expect(input).toHaveValue("");
+    await expect(page.locator('[data-chat-entry-kind="user_message"]')).toHaveCount(0);
     const noticeText = await page.locator('[data-chat-composer] [role="alert"]').innerText();
     expect(noticeText).toContain("not resent automatically");
 
     await page.locator("[data-chat-restore-draft]").click();
-    expect(await input.inputValue()).toBe("Ambiguous write request");
-    expect(await page.locator('[data-chat-entry-kind="user_message"]').count()).toBe(0);
+    await expect(input).toHaveValue("Ambiguous write request");
+    await expect(page.locator('[data-chat-entry-kind="user_message"]')).toHaveCount(0);
     assertNoErrors();
   });
 
@@ -206,7 +206,7 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
       jumpedDist,
       `Expected Jump to latest to scroll to bottom, got ${jumpedDist}`,
     ).toBeLessThanOrEqual(4);
-    expect(await page.locator("[data-chat-jump-to-latest]").count()).toBe(0);
+    await expect(page.locator("[data-chat-jump-to-latest]")).toHaveCount(0);
     assertNoErrors();
   });
 
@@ -219,7 +219,7 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     await input.fill("   \n\t  ");
     await page.locator("[data-chat-send]").click();
     await page.locator('[data-slot="field-error"]').waitFor();
-    expect(await page.locator('[data-chat-entry-kind="user_message"]').count()).toBe(0);
+    await expect(page.locator('[data-chat-entry-kind="user_message"]')).toHaveCount(0);
 
     await input.fill("テスト");
     const sentDuringIme = await input.evaluate((el) => {
@@ -234,7 +234,7 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
       return el.value;
     });
     expect(sentDuringIme).toBe("テスト");
-    expect(await page.locator('[data-chat-entry-kind="user_message"]').count()).toBe(0);
+    await expect(page.locator('[data-chat-entry-kind="user_message"]')).toHaveCount(0);
 
     const payload =
       'Line A\n<script data-xss="1">window.__xss=1</script><img src=x onerror="window.__xss=2">';
@@ -243,7 +243,7 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     await page.locator("[data-chat-stop]").waitFor();
     await page.keyboard.press("Enter");
     await page.locator('[data-chat-entry-kind="user_message"]').waitFor();
-    expect(await page.locator('[data-chat-entry-kind="user_message"]').count()).toBe(1);
+    await expect(page.locator('[data-chat-entry-kind="user_message"]')).toHaveCount(1);
     const xss = await page.evaluate(() => {
       const win: Window & { readonly __xss?: unknown } = window;
       return {
@@ -325,19 +325,19 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
     await page.locator('[data-fixture-session="oak / review"]').click();
     await input.fill("oak review draft");
     await page.locator('[data-fixture-session="pine / main"]').click();
-    expect(await input.inputValue()).toBe("");
+    await expect(input).toHaveValue("");
     await input.fill("pine main run tests");
     await page.keyboard.press("Enter");
     await page.locator("[data-chat-permission-deny]").waitFor({ timeout: 5_000 });
     await page.locator("[data-chat-permission-deny]").click();
-    expect(await page.locator('[data-tool-status="denied"]').count()).toBe(1);
+    await expect(page.locator('[data-tool-status="denied"]')).toHaveCount(1);
 
     await page.locator('[data-fixture-session="oak / main"]').click();
-    expect(await input.inputValue()).toBe("oak main draft");
+    await expect(input).toHaveValue("oak main draft");
     await page.locator('[data-fixture-session="oak / review"]').click();
-    expect(await input.inputValue()).toBe("oak review draft");
+    await expect(input).toHaveValue("oak review draft");
     await page.locator('[data-fixture-session="pine / main"]').click();
-    expect(await page.locator('[data-tool-status="denied"]').count()).toBe(1);
+    await expect(page.locator('[data-tool-status="denied"]')).toHaveCount(1);
     assertNoErrors();
   });
 
@@ -360,7 +360,7 @@ test.describe("chat browser flows satisfy AC1-AC5 and DoD manual walkthrough", (
 
     const beforeBox = await copyBtn.boundingBox();
     expect(beforeBox).not.toBeNull();
-    expect(await status.textContent()).toBe("");
+    await expect.poll(() => status.textContent()).toBe("");
 
     await copyBtn.click();
     await expect(status).toHaveText("Copied");

@@ -19,7 +19,7 @@ function preference(): Preference {
     const saved = localStorage.getItem(preferenceKey);
     if (saved === "system") return saved;
   } catch {
-    // Storage may be disabled.
+    // reason: when storage is disabled, ask before opening a link.
   }
   return "ask";
 }

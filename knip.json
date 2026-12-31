@@ -1,0 +1,26 @@
+{
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/**/*.mjs"],
+      "project": ["scripts/**/*.mjs"],
+      "ignoreDependencies": [
+        "@shadcn/lint",
+        "oxlint-plugin-react-doctor",
+        "oxfmt",
+        "oxlint",
+        "oxlint-tsgolint"
+      ]
+    },
+    "apps/desktop": {
+      "entry": [
+        "src/main.tsx",
+        "src/component-fixtures/fixture-host.tsx",
+        "src/**/*.fixture.{ts,tsx}",
+        "tests/**/*.{test,spec}.{ts,tsx}",
+        "vite*.ts"
+      ],
+      "project": ["src/**/*.{ts,tsx,css}", "tests/**/*.{ts,tsx}", "*.ts"],
+      "ignore": ["src/bindings/bindings.ts"]
+    }
+  }
+}

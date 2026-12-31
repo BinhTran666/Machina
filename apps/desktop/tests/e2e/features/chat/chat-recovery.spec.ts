@@ -13,29 +13,29 @@ test.describe("chat recovery, host-loss persistence, and embedded presentation r
     await input.fill("oak/main unsent draft");
 
     await page.locator('[data-host-session="Oak/main"]').click();
-    expect(await input.inputValue()).toBe("");
+    await expect(input).toHaveValue("");
     await input.fill("Oak/main case-sensitive draft");
 
     await page.locator('[data-host-session="pine/main"]').click();
-    expect(await input.inputValue()).toBe("");
+    await expect(input).toHaveValue("");
     await input.fill("pine/main host draft");
 
     await page.locator("[data-host-simulate-loss]").click();
-    expect(await page.locator("[data-chat-pane]").count()).toBe(0);
+    await expect(page.locator("[data-chat-pane]")).toHaveCount(0);
     await page.locator("[data-host-unavailable]").waitFor();
 
     // Other sessions remain usable while pine host is unavailable.
     await page.locator('[data-host-session="oak/main"]').click();
-    expect(await input.inputValue()).toBe("oak/main unsent draft");
+    await expect(input).toHaveValue("oak/main unsent draft");
 
     await page.locator('[data-host-session="pine/main"]').click();
     await page.locator("[data-host-unavailable]").waitFor();
     await page.locator("[data-host-restore]").click();
     await page.locator("[data-chat-pane]").waitFor();
-    expect(await input.inputValue()).toBe("pine/main host draft");
+    await expect(input).toHaveValue("pine/main host draft");
 
     await page.locator('[data-host-session="Oak/main"]').click();
-    expect(await input.inputValue()).toBe("Oak/main case-sensitive draft");
+    await expect(input).toHaveValue("Oak/main case-sensitive draft");
     assertNoErrors();
   });
 
@@ -63,16 +63,16 @@ test.describe("chat recovery, host-loss persistence, and embedded presentation r
 
     await page.locator("[data-host-restore]").click();
     await page.locator("[data-chat-pane]").waitFor();
-    expect(await page.locator('[data-chat-phase="cancelled"]').count()).toBe(1);
-    expect(await page.locator("[data-chat-permission-prompt]").count()).toBe(0);
-    expect(await page.locator("[data-chat-step-next]").count()).toBe(0);
-    expect(await input.inputValue()).toBe("Preserved draft while waiting");
+    await expect(page.locator('[data-chat-phase="cancelled"]')).toHaveCount(1);
+    await expect(page.locator("[data-chat-permission-prompt]")).toHaveCount(0);
+    await expect(page.locator("[data-chat-step-next]")).toHaveCount(0);
+    await expect(input).toHaveValue("Preserved draft while waiting");
 
     const receipt = await page.locator("[data-chat-permission-receipt]").innerText();
     expect(receipt).toContain("Cancelled");
 
     await page.locator("[data-chat-inject-late]").click();
-    expect(await page.locator('[data-chat-rejected-events="1"]').count()).toBe(1);
+    await expect(page.locator('[data-chat-rejected-events="1"]')).toHaveCount(1);
     assertNoErrors();
   });
 
@@ -102,22 +102,20 @@ test.describe("chat recovery, host-loss persistence, and embedded presentation r
     await page.locator("[data-host-restore]").click();
 
     await page.locator('[data-host-session="pine/main"]').click();
-    expect(await page.locator("[data-chat-pane]").getAttribute("data-chat-phase")).toBe(
-      "cancelled",
-    );
-    expect(await page.locator("[data-chat-permission-prompt]").count()).toBe(0);
+    await expect(page.locator("[data-chat-pane]")).toHaveAttribute("data-chat-phase", "cancelled");
+    await expect(page.locator("[data-chat-permission-prompt]")).toHaveCount(0);
     const receipt = await page.locator("[data-chat-permission-receipt]").innerText();
     expect(receipt).toContain("Cancelled");
-    expect(await page.locator("[data-chat-step-next]").count()).toBe(0);
-    expect(await input.inputValue()).toBe("keep pine draft");
+    await expect(page.locator("[data-chat-step-next]")).toHaveCount(0);
+    await expect(input).toHaveValue("keep pine draft");
     const userText = await page.locator('[data-chat-entry-kind="user_message"]').last().innerText();
     expect(userText).toContain("Request for pine");
 
     await page.locator("[data-chat-inject-late]").click();
-    expect(await page.locator('[data-chat-rejected-events="1"]').count()).toBe(1);
+    await expect(page.locator('[data-chat-rejected-events="1"]')).toHaveCount(1);
 
     await page.locator('[data-host-session="oak/main"]').click();
-    expect(await input.inputValue()).toBe("keep oak draft");
+    await expect(input).toHaveValue("keep oak draft");
     assertNoErrors();
   });
 
@@ -143,22 +141,23 @@ test.describe("chat recovery, host-loss persistence, and embedded presentation r
     await page.locator("[data-host-simulate-loss]").click();
     await page.locator('[data-host-session="pine/main"]').click();
     await page.locator("[data-host-unavailable]").waitFor();
-    expect(await page.locator("[data-chat-pane]").count()).toBe(0);
+    await expect(page.locator("[data-chat-pane]")).toHaveCount(0);
 
     await page.locator('[data-host-session="oak/main"]').click();
     await page.locator("[data-chat-pane]").waitFor();
     await page.locator("[data-host-restore]").click();
 
-    expect(await page.locator("[data-chat-pane]").getAttribute("data-chat-phase")).toBe(
+    await expect(page.locator("[data-chat-pane]")).toHaveAttribute(
+      "data-chat-phase",
       "waiting_for_permission",
     );
-    expect(await page.locator("[data-chat-permission-prompt]").count()).toBe(1);
-    expect(await input.inputValue()).toBe("new oak draft");
+    await expect(page.locator("[data-chat-permission-prompt]")).toHaveCount(1);
+    await expect(input).toHaveValue("new oak draft");
     const userText = await page.locator('[data-chat-entry-kind="user_message"]').last().innerText();
     expect(userText).toContain("Request for oak");
 
     await page.locator("[data-chat-permission-allow]").click();
-    expect(await page.locator("[data-chat-permission-prompt]").count()).toBe(0);
+    await expect(page.locator("[data-chat-permission-prompt]")).toHaveCount(0);
     await stepUntil(
       page,
       async () => (await page.locator('[data-chat-phase="completed"]').count()) === 1,
@@ -190,7 +189,7 @@ test.describe("chat recovery, host-loss persistence, and embedded presentation r
     const combinedDraft = await input.inputValue();
     expect(combinedDraft).toContain("Newer unsent note");
     expect(combinedDraft).toContain("Original uncertain message");
-    expect(await page.locator('[data-chat-entry-kind="user_message"]').count()).toBe(0);
+    await expect(page.locator('[data-chat-entry-kind="user_message"]')).toHaveCount(0);
     assertNoErrors();
   });
 
@@ -206,13 +205,15 @@ test.describe("chat recovery, host-loss persistence, and embedded presentation r
     await page.locator("[data-chat-retry-send]").waitFor();
 
     await input.fill("Updated retry prompt");
-    expect(await page.locator("[data-chat-retry-send]").innerText()).toMatch(/Retry edited draft/);
-    expect(await page.locator("[data-chat-retry-original]").innerText()).toMatch(
-      /Retry original instead/,
-    );
+    await expect
+      .poll(() => page.locator("[data-chat-retry-send]").innerText())
+      .toMatch(/Retry edited draft/);
+    await expect
+      .poll(() => page.locator("[data-chat-retry-original]").innerText())
+      .toMatch(/Retry original instead/);
 
     await page.locator("[data-chat-retry-send]").click();
-    expect(await input.inputValue()).toBe("");
+    await expect(input).toHaveValue("");
     await stepUntil(
       page,
       async () => (await page.locator('[data-chat-phase="completed"]').count()) === 1,
@@ -235,7 +236,7 @@ test.describe("chat recovery, host-loss persistence, and embedded presentation r
     await page.locator("[data-chat-retry-send]").waitFor();
     await input.fill("Keep this edited B");
     await page.locator("[data-chat-retry-original]").click();
-    expect(await input.inputValue()).toBe("Keep this edited B");
+    await expect(input).toHaveValue("Keep this edited B");
     await stepUntil(
       page,
       async () => (await page.locator('[data-chat-entry-kind="user_message"]').count()) === 2,
@@ -249,7 +250,7 @@ test.describe("chat recovery, host-loss persistence, and embedded presentation r
     }
     expect(secondSent).toContain("Original failure B");
     expect(secondSent.includes("Keep this edited B")).toBe(false);
-    expect(await input.inputValue()).toBe("Keep this edited B");
+    await expect(input).toHaveValue("Keep this edited B");
     assertNoErrors();
   });
 

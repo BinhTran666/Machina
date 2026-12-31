@@ -4,13 +4,38 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseSync, Visitor } from "oxc-parser";
+import { parse } from "smol-toml";
+import { checkCode } from "./code-quality.mjs";
+
+function protectedLints(manifest) {
+  const result = new Map();
+  for (const [tool, entries] of Object.entries(parse(manifest).workspace.lints)) {
+    for (const [name, spec] of Object.entries(entries)) {
+      if (["deny", "forbid"].includes(spec.level ?? spec)) {
+        result.set(tool === "rust" ? name : `${tool}::${name}`, spec.level ?? spec);
+      }
+    }
+  }
+  return result;
+}
+export function weakenedLints(before, after) {
+  const current = protectedLints(after);
+  return [...protectedLints(before)]
+    .filter(
+      ([name, level]) =>
+        !current.has(name) || (level === "forbid" && current.get(name) !== "forbid"),
+    )
+    .map(([name]) => name);
+}
+
+const workspaceLints = protectedLints(
+  readFileSync(new URL("../../Cargo.toml", import.meta.url), "utf8"),
+);
 
 const FORBIDDEN_TS_COMMENT_RE = /(?:^|\n)[/\s*]*@ts-(?:ignore|nocheck)\b/;
 const SUPPRESSION_RE =
   /(?:(?:^|\n)[/\s*]*(?:(?:eslint|oxlint)-disable(?:-next-line|-line)?|@ts-expect-error)\b|\bnosemgrep\b)/;
 const SUPPRESSION_REASON_RE = /(?:--\s+\S.{6,}|@ts-expect-error\s*:?\s+\S.{6,})/;
-const FORBIDDEN_RUST_LINTS_RE =
-  /\b(?:unsafe_code|unused_must_use|clippy::all|clippy::unwrap_used|clippy::expect_used|clippy::panic|clippy::todo|clippy::unimplemented|clippy::dbg_macro|clippy::let_underscore_must_use|clippy::await_holding_lock)\b/;
 const RUST_LINT_ATTR_RE =
   /#!?\[\s*(?:(?:allow|expect)\s*\(([\s\S]*?)\)|cfg_attr\s*\([^,]+,\s*(?:allow|expect)\s*\(([\s\S]*?)\)\s*\))\s*\]/g;
 const RUST_BARE_IGNORE_RE = /#\[\s*ignore(?:\s*=\s*"\s*")?\s*\]/g;
@@ -211,7 +236,7 @@ function stripRustCommentsPreservingLines(source) {
   return out;
 }
 
-export function inspectRustSource(rawFile, source) {
+export function inspectRustSource(rawFile, source, protectedNames = workspaceLints) {
   const file = rawFile.replaceAll("\\", "/");
   const findings = [];
   const normalized = source.replaceAll("\r\n", "\n");
@@ -223,7 +248,7 @@ export function inspectRustSource(rawFile, source) {
     for (const match of codeOnly.matchAll(RUST_LINT_ATTR_RE)) {
       const inner = match[1] ?? match[2] ?? "";
       const line = lineAt(codeOnly, match.index ?? 0);
-      if (FORBIDDEN_RUST_LINTS_RE.test(inner)) {
+      if (inner.split(",").some((part) => protectedNames.has(part.replaceAll(/\s/g, "")))) {
         findings.push({
           file,
           line,
@@ -358,6 +383,14 @@ export function inspectJsTsSource(rawFile, source) {
   const inDesktopSrc = file.startsWith("apps/desktop/src/");
   const inScripts = file.startsWith("scripts/") && !isTestFile(file);
   const inTests = isTestFile(file);
+  checkCode(program, comments, {
+    inTests,
+    browser:
+      file.startsWith("apps/desktop/tests/e2e/") || file.startsWith("apps/desktop/tests/support/"),
+    report(node, rule, message) {
+      findings.push({ file, line: lineAt(normalized, node.start), rule, message });
+    },
+  });
   const cpBindings = inScripts
     ? collectChildProcessBindings(moduleInfo)
     : { named: new Map(), namespaces: new Set() };
@@ -605,6 +638,24 @@ export function runRepositoryQualityGuard(root = process.cwd()) {
     .filter(Boolean);
 
   const findings = [...checkTrackedFilesHygiene(tracked)];
+  const base = process.env.REVIEW_BASE;
+  const revision = base && !/^0+$/.test(base) ? base : "HEAD";
+  if (revision !== "HEAD" && !/^[0-9a-f]{40}$/.test(revision)) {
+    throw new Error("Expected a full commit SHA for REVIEW_BASE");
+  }
+  const before = execFileSync("git", ["show", `${revision}:Cargo.toml`], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  const current = readFileSync(path.join(root, "Cargo.toml"), "utf8");
+  for (const name of weakenedLints(before, current)) {
+    findings.push({
+      file: "Cargo.toml",
+      line: 1,
+      rule: "workspace-lint-level",
+      message: `Do not remove or weaken ${name}`,
+    });
+  }
 
   const tauriConfPath = path.join(root, "apps/desktop/src-tauri/tauri.conf.json");
   if (existsSync(tauriConfPath)) {

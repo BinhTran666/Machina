@@ -14,7 +14,7 @@ import {
   resolveReferencePng,
   resolveThemes,
 } from "./fixture-paths.mjs";
-import { createFixtureSession } from "./fixture-runner.mjs";
+import { createFixtureSession, reportCleanupFailure } from "./fixture-runner.mjs";
 
 const MAX_INLINE_IMAGES = 6;
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -100,8 +100,11 @@ export function createSessionCache(factory = createFixtureSession) {
       const pending = sessionPromise;
       if (!pending) return;
       sessionPromise = null;
-      const session = await pending.catch(() => null);
-      if (session) await session.close().catch(() => {});
+      const session = await pending.catch(() => {
+        // reason: startup failure already reached the requester and there is no session to close.
+        return null;
+      });
+      if (session) await session.close().catch(reportCleanupFailure);
     },
   };
 }
