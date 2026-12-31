@@ -26,9 +26,9 @@ Keep comments for new evidence, decisions and handoffs. Fold accepted changes ba
 | Challenge | A second pass in a fresh context | Try to satisfy the written tests with a broken implementation. Tighten any criterion that allows it. Verify the starting symbols and commands. |
 | Slice | `to-tickets` | One coherent behavior per issue. Link blockers and preserve parent-level integration tests. A blocked ticket stays out of the dispatch queue. |
 | Parallel dispatch | [V3 planning check](parallel-work.md) | Check overlapping tasks together. Record the approved baseline, shared proof and release condition in each affected brief before branching. |
-| Implement | `machina-implement` with `tdd` | Confirm the revision and scope, demonstrate the failing behavior, implement, run focused checks and then `just agent verify`. |
-| Submit | `machina-fire-pr` | Map acceptance evidence, publish the verified branch, tag CodeRabbit and schedule a readiness check. |
-| Fix feedback | `machina-fix-pr` | Verify findings, push confirmed fixes, resolve matching threads and refresh the readiness check. |
+| Implement | `machina-implement` with `tdd` | Confirm the revision and scope, demonstrate the failing behavior, implement and record [scoped checks](development.md#choosing-checks) before committing. |
+| Submit | `machina-fire-pr` | Map acceptance evidence, publish the verified branch, tag CodeRabbit and own the [15-minute follow-up](development.md#15-minute-pr-heartbeat) in the same session. |
+| Fix feedback | `machina-fix-pr` | Verify findings, push scoped fixes, resolve matching threads when authorized and recheck the new head. |
 
 Use the brief below for all implementation slices. Use paths as revision-specific starting hints and symbols as durable identifiers. Verify before requesting input. Reserve `grill-with-docs` for genuine product decisions or requested interviews.
 
@@ -127,7 +127,7 @@ An exception digest should contain decisions, stale claims, failing checks witho
 
 **Challenge** — A handler that writes first and then returns an error would pass a test that checked only the error. AC2 catches that bug. A handler that rejects everything fails AC1. Neither test proves that a real socket authenticates its peer.
 
-**Verification** — Add and run an admission test in the owning crate. First demonstrate an observable failure with an unchecked dispatch. Record each test name and count. Run `cargo test --locked -p machina-ipc-protocol --test contract` for AC4, then `just agent verify`. Require native Rust test evidence on Windows, macOS and Linux. Keep the real WSL relay and four-host reconnect scenarios on the parent. Never report a filtered run with zero tests as passing evidence.
+**Verification** — Add and run an admission test in the owning crate. First demonstrate an observable failure with an unchecked dispatch. Record each test name and count. Run `cargo test --locked -p machina-ipc-protocol --test contract` for AC4, then `just agent check-diff` before committing. Run `just agent verify` on the integrated wire change. Require native Rust test evidence on Windows, macOS and Linux. Keep the real WSL relay and four-host reconnect scenarios on the parent. Never report a filtered run with zero tests as passing evidence.
 
 **Disposition** — Waiting for a committed bootstrap and a confirmed compatibility rule. This example is a draft, not an existing GitHub issue.
 

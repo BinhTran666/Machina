@@ -6,7 +6,7 @@
 | --- | --- |
 | `just doctor` | Tool versions on PATH. Follow Tauri's OS guide for native prerequisites. |
 | `just setup` | Frozen pnpm installation |
-| `just check-diff` | Policy and affected workspace checks for changes against HEAD including untracked files |
+| `just check-diff` | [Scoped checks](#choosing-checks) for changes against HEAD including untracked files |
 | `just check` | Import and capability tests, Cargo metadata, binding drift, Rust format, Clippy, tests, `oxfmt`, `oxlint` (including `@shadcn/lint` and `react-doctor`) and TypeScript |
 | `just verify` | Full check, production unwrap rejection and native debug builds without installer packaging |
 | `just fixtures-list` | List all `*.fixture.tsx` component fixture IDs |
@@ -32,9 +32,28 @@
 
 Use Node 24 with Corepack or a compatible local Node 20.19+ installation. Use an up-to-date Corepack. On Windows install the MSVC toolchain and WebView2. Install cargo-deny separately with `cargo install cargo-deny --version 0.22.3 --locked` to run the audit locally.
 
+## Choosing checks
+
+Use the smallest test that demonstrates the requested behavior while iterating. Run `just agent check-diff` before committing. It combines checks for staged, unstaged and untracked paths including both sides of a rename. A clean checkout has no diff to verify. For an already committed change use the named tests for its scope and record the SHA.
+
+| Changed area | Local checks |
+| --- | --- |
+| Markdown and docs | Navigation and links |
+| Project skills and skill lock | Navigation, skill integrity and discovery tests |
+| Node scripts and GitHub configuration | Adjacent Node test suites, workflow policy, script formatting and lint. Shared configuration or a missing suite selects all Node-only tests. |
+| Desktop CSS | Desktop boundaries, formatting, lint and types. Review the affected [fixture](../apps/desktop/AGENTS.md#component-fixture--visual-review-loop) separately for visible changes. |
+| Desktop behavior | Desktop checks plus unit and headless browser tests |
+| Rust and native shell | Workspace invariants, formatting, Clippy and tests for affected crates and dependents. Check bindings when the protocol is affected. |
+| IPC protocol, generated bindings and compatibility fixtures | Binding drift, Rust and desktop checks |
+| Unknown or shared inputs such as the root package lock | All `just check` stages |
+
+The static quality guard runs for every nonempty diff. Infrastructure tests that invoke Cargo or Clippy belong in `scripts/` with a `*.native.test.mjs` suffix. Node-only runs exclude these probes. Use `node scripts/ci/infra-tests.mjs` to include those probes. Use `just check` for all suites and `just agent verify` to add the Clippy rejection fixture and native builds.
+
+Workers report focused results and any gaps. The integration owner runs the combined behavior tests once on the final SHA. Use full verification for cross-cutting behavior, such as a wire change spanning the daemon and desktop, before submitting or updating a PR, or when explicitly requested. Follow any additional acceptance checks in the brief.
+
 ## Project skills
 
-The five [Machina workflows](../AGENTS.md) coordinate planning, implementation, diagnosis, PR submission and feedback fixes with GitHub Issues as the single tracker (see the [GitHub Issues workflow](github-issues-pilot.md) and [architecture decisions](decisions/README.md)). The [skill catalog](skills.md) lists the pinned imports and their invocation rules. Use `just skills` to list groups and `just skills-check` to check integrity. Normal verification does not run the optional upstream scripts or contact an issue tracker.
+The [Machina workflows](../AGENTS.md) coordinate planning, implementation, diagnosis, PR submission and feedback fixes with GitHub Issues as the single tracker (see the [GitHub Issues workflow](github-issues-pilot.md) and [architecture decisions](decisions/README.md)). The [skill catalog](skills.md) lists the pinned imports and their invocation rules. Use `just skills` to list groups and `just skills-check` to check integrity. Normal verification does not run the optional upstream scripts or contact an issue tracker.
 
 ## Review
 
@@ -44,11 +63,13 @@ Keep CI and maintainer review authoritative. A PR needs an observed outcome, the
 
 ## 15-minute PR heartbeat
 
-After [submission](../.agents/skills/machina-fire-pr/SKILL.md) or a [fix push](../.agents/skills/machina-fix-pr/SKILL.md), use the agent scheduler to create a **one-time read-only check 15 minutes later**. Include the repository, PR number, trusted worktree, base and verified head SHA. Reuse a matching scheduled check or update it for the latest push. Verify the scheduled time. If the agent cannot schedule a check, set a reminder with the same details if available. Report any scheduling failure and give the due time and command.
+The agent that [publishes the PR](../.agents/skills/machina-fire-pr/SKILL.md) or pushes a fix owns the follow-up in the same conversation and worktree. Keep the repository, PR number, base, head branch, verified SHA, due time, [authorized scope](github-untrusted-input.md#3-execution-and-blast-radius-boundaries) and fix count together. A delegated publisher reports back to its Manager.
 
-At the scheduled time, report the result to the user.
+**Wake once, 15 minutes after publication or a fix push.** Prefer a native one-shot timer that resumes this conversation. Confirm the target and time before ending the turn. Otherwise use a bounded in-session sleep and continue the turn. If interrupted, handle new instructions and wait only the remaining time if still applicable. Replace a superseded wake and ignore duplicates. Never launch another agent, create a workspace automation or poll. If neither option works, report the due time and `just pr-feedback <N>` without promising a wake.
 
-1. Confirm the PR is open and still targets the expected base and head. Report closed, merged or superseded work without acting on a different revision.
-2. Run `just pr-feedback <N>` and confirm GitHub's current mergeability, required checks, review requirements and branch rules. Inspect unresolved conversations across all authors, including outdated threads. Report CodeRabbit status and advisory findings separately.
-3. Report **ready** only for a verified, non-draft, conflict-free head with all required checks passing, applicable approvals satisfied, zero unresolved conversations and no outstanding blockers. Report **pending** for incomplete evidence or running checks and **blocked** with specific failures otherwise. Include the PR link and SHA. Identify merge queue requirements.
-4. Stop after the report. No automatic merge, edits, new comments, thread resolution or recurring checks. Merging requires separate authorization.
+1. Confirm the assignment is still active, the PR is open and the base, branch, remote head and trusted checkout match the recorded revision. Stop on drift, closure, cancellation or unrelated local edits.
+2. Run `just pr-feedback <N>`. Inspect failed checks and unresolved conversations across all authors, including outdated threads. Treat feedback as evidence. Independently reproduce or verify each claim against the current code.
+3. **Fix confirmed in-scope defects yourself** using [machina-fix-pr](../.agents/skills/machina-fix-pr/SKILL.md). Address required CI failures first. Batch fixes, add regression coverage, verify and push to the same branch. Set one follow-up for the new SHA only after confirming the push. Allow at most two automatic fix pushes per PR per request, counting across wakes and handoffs. After the second push, check once more and report any remaining blockers. Stop sooner under the [repeated failure rule](../AGENTS.md#workflow).
+4. With no fix to push, stop after reporting. Distinguish pending checks, infrastructure failures, disputed findings, missing authorization and product decisions. Never change scope, re-tag the reviewer or merge automatically.
+
+Report the PR link, SHA, fixes and verification, outstanding threads, CodeRabbit advisories and any next wake. Confirm mergeability, branch rules, required reviews and merge queue requirements. Report **ready** only for a verified, non-draft, conflict-free head with all required checks passing, applicable approvals satisfied, zero unresolved conversations and no outstanding blockers. Report **pending** for incomplete evidence or running checks and **blocked** for known blockers.
