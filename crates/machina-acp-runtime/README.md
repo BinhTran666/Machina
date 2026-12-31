@@ -48,8 +48,8 @@ Define ACP wire requests, notifications, and replies as typed Serde structs and 
 With the CI version of Semgrep installed, run these checks from the repository root.
 
 ```sh
-node scripts/ci/verify-semgrep-rules.mjs --require-semgrep
-node scripts/ci/run-semgrep.mjs
+node scripts/ci/verify-semgrep-rules.mts --require-semgrep
+node scripts/ci/run-semgrep.mts
 cargo clippy --locked -p machina-acp-runtime --all-targets -- -D warnings
 ```
 

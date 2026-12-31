@@ -37,7 +37,7 @@ Focused commands:
 ### Production bundle isolation
 
 - `apps/desktop/tsconfig.json` includes only `src` (which contains no test runners or test helpers), keeping Vitest, Playwright and Node types out of production compilation. `apps/desktop/tsconfig.test.json` extends it with strict flags intact to type-check `src`, `tests` and desktop test configs.
-- `apps/desktop/vite.config.ts` bundles only the app entry; component fixtures load only through `apps/desktop/vite.fixtures.config.ts`, and `oxlint` plus [boundaries.mjs](../scripts/boundaries.mjs) reject production imports of `*.fixture.*`.
+- `apps/desktop/vite.config.ts` bundles only the app entry; component fixtures load only through `apps/desktop/vite.fixtures.config.ts`, and `oxlint` plus [boundaries.mts](../scripts/boundaries.mts) reject production imports of `*.fixture.*`.
 
 ## Anti-patterns to avoid
 

@@ -40,7 +40,7 @@ jobs:
           just-version: "1.59.0"
       - name: Resolve OS-native cache directories
         id: paths
-        run: node scripts/ci/resolve-ci-paths.mjs
+        run: node scripts/ci/resolve-ci-paths.mts
       - name: Restore pnpm store cache
         id: pnpm-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -64,14 +64,14 @@ jobs:
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') }}
       - name: Verify workflow policy and CI guardrail tests
         run: |
-          node scripts/ci/workflow-policy.mjs
-          node scripts/ci/infra-tests.mjs
+          node scripts/ci/workflow-policy.mts
+          node scripts/ci/infra-tests.mts
       - name: Verify repository policy, architecture invariants, and generated bindings
         run: |
-          node scripts/skills.mjs --check
-          node scripts/check-workspace-invariants.mjs
-          node scripts/ci/quality-guard.mjs
-          node scripts/bindings.mjs --check
+          node scripts/skills.mts --check
+          node scripts/check-workspace-invariants.mts
+          node scripts/ci/quality-guard.mts
+          node scripts/bindings.mts --check
       - name: Verify formatting, strict lint, design-system rules, and TypeScript types
         run: |
           cargo fmt --all --check
@@ -80,6 +80,7 @@ jobs:
           corepack pnpm exec oxlint --deny-warnings -c oxlint.design-system.json apps/desktop/src
           corepack pnpm exec oxlint --type-aware -c oxlint.promises.json apps/desktop/src apps/desktop/tests
           corepack pnpm exec tsc -p apps/desktop --noEmit
+          corepack pnpm exec tsc -p tsconfig.scripts.json --noEmit
           corepack pnpm --filter @machina/desktop run test:types
       - name: Run fast desktop unit tests (Vitest)
         run: just test-desktop-unit
@@ -107,7 +108,7 @@ jobs:
           just-version: "1.59.0"
       - name: Resolve OS-native cache and browser paths
         id: paths
-        run: node scripts/ci/resolve-ci-paths.mjs
+        run: node scripts/ci/resolve-ci-paths.mts
       - name: Restore Rust compilation cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -155,7 +156,7 @@ jobs:
       - name: Run authoritative workspace verification
         env:
           MATRIX_OS: ${{ matrix.os }}
-        run: node scripts/ci/run-verify-ci.mjs
+        run: node scripts/ci/run-verify-ci.mts
 
   dependencies:
     runs-on: ubuntu-24.04
@@ -174,7 +175,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Audit frozen JavaScript dependency graph (pnpm)
-        run: node scripts/ci/audit-policy.mjs --run
+        run: node scripts/ci/audit-policy.mts --run
 
   security:
     name: Security Scanning (Linux)
@@ -191,33 +192,33 @@ jobs:
           package-manager-cache: false
       - name: Resolve tool cache directories
         id: paths
-        run: node scripts/ci/resolve-ci-paths.mjs --tools-only
+        run: node scripts/ci/resolve-ci-paths.mts --tools-only
       - name: Restore pinned security scanner archive cache
         id: tools-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.paths.outputs.tools_dir }}
-          key: ${{ runner.os }}-ci-tools-v1-${{ hashFiles('scripts/ci/install-pinned-tool.mjs') }}
+          key: ${{ runner.os }}-ci-tools-v1-${{ hashFiles('scripts/ci/install-pinned-tool.mts') }}
       - name: Install SHA256-verified actionlint, zizmor, and gitleaks
         env:
           MACHINA_CI_TOOLS_CACHE: ${{ steps.paths.outputs.tools_dir }}
-        run: node scripts/ci/install-pinned-tool.mjs actionlint zizmor gitleaks
+        run: node scripts/ci/install-pinned-tool.mts actionlint zizmor gitleaks
       - name: Save security scanner archive cache on default branch
         if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.tools-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.paths.outputs.tools_dir }}
-          key: ${{ runner.os }}-ci-tools-v1-${{ hashFiles('scripts/ci/install-pinned-tool.mjs') }}
+          key: ${{ runner.os }}-ci-tools-v1-${{ hashFiles('scripts/ci/install-pinned-tool.mts') }}
       - name: Lint and audit GitHub Actions workflows
         run: |
           actionlint -color
           zizmor --offline .github/workflows
-          node scripts/ci/workflow-policy.mjs
+          node scripts/ci/workflow-policy.mts
       - name: Verify secret policy on synthetic fixture and scan commits (redacted)
         env:
           SCAN_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           SCAN_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
-        run: node scripts/ci/secret-scan.mjs --run --require-binary
+        run: node scripts/ci/secret-scan.mts --run --require-binary
       - name: Setup pinned uv for credential-free local Semgrep OSS
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -237,8 +238,8 @@ jobs:
           export UV_TOOL_BIN_DIR="$HOME/.local/bin"
           uv tool install --force semgrep==1.190.0
           export PATH="$UV_TOOL_BIN_DIR:$PATH"
-          node scripts/ci/verify-semgrep-rules.mjs --require-semgrep
-          node scripts/ci/run-semgrep.mjs
+          node scripts/ci/verify-semgrep-rules.mts --require-semgrep
+          node scripts/ci/run-semgrep.mts
       - name: Save uv cache for Semgrep OSS on default branch
         if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.uv-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -263,4 +264,4 @@ jobs:
       - name: Require explicit success from every upstream job
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: node scripts/ci/evaluate-required-gate.mjs
+        run: node scripts/ci/evaluate-required-gate.mts

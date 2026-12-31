@@ -1,11 +1,18 @@
 set windows-shell := ["powershell.exe", "-NoProfile", "-Command"]
 
+# Node 24 runs TypeScript natively; Node 20.19+ loads tsx installed by `just setup`.
+node_ts := `node -e "process.stdout.write(process.features.typescript ? '' : '--import tsx')"`
+
 default:
     @just --list
 
 # Report tool versions and verify native prerequisites manually if a build fails.
 doctor:
-    @node scripts/tasks.mjs doctor
+    @node --version
+    @rustc --version
+    @cargo --version
+    @corepack pnpm --version
+    @just --version
 
 # Install JavaScript packages from the lockfile.
 setup:
@@ -21,15 +28,15 @@ fixtures-dev:
 
 # List all component fixture IDs (*.fixture.tsx).
 fixtures-list:
-    @node scripts/fixtures/fixtures-shot.mjs --list
+    @node {{node_ts}} scripts/fixtures/fixtures-shot.mts --list
 
 # Render component fixtures headlessly to .local/fixtures/actual/.
 fixtures-shot $target $theme="dark" $scale="1":
-    @node -e "const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, ['scripts/fixtures/fixtures-shot.mjs', process.env.target, '--theme', process.env.theme, '--scale', process.env.scale], { stdio: 'inherit' }).status ?? 1)"
+    @node {{node_ts}} -e "const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, [...(process.features.typescript ? [] : ['--import', 'tsx']), 'scripts/fixtures/fixtures-shot.mts', process.env.target, '--theme', process.env.theme, '--scale', process.env.scale], { stdio: 'inherit' }).status ?? 1)"
 
 # Render a fixture and stitch it side-by-side against a local reference PNG or id.
 fixtures-compare $machina_id $reference $theme="dark" $scale="1" $ref_label="Reference":
-    @node -e "const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, ['scripts/fixtures/fixtures-compare.mjs', process.env.machina_id, process.env.reference, '--theme', process.env.theme, '--scale', process.env.scale, '--ref-label', process.env.ref_label], { stdio: 'inherit' }).status ?? 1)"
+    @node {{node_ts}} -e "const { spawnSync } = require('node:child_process'); process.exit(spawnSync(process.execPath, [...(process.features.typescript ? [] : ['--import', 'tsx']), 'scripts/fixtures/fixtures-compare.mts', process.env.machina_id, process.env.reference, '--theme', process.env.theme, '--scale', process.env.scale, '--ref-label', process.env.ref_label], { stdio: 'inherit' }).status ?? 1)"
 
 # Run desktop typecheck, Vitest unit tests and Playwright headless browser specs.
 test-desktop:
@@ -49,98 +56,98 @@ test-desktop-browsers:
 
 # Check architecture, lint, tests and generated files.
 check:
-    @node scripts/tasks.mjs check
+    @node {{node_ts}} scripts/tasks.mts check
 
 # Fast inner-loop clippy (--no-deps) and tests for one Rust workspace crate.
 check-crate package:
-    @node scripts/tasks.mjs check-crate {{package}}
+    @node {{node_ts}} scripts/tasks.mts check-crate {{package}}
 
 # Check the affected workspace areas, including new files.
 check-diff:
-    @node scripts/tasks.mjs check-diff
+    @node {{node_ts}} scripts/tasks.mts check-diff
 
 # Run all checks, the Clippy rejection fixture and native debug build.
 verify:
-    @node scripts/tasks.mjs verify
+    @node {{node_ts}} scripts/tasks.mts verify
 
 # Show a concise result and retain the full local log.
 [arg("task", pattern="check|check-diff|verify")]
 agent task="check":
-    @node scripts/tasks.mjs {{task}} --summary
+    @node {{node_ts}} scripts/tasks.mts {{task}} --summary
 
 # List Markdown headings or read a named section.
 docs $file="README.md" $heading="":
-    @node scripts/docs.mjs
+    @node {{node_ts}} scripts/docs.mts
 
 codegen:
-    @node scripts/bindings.mjs
+    @node {{node_ts}} scripts/bindings.mts
 
 check-codegen:
-    @node scripts/bindings.mjs --check
+    @node {{node_ts}} scripts/bindings.mts --check
 
 # List skill groups or show the entry points for one topic.
 [arg("topic", pattern="[a-z-]+")]
 skills topic="all":
-    @node scripts/skills.mjs {{topic}}
+    @node {{node_ts}} scripts/skills.mts {{topic}}
 
 # Check the project skill catalog and pinned dependency hashes.
 skills-check:
-    @node scripts/skills.mjs --check
+    @node {{node_ts}} scripts/skills.mts --check
 
 # Read-only GitHub milestone and workflow state summary.
 backlog:
-    @node scripts/issues.mjs backlog
+    @node {{node_ts}} scripts/issues.mts backlog
 
 # List executable, unblocked state:ready GitHub issues.
 next:
-    @node scripts/issues.mjs next
+    @node {{node_ts}} scripts/issues.mts next
 
 # Fetch a structured dispatch summary for one GitHub issue.
 [arg("number", pattern="[1-9][0-9]*")]
 issue number:
-    @node scripts/issues.mjs issue {{number}}
+    @node {{node_ts}} scripts/issues.mts issue {{number}}
 
 # Validate an implementation brief from a GitHub issue number or local Markdown file.
 [arg("flags", pattern="--strict-sha")]
 spec-check $target *flags:
-    @node scripts/issues.mjs spec-check-env {{flags}}
+    @node {{node_ts}} scripts/issues.mts spec-check-env {{flags}}
 
 # List open issues waiting on an owner decision.
 decisions:
-    @node scripts/issues.mjs decisions
+    @node {{node_ts}} scripts/issues.mts decisions
 
 # Inspect pull requests, CI checks and AC coverage for an issue.
 [arg("number", pattern="[1-9][0-9]*")]
 review number:
-    @node scripts/issues.mjs review {{number}}
+    @node {{node_ts}} scripts/issues.mts review {{number}}
 
 # Fetch sanitized, unresolved CodeRabbit review threads for an allowlisted PR.
 [arg("number", pattern="[1-9][0-9]*")]
 pr-reviews number:
-    @node scripts/issues.mjs pr-reviews {{number}}
+    @node {{node_ts}} scripts/issues.mts pr-reviews {{number}}
 
 # Show current CI checks, annotations and sanitized review feedback.
 [arg("number", pattern="[1-9][0-9]*")]
 [arg("flags", pattern="--json")]
 pr-feedback number *flags:
-    @node scripts/issues.mjs pr-feedback {{number}} {{flags}}
+    @node {{node_ts}} scripts/issues.mts pr-feedback {{number}} {{flags}}
 
 # Show warning annotations for the current PR head.
 [arg("number", pattern="[1-9][0-9]*")]
 [arg("flags", pattern="--json")]
 pr-warnings number *flags:
-    @node scripts/issues.mjs pr-warnings {{number}} {{flags}}
+    @node {{node_ts}} scripts/issues.mts pr-warnings {{number}} {{flags}}
 
 # Show failed checks and failure annotations for the current PR head.
 [arg("number", pattern="[1-9][0-9]*")]
 [arg("flags", pattern="--json")]
 pr-failures number *flags:
-    @node scripts/issues.mjs pr-failures {{number}} {{flags}}
+    @node {{node_ts}} scripts/issues.mts pr-failures {{number}} {{flags}}
 
 # Preview or apply (.github/tracker-config.json) GitHub labels and milestones (pass --apply to write).
 [arg("flags", pattern="--apply")]
 tracker-sync *flags:
-    @node scripts/issues.mjs sync-config {{flags}}
+    @node {{node_ts}} scripts/issues.mts sync-config {{flags}}
 
 # Dependency policy and advisory audit. Requires cargo-deny.
 audit:

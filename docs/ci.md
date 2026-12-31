@@ -28,12 +28,12 @@ All durations below come from recorded GitHub Actions runs on `BinhTran666/Machi
 
 | Workflow | Job ID | GitHub check name | Runner(s) | Timeout | What it enforces | Local equivalent |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ci.yml` | `fast-checks` | `Fast Checks (Linux)` | `ubuntu-24.04` | 10m | Workflow policy, CI unit tests, skill/boundary/navigation/quality guards, binding drift, `cargo fmt`, `oxfmt`, strict `oxlint` + `@shadcn/lint` + `react-doctor`, `tsc` (app + tests), Vitest unit tests | `just check` also runs Playwright and Rust checks. Use [scoped checks](development.md#choosing-checks) during development. |
-| `ci.yml` | `verify` | `verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)` | 3-OS matrix (`fail-fast: false`) | 45m | Frozen `just setup`, pinned Playwright Chromium install, authoritative `just verify` via [run-verify-ci.mjs](../scripts/ci/run-verify-ci.mjs) requiring nonzero Vitest & Playwright counts and Clippy probe confirmation | `just setup` then `just test-desktop-browsers` then `just verify` |
-| `ci.yml` | `dependencies` | `dependencies` | `ubuntu-24.04` | 15m | Rust `cargo-deny check` ([deny.toml](../deny.toml)) + frozen `pnpm audit --json` via [audit-policy.mjs](../scripts/ci/audit-policy.mjs) and [security-exceptions.json](../.github/security-exceptions.json) | `just audit` and `node scripts/ci/audit-policy.mjs --run` |
-| `ci.yml` | `security` | `Security Scanning (Linux)` | `ubuntu-24.04` | 15m | SHA256-verified `actionlint` + `zizmor --offline`, [workflow-policy.mjs](../scripts/ci/workflow-policy.mjs), `gitleaks` (`--redact`) with synthetic policy self-test, pinned Semgrep OSS (`--metrics=off`) with rule-fixture verification | `node scripts/ci/workflow-policy.mjs`, `node scripts/ci/quality-guard.mjs`, `node scripts/ci/secret-scan.mjs --verify-policy`, `node scripts/ci/verify-semgrep-rules.mjs` |
-| `ci.yml` | `ci-required` | `CI required` | `ubuntu-24.04` | 5m | Runs with `if: always()`; requires explicit `success` from `fast-checks`, `verify`, `dependencies`, and `security` via [evaluate-required-gate.mjs](../scripts/ci/evaluate-required-gate.mjs) | `node --test scripts/ci/evaluate-required-gate.test.mjs` |
-| `ci-nightly.yml` | `advisory-refresh` | `Daily Dependency & Full-History Security Audit` | `ubuntu-24.04` | 15m | Refreshes RustSec and npm advisories daily without commits, full-history redacted Gitleaks scan, full Semgrep OSS scan, workflow audits | `just audit`, `node scripts/ci/audit-policy.mjs --run`, `node scripts/ci/secret-scan.mjs --run --full-history` |
+| `ci.yml` | `fast-checks` | `Fast Checks (Linux)` | `ubuntu-24.04` | 10m | Workflow policy, CI unit tests, skill/boundary/navigation/quality guards, binding drift, `cargo fmt`, `oxfmt`, strict `oxlint` + `@shadcn/lint` + `react-doctor`, `tsc` (app, tests and scripts), Vitest unit tests | `just check` also runs Playwright and Rust checks. Use [scoped checks](development.md#choosing-checks) during development. |
+| `ci.yml` | `verify` | `verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)` | 3-OS matrix (`fail-fast: false`) | 45m | Frozen `just setup`, pinned Playwright Chromium install, authoritative `just verify` via [run-verify-ci.mts](../scripts/ci/run-verify-ci.mts) requiring nonzero Vitest & Playwright counts and Clippy probe confirmation | `just setup` then `just test-desktop-browsers` then `just verify` |
+| `ci.yml` | `dependencies` | `dependencies` | `ubuntu-24.04` | 15m | Rust `cargo-deny check` ([deny.toml](../deny.toml)) + frozen `pnpm audit --json` via [audit-policy.mts](../scripts/ci/audit-policy.mts) and [security-exceptions.json](../.github/security-exceptions.json) | `just audit` and `node scripts/ci/audit-policy.mts --run` |
+| `ci.yml` | `security` | `Security Scanning (Linux)` | `ubuntu-24.04` | 15m | SHA256-verified `actionlint` + `zizmor --offline`, [workflow-policy.mts](../scripts/ci/workflow-policy.mts), `gitleaks` (`--redact`) with synthetic policy self-test, pinned Semgrep OSS (`--metrics=off`) with rule-fixture verification | `node scripts/ci/workflow-policy.mts`, `node scripts/ci/quality-guard.mts`, `node scripts/ci/secret-scan.mts --verify-policy`, `node scripts/ci/verify-semgrep-rules.mts` |
+| `ci.yml` | `ci-required` | `CI required` | `ubuntu-24.04` | 5m | Runs with `if: always()`; requires explicit `success` from `fast-checks`, `verify`, `dependencies`, and `security` via [evaluate-required-gate.mts](../scripts/ci/evaluate-required-gate.mts) | `node --test scripts/ci/evaluate-required-gate.test.mts` |
+| `ci-nightly.yml` | `advisory-refresh` | `Daily Dependency & Full-History Security Audit` | `ubuntu-24.04` | 15m | Refreshes RustSec and npm advisories daily without commits, full-history redacted Gitleaks scan, full Semgrep OSS scan, workflow audits | `just audit`, `node scripts/ci/audit-policy.mts --run`, `node scripts/ci/secret-scan.mts --run --full-history` |
 | `ci-nightly.yml` | `cold-cache-verify` | `Cold-Cache Verify & Synthetic UI Smoke (Linux)` | `ubuntu-24.04` | 45m | Clean install with zero restored caches, full `just verify`, headless synthetic UI fixture captures (`Button:variants`, `SecuritySurface:approvalCard`) | `just verify` and `just fixtures-shot "design-system/primitives/Button:variants" both` |
 
 Existing required check names (`verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, and `dependencies`) are preserved verbatim to prevent branch-protection regressions during rollout.
@@ -45,20 +45,20 @@ Full verification and CI enforce all four static layers. Local handoffs use the 
 1. **Strict Oxlint & Design-System Rules** ([.oxlintrc.json](../.oxlintrc.json), [oxlint.design-system.json](../oxlint.design-system.json)):
    - Bans `debugger`, `eval`, `new Function`, `javascript:` URLs, empty `catch` blocks, `dangerouslySetInnerHTML`, `@ts-ignore`, `@ts-nocheck`, unreasoned `@ts-expect-error`, explicit `any`, and production `console.*` in `apps/desktop/src/**`.
    - Enforces `react-hooks/rules-of-hooks`, `react-hooks/exhaustive-deps`, `react-doctor`, and `@shadcn/lint` (`no-restyle`, `no-raw-colors`, `require-static-classes`).
-2. **Architecture & Boundary Guardrails** ([boundaries.mjs](../scripts/boundaries.mjs), [check-workspace-invariants.mjs](../scripts/check-workspace-invariants.mjs)):
+2. **Architecture & Boundary Guardrails** ([boundaries.mts](../scripts/boundaries.mts), [check-workspace-invariants.mts](../scripts/check-workspace-invariants.mts)):
    - Enforces Rust crate dependency edges, workspace lint inheritance, picker isolation, sibling feature APIs, file line budgets (`.ts` <= 300, `.tsx` <= 400), no vague module names (`utils`/`helpers`/`misc`), and Tauri shell capability isolation.
-3. **Cross-Platform Coding-Agent Quality & Static Security Guard** ([quality-guard.mjs](../scripts/ci/quality-guard.mjs)):
+3. **Cross-Platform Coding-Agent Quality & Static Security Guard** ([quality-guard.mts](../scripts/ci/quality-guard.mts)):
    - Runs in `just check`, `just check-diff`, `just verify`, and `fast-checks` using Git and the pinned Rust toolchain.
    - Rejects committed `.env` / `.local/` files, unexplained lint/security suppressions (including Rust `#[allow(clippy::unwrap_used)]` / `#[allow(unsafe_code)]`), focused or unconditionally skipped tests (`.only`, `.skip`, bare `#[ignore]`), DOM XSS sinks, `eval`/`new Function`, desktop references to provider secret env vars, interpolated shell `exec`/`execSync` calls, weakened Tauri CSP, and `playwright-core` vs `@playwright/test` version drift.
-4. **Rust Workspace Safety Lints** ([Cargo.toml](../Cargo.toml), [test-clippy.mjs](../scripts/test-clippy.mjs)):
+4. **Rust Workspace Safety Lints** ([Cargo.toml](../Cargo.toml), [test-clippy.mts](../scripts/test-clippy.mts)):
    - `unsafe_code = "forbid"`, `clippy::all`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, `await_holding_lock`, and `wildcard_enum_match_arm` denied; verified by the negative unwrap-rejection fixture on every `just verify`.
 
 ### Tier 1 blocking checks
 
-Run `node scripts/ci/infra-tests.mjs` to discover every `scripts/**/*.test.mjs` suite. Empty discovery fails. Both Fast Checks and `just verify` run this command. The suite parses the CI workflow as YAML and checks that mandatory commands remain in unconditional steps in their owning jobs. Changes to a required command should update [the execution contract](../scripts/ci/workflow-execution.mjs) and its mutation tests together.
+Run `node scripts/ci/infra-tests.mts` to discover every `scripts/**/*.test.mts` suite. Empty discovery fails. Both Fast Checks and `just verify` run this command. The suite parses the CI workflow as YAML and checks that mandatory commands remain in unconditional steps in their owning jobs. Changes to a required command should update [the execution contract](../scripts/ci/workflow-execution.mts) and its mutation tests together. CI runs Node 24, which strips erasable TypeScript natively; local Node 20.19+ runtimes load `tsx` after `just setup` (see [development](development.md#commands)).
 
 - [Type-aware Oxlint](../oxlint.promises.json) checks desktop source and tests for floating promises. Await the operation or handle rejection. Use explicit `void` only for deliberate background tasks with error handling.
-- [The syntax guard](../scripts/ci/code-quality.mjs) checks desktop code and Node scripts for casts through `unknown` or `any` and silent error handlers. For intentional best-effort cleanup, explain why failure can be ignored with a `// reason: ...` comment inside the handler.
+- [The syntax guard](../scripts/ci/code-quality.mts) checks desktop code and Node scripts for casts through `unknown` or `any` and silent error handlers. For intentional best-effort cleanup, explain why failure can be ignored with a `// reason: ...` comment inside the handler.
 - Tests must observe a result. Constant assertions, self-comparisons and timer sleeps fail. For browser state, use `await expect(locator).toHaveCount(2)` or `await expect.poll(() => locator.inputValue()).toContain(fragment)`. Capture a named snapshot when the value at a particular instant is itself the contract.
 - The Rust guard reads `deny` and `forbid` from workspace lint tables. It rejects production suppressions of protected lints and detects removal or weakening relative to the base manifest. When lint rules change, it checks group membership with the pinned Clippy driver and applies Cargo priorities before comparing levels. Fast Checks fetches history and sets `REVIEW_BASE` from the event. Local checks default to `HEAD` and can use a full base commit SHA in that variable. A missing base stops the check and identifies the commit to fetch.
 
@@ -66,7 +66,7 @@ Run `node scripts/ci/infra-tests.mjs` to discover every `scripts/**/*.test.mjs` 
 
 Run `corepack pnpm run review:quality` after `just setup`. The advisory Fast Checks step prints the full report. Inline annotations cover new findings in changed files compared with `REVIEW_BASE`. Moving a function or editing comments leaves its syntax unchanged and does not repeat an existing complexity warning. Warnings do not affect the job verdict.
 
-- [Review signals](../scripts/ci/review-signals.mjs) scan desktop TypeScript and Node scripts. They flag repeated syntax blocks of at least four statements and 250 characters, functions scoring above 20 for nesting-weighted decisions, three or more suppression comments in one file, desktop exports with only test consumers among resolved relative imports and test callbacks with no detected outcome assertion. Check helper-based assertions manually.
+- [Review signals](../scripts/ci/review-signals.mts) scan desktop TypeScript and Node scripts. They flag repeated syntax blocks of at least four statements and 250 characters, functions scoring above 20 for nesting-weighted decisions, three or more suppression comments in one file, desktop exports with only test consumers among resolved relative imports and test callbacks with no detected outcome assertion. Check helper-based assertions manually.
 - [Knip](../knip.json) lists potentially unused files, exports, types and dependencies. Review forwarding modules and compatibility aliases for external consumers before removing anything.
 - The report compares direct runtime dependency names in package and Cargo manifests against the same base as the Rust guard. It includes target-specific dependencies and excludes development dependencies.
 
@@ -88,7 +88,7 @@ When adding or changing a lint, Clippy, Oxlint, Semgrep, or policy rule, treat i
 2. **Enforce at the strongest structural layer first:**
    - **Type system & API boundaries:** Typed Serde structs, enums, and validated newtypes so invalid payloads or unknown variants fail to compile.
    - **Compiler / language linters:** Workspace-wide lints in [Cargo.toml](../Cargo.toml) (`[workspace.lints]`) and [.oxlintrc.json](../.oxlintrc.json) before crate-local attributes.
-   - **Structural AST rules:** Protocol-agnostic patterns in [.semgrep/machina.yml](../.semgrep/machina.yml) or [quality-guard.mjs](../scripts/ci/quality-guard.mjs) (such as banning `json!(...)` or `$OBJ["..."]` across production code) instead of hardcoded string lists that go stale when new tools or protocols are added.
+   - **Structural AST rules:** Protocol-agnostic patterns in [.semgrep/machina.yml](../.semgrep/machina.yml) or [quality-guard.mts](../scripts/ci/quality-guard.mts) (such as banning `json!(...)` or `$OBJ["..."]` across production code) instead of hardcoded string lists that go stale when new tools or protocols are added.
 3. **Scope to all production code by default:** Target `crates/**/src/**`, `apps/**/src/**`, or `apps/desktop/src/**` so new modules inherit the guardrail automatically, while keeping test files free to express independent wire/fixture assertions.
 4. **Prove both failure and pass cases:** Back every new guardrail with positive (`ruleid:`) and negative (`ok:`) fixtures (or unit tests) and verify it catches the motivating bug without false positives.
 
@@ -99,10 +99,10 @@ When adding or changing a lint, Clippy, Oxlint, Semgrep, or policy rule, treat i
 | Layer | Tool & Pin | Integrity Check | Local Credential-Free Fallback |
 | --- | --- | --- | --- |
 | Rust advisories, bans, licenses | `cargo-deny` via `EmbarkStudios/cargo-deny-action` (pinned SHA) | Full 40-char action SHA | `just audit` (`cargo deny check`) |
-| JS frozen dependency graph | `corepack pnpm audit --json` via [audit-policy.mjs](../scripts/ci/audit-policy.mjs) | Pinned `pnpm@10.34.3` | Same command locally |
-| Workflow syntax & security | `actionlint v1.7.12`, `zizmor v1.33.1` (`--offline`) | Verified SHA256 in [install-pinned-tool.mjs](../scripts/ci/install-pinned-tool.mjs) | [workflow-policy.mjs](../scripts/ci/workflow-policy.mjs) |
-| Secret scanning | `gitleaks v8.30.1` (`--redact`, [.gitleaks.toml](../.gitleaks.toml)) | Verified SHA256 in [install-pinned-tool.mjs](../scripts/ci/install-pinned-tool.mjs) | [secret-scan.mjs](../scripts/ci/secret-scan.mjs) fallback patterns |
-| Static source security (SAST) | `semgrep==1.190.0` via pinned `uv 0.14.0` ([.semgrep/machina.yml](../.semgrep/machina.yml)) | Pinned `uv` SHA256 + pinned top-level `semgrep==1.190.0` (transitive PyPI wheels resolve at install time) + `--metrics=off` | [quality-guard.mjs](../scripts/ci/quality-guard.mjs) AST checks |
+| JS frozen dependency graph | `corepack pnpm audit --json` via [audit-policy.mts](../scripts/ci/audit-policy.mts) | Pinned `pnpm@10.34.3` | Same command locally |
+| Workflow syntax & security | `actionlint v1.7.12`, `zizmor v1.33.1` (`--offline`) | Verified SHA256 in [install-pinned-tool.mts](../scripts/ci/install-pinned-tool.mts) | [workflow-policy.mts](../scripts/ci/workflow-policy.mts) |
+| Secret scanning | `gitleaks v8.30.1` (`--redact`, [.gitleaks.toml](../.gitleaks.toml)) | Verified SHA256 in [install-pinned-tool.mts](../scripts/ci/install-pinned-tool.mts) | [secret-scan.mts](../scripts/ci/secret-scan.mts) fallback patterns |
+| Static source security (SAST) | `semgrep==1.190.0` via pinned `uv 0.14.0` ([.semgrep/machina.yml](../.semgrep/machina.yml)) | Pinned `uv` SHA256 + pinned top-level `semgrep==1.190.0` (transitive PyPI wheels resolve at install time) + `--metrics=off` | [quality-guard.mts](../scripts/ci/quality-guard.mts) AST checks |
 
 ### Optional Semgrep Cloud Managed Scans (Owner-Controlled, 0 GHA Minutes)
 
@@ -118,7 +118,7 @@ The `security` job runs Semgrep OSS locally with `--metrics=off --disable-versio
 - **Blocking immediately:** confirmed secret findings (`gitleaks`), `cargo-deny` violations, `high` / `critical` `pnpm audit` advisories, `actionlint` / `zizmor` / `workflow-policy` findings, `quality-guard` findings, and `ERROR`-severity Semgrep rules.
 - **Time-boxed reporting phase:** `WARNING`-severity Semgrep rules (currently `machina-no-rust-shell-command`) are logged to `$GITHUB_STEP_SUMMARY` while execution adapters are built so findings can be inventoried before promotion to `ERROR`.
 - **Expiring exceptions:** time-boxed waivers live exclusively in [.github/security-exceptions.json](../.github/security-exceptions.json). Every entry requires `id`, `ecosystem`, `package`, `severity`, `reason`, `owner`, an `https://` `trackingUrl`, and an ISO `expiresOn` date (`YYYY-MM-DD`). Wildcards (`*`) and expired entries automatically fail CI. No blanket ignores or permanent bypasses are permitted.
-- **Scanner outages vs clean scans:** [audit-policy.mjs](../scripts/ci/audit-policy.mjs), [secret-scan.mjs](../scripts/ci/secret-scan.mjs), [verify-semgrep-rules.mjs](../scripts/ci/verify-semgrep-rules.mjs), [run-semgrep.mjs](../scripts/ci/run-semgrep.mjs), and [install-pinned-tool.mjs](../scripts/ci/install-pinned-tool.mjs) exit with status `2` when a scanner binary is missing, checksum verification fails, or an advisory registry returns malformed/error data. A scanner outage is always a distinct failure and never turns a check green.
+- **Scanner outages vs clean scans:** [audit-policy.mts](../scripts/ci/audit-policy.mts), [secret-scan.mts](../scripts/ci/secret-scan.mts), [verify-semgrep-rules.mts](../scripts/ci/verify-semgrep-rules.mts), [run-semgrep.mts](../scripts/ci/run-semgrep.mts), and [install-pinned-tool.mts](../scripts/ci/install-pinned-tool.mts) exit with status `2` when a scanner binary is missing, checksum verification fails, or an advisory registry returns malformed/error data. A scanner outage is always a distinct failure and never turns a check green.
 
 ### What Metadata Leaves the Runner
 
@@ -126,8 +126,8 @@ The `security` job runs Semgrep OSS locally with `--metrics=off --disable-versio
 | --- | --- | --- | --- |
 | `cargo-deny check` | RustSec advisory DB (GitHub) | HTTPS fetch of public advisory database | No |
 | `pnpm audit --json` | npm registry audit API | Package names and versions from `pnpm-lock.yaml` | No source code or secrets |
-| `resolve-ci-paths.mjs --tools-only` (`security`) | None (local path calculation only) | None (does not invoke Corepack/npm) | No |
-| `install-pinned-tool.mjs` | GitHub Releases (`actionlint`, `zizmor`, `gitleaks`) | HTTPS GET for pinned Linux x64 release tarballs | No |
+| `resolve-ci-paths.mts --tools-only` (`security`) | None (local path calculation only) | None (does not invoke Corepack/npm) | No |
+| `install-pinned-tool.mts` | GitHub Releases (`actionlint`, `zizmor`, `gitleaks`) | HTTPS GET for pinned Linux x64 release tarballs | No |
 | `uv tool install semgrep==1.190.0` | PyPI | Package install request for `semgrep==1.190.0` and its transitive Python wheels | No |
 | `semgrep scan --metrics=off --disable-version-check` | None (local execution only) | None | No |
 | `zizmor --offline` / `actionlint` / `gitleaks` | None (local execution only) | None | No |
@@ -145,7 +145,7 @@ The `security` job runs Semgrep OSS locally with `--metrics=off --disable-versio
 
 ### Aggregate Gate (`CI required`)
 
-`ci-required` (`name: CI required`) declares `if: always()` and `needs: [fast-checks, verify, dependencies, security]`. [evaluate-required-gate.mjs](../scripts/ci/evaluate-required-gate.mjs) passes **only** when all four upstream jobs are present and explicitly report `success`. Any `failure`, `skipped`, `cancelled`, or missing job fails `CI required`.
+`ci-required` (`name: CI required`) declares `if: always()` and `needs: [fast-checks, verify, dependencies, security]`. [evaluate-required-gate.mts](../scripts/ci/evaluate-required-gate.mts) passes **only** when all four upstream jobs are present and explicitly report `success`. Any `failure`, `skipped`, `cancelled`, or missing job fails `CI required`.
 
 ### Owner-Controlled Branch-Protection Migration (Settings Outside This Repo)
 
@@ -177,17 +177,19 @@ The active master ruleset now requires the GitHub Actions check `CI required` al
 Run the complete offline validation suite locally:
 
 ```sh
-node --test scripts/ci/audit-policy.test.mjs scripts/ci/evaluate-required-gate.test.mjs scripts/ci/install-pinned-tool.test.mjs scripts/ci/quality-guard.test.mjs scripts/ci/resolve-ci-paths.test.mjs scripts/ci/run-verify-ci.test.mjs scripts/ci/secret-scan.test.mjs scripts/ci/verify-semgrep-rules.test.mjs scripts/ci/workflow-policy.test.mjs
+node --import tsx --test scripts/ci/audit-policy.test.mts scripts/ci/evaluate-required-gate.test.mts scripts/ci/install-pinned-tool.test.mts scripts/ci/quality-guard.test.mts scripts/ci/resolve-ci-paths.test.mts scripts/ci/run-verify-ci.test.mts scripts/ci/secret-scan.test.mts scripts/ci/verify-semgrep-rules.test.mts scripts/ci/workflow-policy.test.mts
 ```
+
+`node --import tsx` works on every supported local Node (`just setup` installs `tsx`); Node 24 also executes the same `.mts` files without the loader.
 
 | Scenario | Test / Probe | Expected Outcome |
 | --- | --- | --- |
-| Unpinned third-party action (`actions/checkout@v7`) | `scripts/ci/workflow-policy.test.mjs` | Fails (`pin-action-sha`) |
-| Excessive permissions (`contents: write`, job `security-events: write`, missing block) | `scripts/ci/workflow-policy.test.mjs` | Fails (`read-only-permissions`) |
-| Missing `persist-credentials: false`, `pull_request_target`, unsafe `${{ }}` in `run:`, PR secret, unisolated PR cache write | `scripts/ci/workflow-policy.test.mjs` | Fails respective policy rules |
-| Synthetic secret token (`ghp_...`, `lin_api_...`) | `scripts/ci/secret-scan.test.mjs` + `secret-scan.mjs --verify-policy` | Fails detection cleanly with `<redacted>` output (zero secret echo) |
-| Known vulnerable synthetic `pnpm audit` high/critical report + expired waiver | `scripts/ci/audit-policy.test.mjs` | Fails (`policy_violation`, exit `1`) |
-| Broken verification / zero-test Vitest or Playwright output | `scripts/ci/run-verify-ci.test.mjs` | Fails with exact command & reproduction hint |
-| Missing scanner binary or registry/parse outage (`gitleaks`, `semgrep`, `pnpm audit`) | `secret-scan.test.mjs`, `verify-semgrep-rules.test.mjs`, `audit-policy.test.mjs` | Fails distinctly (`scanner_error` / exit `2`, never clean) |
-| Aggregate gate (`success`, `failure`, `skipped`, `cancelled`, absent job, malformed JSON) | `scripts/ci/evaluate-required-gate.test.mjs` | Passes **only** on complete `success` set |
-| Clean repository workflow + policies + quality guard | `node scripts/ci/workflow-policy.mjs`, `node scripts/ci/quality-guard.mjs`, `just agent verify` | Passes cleanly (`exit 0`) |
+| Unpinned third-party action (`actions/checkout@v7`) | `scripts/ci/workflow-policy.test.mts` | Fails (`pin-action-sha`) |
+| Excessive permissions (`contents: write`, job `security-events: write`, missing block) | `scripts/ci/workflow-policy.test.mts` | Fails (`read-only-permissions`) |
+| Missing `persist-credentials: false`, `pull_request_target`, unsafe `${{ }}` in `run:`, PR secret, unisolated PR cache write | `scripts/ci/workflow-policy.test.mts` | Fails respective policy rules |
+| Synthetic secret token (`ghp_...`, `lin_api_...`) | `scripts/ci/secret-scan.test.mts` + `secret-scan.mts --verify-policy` | Fails detection cleanly with `<redacted>` output (zero secret echo) |
+| Known vulnerable synthetic `pnpm audit` high/critical report + expired waiver | `scripts/ci/audit-policy.test.mts` | Fails (`policy_violation`, exit `1`) |
+| Broken verification / zero-test Vitest or Playwright output | `scripts/ci/run-verify-ci.test.mts` | Fails with exact command & reproduction hint |
+| Missing scanner binary or registry/parse outage (`gitleaks`, `semgrep`, `pnpm audit`) | `secret-scan.test.mts`, `verify-semgrep-rules.test.mts`, `audit-policy.test.mts` | Fails distinctly (`scanner_error` / exit `2`, never clean) |
+| Aggregate gate (`success`, `failure`, `skipped`, `cancelled`, absent job, malformed JSON) | `scripts/ci/evaluate-required-gate.test.mts` | Passes **only** on complete `success` set |
+| Clean repository workflow + policies + quality guard | `node scripts/ci/workflow-policy.mts`, `node scripts/ci/quality-guard.mts`, `just agent verify` | Passes cleanly (`exit 0`) |

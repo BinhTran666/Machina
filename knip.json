@@ -1,8 +1,8 @@
 {
   "workspaces": {
     ".": {
-      "entry": ["scripts/**/*.mjs"],
-      "project": ["scripts/**/*.mjs"],
+      "entry": ["scripts/**/*.mts"],
+      "project": ["scripts/**/*.mts"],
       "ignoreDependencies": [
         "@shadcn/lint",
         "oxlint-plugin-react-doctor",
