@@ -8,7 +8,14 @@ const pinned = JSON.parse(readFileSync(".agents/skills.lock.json", "utf8"));
 const groups = new Map([
   [
     "workflow",
-    ["machina-plan", "machina-implement", "machina-diagnose", "machina-fire-pr", "machina-fix-pr"],
+    [
+      "manger",
+      "machina-plan",
+      "machina-implement",
+      "machina-diagnose",
+      "machina-fire-pr",
+      "machina-fix-pr",
+    ],
   ],
   [
     "planning",

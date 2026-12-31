@@ -63,7 +63,8 @@ body:
         - Existing command:
         - Proposed new tests:
         - Required host runs: WIN, MAC, LNX (and WSL parent integration if applicable)
-        - Final gate: `just agent verify`
+        - Worker checks: focused tests and `just agent check-diff` before committing
+        - Cross-cutting integration or PR submission: `just agent verify`
     validations:
       required: true
   - type: textarea

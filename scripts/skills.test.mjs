@@ -39,12 +39,21 @@ test("findBrokenSkillReferences flags routes to omitted skills and accepts insta
   assert.ok(errors.some((e) => e.includes("missing-skill")));
 });
 
-test("workflow discovery separates PR submission and feedback with a shared follow-up", () => {
-  const paths = execFileSync(process.execPath, ["scripts/skills.mjs", "workflow"], {
+function workflowPaths() {
+  return execFileSync(process.execPath, ["scripts/skills.mjs", "workflow"], {
     encoding: "utf8",
   })
     .trim()
     .split(/\s+/);
+}
+
+test("the /manger shortcut resolves to one local workflow", () => {
+  const matches = workflowPaths().filter((file) => path.basename(path.dirname(file)) === "manger");
+  assert.deepEqual(matches, [".agents/skills/manger/SKILL.md"]);
+});
+
+test("workflow discovery separates PR submission and feedback with a shared follow-up", () => {
+  const paths = workflowPaths();
   for (const name of ["machina-fire-pr", "machina-fix-pr"]) {
     const entry = `.agents/skills/${name}/SKILL.md`;
     assert.ok(paths.includes(entry), entry);

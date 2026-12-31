@@ -6,7 +6,7 @@
 | --- | --- |
 | `just doctor` | Tool versions on PATH. Follow Tauri's OS guide for native prerequisites. |
 | `just setup` | Frozen pnpm installation |
-| `just check-diff` | Policy and affected workspace checks for changes against HEAD including untracked files |
+| `just check-diff` | [Scoped checks](#choosing-checks) for changes against HEAD including untracked files |
 | `just check` | Import and capability tests, Cargo metadata, binding drift, Rust format, Clippy, tests, `oxfmt`, `oxlint` (including `@shadcn/lint` and `react-doctor`) and TypeScript |
 | `just verify` | Full check, production unwrap rejection and native debug builds without installer packaging |
 | `just fixtures-list` | List all `*.fixture.tsx` component fixture IDs |
@@ -32,9 +32,28 @@
 
 Use Node 24 with Corepack or a compatible local Node 20.19+ installation. Use an up-to-date Corepack. On Windows install the MSVC toolchain and WebView2. Install cargo-deny separately with `cargo install cargo-deny --version 0.22.3 --locked` to run the audit locally.
 
+## Choosing checks
+
+Use the smallest test that demonstrates the requested behavior while iterating. Run `just agent check-diff` before committing. It combines checks for staged, unstaged and untracked paths including both sides of a rename. A clean checkout has no diff to verify. For an already committed change use the named tests for its scope and record the SHA.
+
+| Changed area | Local checks |
+| --- | --- |
+| Markdown and docs | Navigation and links |
+| Project skills and skill lock | Navigation, skill integrity and discovery tests |
+| Node scripts and GitHub configuration | Adjacent Node test suites, workflow policy, script formatting and lint. Shared configuration or a missing suite selects all Node-only tests. |
+| Desktop CSS | Desktop boundaries, formatting, lint and types. Review the affected [fixture](../apps/desktop/AGENTS.md#component-fixture--visual-review-loop) separately for visible changes. |
+| Desktop behavior | Desktop checks plus unit and headless browser tests |
+| Rust and native shell | Workspace invariants, formatting, Clippy and tests for affected crates and dependents. Check bindings when the protocol is affected. |
+| IPC protocol, generated bindings and compatibility fixtures | Binding drift, Rust and desktop checks |
+| Unknown or shared inputs such as the root package lock | All `just check` stages |
+
+The static quality guard runs for every nonempty diff. Infrastructure tests that invoke Cargo or Clippy belong in `scripts/` with a `*.native.test.mjs` suffix. Node-only runs exclude these probes. Use `node scripts/ci/infra-tests.mjs` to include those probes. Use `just check` for all suites and `just agent verify` to add the Clippy rejection fixture and native builds.
+
+Workers report focused results and any gaps. The integration owner runs the combined behavior tests once on the final SHA. Use full verification for cross-cutting behavior, such as a wire change spanning the daemon and desktop, before submitting or updating a PR, or when explicitly requested. Follow any additional acceptance checks in the brief.
+
 ## Project skills
 
-The five [Machina workflows](../AGENTS.md) coordinate planning, implementation, diagnosis, PR submission and feedback fixes with GitHub Issues as the single tracker (see the [GitHub Issues workflow](github-issues-pilot.md) and [architecture decisions](decisions/README.md)). The [skill catalog](skills.md) lists the pinned imports and their invocation rules. Use `just skills` to list groups and `just skills-check` to check integrity. Normal verification does not run the optional upstream scripts or contact an issue tracker.
+The [Machina workflows](../AGENTS.md) coordinate planning, implementation, diagnosis, PR submission and feedback fixes with GitHub Issues as the single tracker (see the [GitHub Issues workflow](github-issues-pilot.md) and [architecture decisions](decisions/README.md)). The [skill catalog](skills.md) lists the pinned imports and their invocation rules. Use `just skills` to list groups and `just skills-check` to check integrity. Normal verification does not run the optional upstream scripts or contact an issue tracker.
 
 ## Review
 

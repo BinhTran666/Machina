@@ -25,7 +25,7 @@ If code contradicts the rule, pause affected edits and send the smallest trace w
 
 ## Integration
 
-Follow the [handoff templates](worktree-handoffs.md). Compare each candidate to its own baseline. Start the combined worktree at the latest approved seed. Record actual merge bases, merge in dependency order and test the riskiest interaction as soon as both sides exist. Compare the final tree against the latest protected files. Require integrated evidence at the final SHA before accepting the group. A local integration merge grants no publication or default-branch authority.
+Follow the [handoff templates](worktree-handoffs.md). Compare each candidate to its own baseline. Start the combined worktree at the latest approved seed. Record actual merge bases, merge in dependency order and test the riskiest interaction as soon as both sides exist. Compare the final tree against the latest protected files. Workers supply [scoped checks](development.md#choosing-checks). The integration owner runs the combined tests once at the final SHA, including `just agent verify` for cross-cutting work. A local integration merge grants no publication or default-branch authority.
 
 ## Coordinator recovery
 

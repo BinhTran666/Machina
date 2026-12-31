@@ -1,0 +1,3 @@
+interface:
+  display_name: "Machina Manager"
+  short_description: "Plan, supervise and verify work across Orca worktrees"
