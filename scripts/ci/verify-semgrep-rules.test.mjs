@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { evaluateSemgrepReport, formatSemgrepSummary } from "./run-semgrep.mjs";
+import {
+  evaluateSemgrepReport,
+  formatSemgrepSummary,
+  semgrepRepoScanArgs,
+} from "./run-semgrep.mjs";
+import { collectMtsScriptTargets } from "./semgrep-targets.mjs";
 import {
   evaluateSemgrepFixtureOutput,
+  semgrepFixtureScanArgs,
   verifyFixtureCoverage,
   verifySemgrepRulesWithBinary,
 } from "./verify-semgrep-rules.mjs";
@@ -14,6 +20,83 @@ test("every custom Semgrep rule has both positive and negative fixtures and no u
   const coverage = verifyFixtureCoverage(".semgrep/machina.yml", ".semgrep/tests");
   assert.equal(coverage.ok, true, coverage.errors.join("; "));
   assert.ok(coverage.definedRules.size >= 8);
+  assert.ok(collectMtsScriptTargets(".semgrep/tests").includes("scripts/shell-rules.mts"));
+});
+
+test("collectMtsScriptTargets selects sorted nested .mts scripts and ignores other roots, dependency trees and symlinks", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "machina-semgrep-targets-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const nested of [
+    ["scripts", "nested"],
+    ["scripts", "node_modules", "pkg"],
+    ["scripts", "dist"],
+    ["node_modules", "pkg"],
+    ["target"],
+    ["apps"],
+  ]) {
+    mkdirSync(path.join(dir, ...nested), { recursive: true });
+  }
+  writeFileSync(path.join(dir, "scripts", "zeta.mts"), "export const zeta = 1;\n");
+  writeFileSync(path.join(dir, "scripts", "nested", "alpha.mts"), "export const alpha = 1;\n");
+  writeFileSync(path.join(dir, "scripts", "nested", "ignored.mjs"), "export const ignored = 1;\n");
+  writeFileSync(
+    path.join(dir, "scripts", "node_modules", "pkg", "dep.mts"),
+    "export const dep = 1;\n",
+  );
+  writeFileSync(path.join(dir, "scripts", "dist", "built.mts"), "export const built = 1;\n");
+  writeFileSync(path.join(dir, "node_modules", "pkg", "dep.mts"), "export const dep = 1;\n");
+  writeFileSync(path.join(dir, "target", "dep.mts"), "export const dep = 1;\n");
+  writeFileSync(path.join(dir, "apps", "app.mts"), "export const app = 1;\n");
+  symlinkSync(
+    path.join(dir, "apps"),
+    path.join(dir, "scripts", "linked"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+
+  assert.deepEqual(collectMtsScriptTargets(dir), ["scripts/nested/alpha.mts", "scripts/zeta.mts"]);
+  assert.deepEqual(collectMtsScriptTargets(path.join(dir, "missing")), []);
+  const fileBase = path.join(dir, "file-base");
+  mkdirSync(fileBase);
+  writeFileSync(path.join(fileBase, "scripts"), "not a directory\n");
+  assert.deepEqual(collectMtsScriptTargets(fileBase), []);
+});
+
+test("repo and fixture Semgrep invocations keep the dot target and add explicit normalized .mts targets", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "machina-semgrep-args-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "scripts", "nested"), { recursive: true });
+  writeFileSync(path.join(dir, "scripts", "nested", "rule.mts"), "export const value = 1;\n");
+
+  const repoArgs = semgrepRepoScanArgs(".semgrep/machina.yml", dir);
+  assert.deepEqual(repoArgs.slice(0, 5), [
+    "scan",
+    "--config",
+    ".semgrep/machina.yml",
+    "--metrics=off",
+    "--disable-version-check",
+  ]);
+  assert.ok(repoArgs.includes("--json"));
+  assert.deepEqual(repoArgs.slice(-3), [
+    "--scan-unknown-extensions",
+    ".",
+    "scripts/nested/rule.mts",
+  ]);
+
+  const fixtureArgs = semgrepFixtureScanArgs(".semgrep/machina.yml", dir);
+  assert.equal(fixtureArgs[0], "scan");
+  assert.equal(
+    fixtureArgs[fixtureArgs.indexOf("--config") + 1],
+    path.resolve(".semgrep/machina.yml"),
+  );
+  assert.ok(fixtureArgs.includes("--no-git-ignore"));
+  assert.ok(fixtureArgs.includes("--metrics=off"));
+  assert.ok(fixtureArgs.includes("--disable-version-check"));
+  assert.ok(fixtureArgs.includes("--json"));
+  assert.deepEqual(fixtureArgs.slice(-3), [
+    "--scan-unknown-extensions",
+    ".",
+    "scripts/nested/rule.mts",
+  ]);
 });
 
 test("verifyFixtureCoverage rejects fixture annotations referencing unknown rule IDs", (t) => {

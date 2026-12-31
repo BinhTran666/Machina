@@ -106,7 +106,7 @@ When adding or changing a lint, Clippy, Oxlint, Semgrep, or policy rule, treat i
 
 ### Optional Semgrep Cloud Managed Scans (Owner-Controlled, 0 GHA Minutes)
 
-The `security` job runs Semgrep OSS locally with `--metrics=off --disable-version-check` so pull requests work without tokens, secrets, or source uploads. If the repository owner also wants **Semgrep Cloud Managed Scans** (0 GitHub Actions minutes, managed dashboard):
+The `security` job runs Semgrep OSS locally with `--metrics=off --disable-version-check` so pull requests work without tokens, secrets, or source uploads. Directory discovery skips `.mts` files, so [run-semgrep.mjs](../scripts/ci/run-semgrep.mjs) and [verify-semgrep-rules.mjs](../scripts/ci/verify-semgrep-rules.mjs) keep the `.` target for ordinary scanning and add `--scan-unknown-extensions` plus explicit paths relative to the scan directory for every `.mts` file under `scripts/` collected by [semgrep-targets.mjs](../scripts/ci/semgrep-targets.mjs). If the repository owner also wants **Semgrep Cloud Managed Scans** (0 GitHub Actions minutes, managed dashboard):
 
 1. Enable the Semgrep GitHub App in Semgrep Cloud Platform directly on the canonical repository (owner action outside this PR).
 2. Sync [.semgrep/machina.yml](../.semgrep/machina.yml) as custom repository rules in Semgrep UI (matching the local rule test suite under `.semgrep/tests/`).
