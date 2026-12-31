@@ -53,8 +53,7 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
 
     await page.locator("[data-fixture-hold-windows]").click();
     await page.locator("[data-agent-picker-refresh]").click();
-    await page.locator("[data-fixture-release-windows]").waitFor();
-    expect(await page.locator("[data-fixture-release-windows]").innerText()).toContain("(1)");
+    await expect(page.locator("[data-fixture-release-windows]")).toContainText("(1)");
 
     await page.locator("[data-agent-picker-host-select]").selectOption('["wsl","Ubuntu"]');
     await page.locator('[data-agent-picker-entry="[\\"codex\\",3]"]').waitFor();

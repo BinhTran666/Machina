@@ -999,7 +999,13 @@ async fn ac5_retired_attempt_preserves_replay_resync_and_never_strands_waiters()
         1
     );
     service.push_event(&s_a, Ok(event_frame(&s_a, 3, "a1-3")?));
-    service.wait_consumed(&s_a, 3).await;
+    // Wait for the hub's pump to buffer frame 3 (evicting frame 1) instead of
+    // the service queue popping it: between those two points the hub still
+    // serves frames 1 and 2, so asserting staleness there is racy.
+    assert_eq!(
+        ok_session(hub_next(&hub, &s_a, 2).await)?.sequence.0.get(),
+        3
+    );
     assert!(matches!(
         hub_next(&hub, &s_a, 0).await,
         Err(SessionError::Stale)
