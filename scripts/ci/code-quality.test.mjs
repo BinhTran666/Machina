@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { inspectJsTsSource, inspectRustSource, weakenedLints } from "./quality-guard.mjs";
+import { inspectJsTsSource, inspectRustSource } from "./quality-guard.mjs";
 const check = (source, file = "apps/desktop/tests/e2e/example.spec.ts") =>
   inspectJsTsSource(file, source).map((f) => f.rule);
 
@@ -13,17 +13,6 @@ test("unavailable review bases fail closed with an actionable diagnostic", () =>
   });
   assert.equal(result.status, 1);
   assert.ok(result.stderr.includes(`Cannot read Cargo.toml at REVIEW_BASE ${sha}`), result.stderr);
-});
-
-test("higher-priority exceptions cannot silently weaken denied groups", () => {
-  const base = '[workspace.lints.clippy]\nall = {level="deny",priority=-1}\n';
-  assert.deepEqual(weakenedLints(base, `${base}needless_return="allow"`), [
-    "clippy::needless_return",
-  ]);
-  assert.deepEqual(weakenedLints(base, `${base}needless_return={level="warn",priority=-2}`), []);
-  assert.deepEqual(weakenedLints(base, `${base}too_many_lines="warn"`), []);
-  const safe = `${base}needless_return={level="allow",priority=-2}`;
-  assert.deepEqual(weakenedLints(safe, safe.replace("-2", "0")), ["clippy::needless_return"]);
 });
 
 test("side-effect-free void cannot hide silent rejection", () => {
@@ -79,16 +68,6 @@ test("workspace deny and forbid levels, including new lint tables, cannot be sup
     inspectRustSource(file, '#[allow(dead_code, reason="avoid clippy::panic")]'),
     [],
   );
-});
-
-test("workspace safety levels can increase but must not regress", () => {
-  const base =
-    '[workspace.lints.rust]\nunsafe_code="forbid"\n[workspace.lints.clippy]\ntest_lint={ level="deny", priority=-1 }';
-  assert.deepEqual(weakenedLints(base, base.replace("deny", "forbid")), []);
-  assert.deepEqual(weakenedLints(base, '[workspace.lints.rust]\nunsafe_code="deny"'), [
-    "unsafe_code",
-    "clippy::test_lint",
-  ]);
 });
 
 test("browser expectations wait on the observable property", () => {

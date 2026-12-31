@@ -1,6 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import process from "node:process";
+import { nodeSuites } from "./ci/infra-tests.mjs";
+import { checkStages, planDiff } from "./check-diff.mjs";
 import { computeWorkspaceHash, isStageCached, readCache, recordStagePass } from "./check-cache.mjs";
 import {
   buildCrateCheckCommands,
@@ -23,6 +25,15 @@ const commands = {
     "corepack pnpm --version",
     "just --version",
   ],
+  guard: ["node scripts/ci/quality-guard.mjs"],
+  navigation: ["node --test scripts/navigation.test.mjs"],
+  skills: ["node scripts/skills.mjs --check", "node --test scripts/skills.test.mjs"],
+  scripts: [
+    "node scripts/ci/workflow-policy.mjs",
+    "corepack pnpm exec oxfmt --check scripts",
+    "corepack pnpm exec oxlint --deny-warnings -c .oxlintrc.json scripts",
+  ],
+  bindings: ["node scripts/bindings.mjs --check"],
   policy: [
     "node scripts/skills.mjs --check",
     "node scripts/ci/infra-tests.mjs",
@@ -50,34 +61,30 @@ const commands = {
     "cargo build --locked -p machina-daemon -p machina-wsl-relay",
   ],
 };
-function changedTasks(files) {
-  const orderedStages = ["policy", "rust", "web", "desktop-tests"];
-  const groups = new Set(["policy"]);
-  for (const path of files) {
-    if (
-      path.startsWith("apps/desktop/src-tauri/") ||
-      path.startsWith("apps/daemon/") ||
-      path.startsWith("apps/wsl-relay/") ||
-      path.startsWith("crates/") ||
-      path.startsWith(".cargo/") ||
-      path.startsWith("tests/guardrails/") ||
-      path === "Cargo.lock" ||
-      /\.(rs|toml)$/.test(path)
-    ) {
-      groups.add("rust");
-    } else if (path.startsWith("apps/desktop/") && !path.endsWith(".md")) {
-      groups.add("web");
-      groups.add("desktop-tests");
-    } else if (!path.endsWith(".md")) {
-      return orderedStages;
-    }
+function stageCommands(stage, plan) {
+  const scoped = task === "check-diff" && !plan.stages.includes("policy");
+  if (stage === "scripts") {
+    const suites = nodeSuites(diffFiles).filter((file) => {
+      if (file === "scripts/navigation.test.mjs") return !plan.stages.includes("navigation");
+      if (file === "scripts/skills.test.mjs") return !plan.stages.includes("skills");
+      return true;
+    });
+    return suites.length ? [["node", "--test", ...suites], ...commands.scripts] : commands.scripts;
   }
-  return orderedStages.filter((stage) => groups.has(stage));
-}
-function stageCommands(stage, diffFiles) {
-  if (stage === "rust" && task === "check-diff") {
-    const scope = resolveAffectedRustPackages(diffFiles, loadWorkspaceMetadata());
-    return buildRustStageCommands(scope);
+  if (scoped && stage === "web" && !plan.stages.includes("rust")) {
+    return ["node scripts/check-workspace-invariants.mjs --desktop-only", ...commands.web];
+  }
+  if (scoped && stage === "rust") {
+    const scope = resolveAffectedRustPackages(plan.rustFiles, loadWorkspaceMetadata());
+    const checks = ["node scripts/check-workspace-invariants.mjs"];
+    // A dependency of the protocol can change generated types too.
+    if (
+      !plan.stages.includes("bindings") &&
+      (scope.scope === "workspace" || scope.packages.includes("machina-ipc-protocol"))
+    ) {
+      checks.push(...commands.bindings);
+    }
+    return [...checks, ...buildRustStageCommands(scope)];
   }
   if (stage === "crate") {
     const pkg = process.argv.slice(3).find((arg) => !arg.startsWith("-"));
@@ -85,36 +92,35 @@ function stageCommands(stage, diffFiles) {
   }
   return commands[stage];
 }
-function stages(diffFiles) {
+function stages() {
   switch (task) {
     case "doctor":
       return ["tools"];
     case "check-crate":
       return ["crate"];
-    case "check-diff":
-      return changedTasks(diffFiles);
     case "check":
-      return ["policy", "rust", "web", "desktop-tests"];
+      return checkStages;
     case "verify":
-      return ["policy", "rust", "web", "desktop-tests", "builds"];
+      return [...checkStages, "builds"];
     default:
       throw new Error("Expected doctor, check-crate, check-diff, check or verify");
   }
 }
 
 const diffFiles = task === "check-diff" ? collectChangedFiles() : [];
-const plan = stages(diffFiles);
+const plan = task === "check-diff" ? planDiff(diffFiles) : { stages: stages() };
+if (!plan.stages.length) console.log("No changes against HEAD. No checks ran.");
 const cache = useCache ? readCache() : {};
 if (summary) mkdirSync(".local", { recursive: true });
 const fd = summary ? openSync(log, "w") : undefined;
-for (const stage of plan) {
-  const digest = useCache ? computeWorkspaceHash(stage) : undefined;
+for (const stage of plan.stages) {
+  const digest = useCache && checkStages.includes(stage) ? computeWorkspaceHash(stage) : undefined;
   if (useCache && digest && isStageCached(cache, stage, digest)) {
     if (summary) console.log(`${stage} passed (cached)`);
     else console.log(`> ${stage}: unchanged since last passing check-diff (cached)`);
     continue;
   }
-  for (const entry of stageCommands(stage, diffFiles)) {
+  for (const entry of stageCommands(stage, plan)) {
     const argv = Array.isArray(entry)
       ? entry
       : typeof entry === "string"

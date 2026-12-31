@@ -28,7 +28,7 @@ All durations below come from recorded GitHub Actions runs on `BinhTran666/Machi
 
 | Workflow | Job ID | GitHub check name | Runner(s) | Timeout | What it enforces | Local equivalent |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ci.yml` | `fast-checks` | `Fast Checks (Linux)` | `ubuntu-24.04` | 10m | Workflow policy, CI unit tests, skill/boundary/navigation/quality guards, binding drift, `cargo fmt`, `oxfmt`, strict `oxlint` + `@shadcn/lint` + `react-doctor`, `tsc` (app + tests), Vitest unit tests | `just check-diff` (or `just check` without Playwright) |
+| `ci.yml` | `fast-checks` | `Fast Checks (Linux)` | `ubuntu-24.04` | 10m | Workflow policy, CI unit tests, skill/boundary/navigation/quality guards, binding drift, `cargo fmt`, `oxfmt`, strict `oxlint` + `@shadcn/lint` + `react-doctor`, `tsc` (app + tests), Vitest unit tests | `just check` also runs Playwright and Rust checks. Use [scoped checks](development.md#choosing-checks) during development. |
 | `ci.yml` | `verify` | `verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)` | 3-OS matrix (`fail-fast: false`) | 45m | Frozen `just setup`, pinned Playwright Chromium install, authoritative `just verify` via [run-verify-ci.mjs](../scripts/ci/run-verify-ci.mjs) requiring nonzero Vitest & Playwright counts and Clippy probe confirmation | `just setup` then `just test-desktop-browsers` then `just verify` |
 | `ci.yml` | `dependencies` | `dependencies` | `ubuntu-24.04` | 15m | Rust `cargo-deny check` ([deny.toml](../deny.toml)) + frozen `pnpm audit --json` via [audit-policy.mjs](../scripts/ci/audit-policy.mjs) and [security-exceptions.json](../.github/security-exceptions.json) | `just audit` and `node scripts/ci/audit-policy.mjs --run` |
 | `ci.yml` | `security` | `Security Scanning (Linux)` | `ubuntu-24.04` | 15m | SHA256-verified `actionlint` + `zizmor --offline`, [workflow-policy.mjs](../scripts/ci/workflow-policy.mjs), `gitleaks` (`--redact`) with synthetic policy self-test, pinned Semgrep OSS (`--metrics=off`) with rule-fixture verification | `node scripts/ci/workflow-policy.mjs`, `node scripts/ci/quality-guard.mjs`, `node scripts/ci/secret-scan.mjs --verify-policy`, `node scripts/ci/verify-semgrep-rules.mjs` |
@@ -40,7 +40,7 @@ Existing required check names (`verify (ubuntu-24.04)`, `verify (windows-2025)`,
 
 ## Coding-Agent Quality Control & Strict Lint Policy
 
-Every change—human or coding agent—must pass all four static layers before compilation finishes:
+Full verification and CI enforce all four static layers. Local handoffs use the [checks for the changed behavior](development.md#choosing-checks).
 
 1. **Strict Oxlint & Design-System Rules** ([.oxlintrc.json](../.oxlintrc.json), [oxlint.design-system.json](../oxlint.design-system.json)):
    - Bans `debugger`, `eval`, `new Function`, `javascript:` URLs, empty `catch` blocks, `dangerouslySetInnerHTML`, `@ts-ignore`, `@ts-nocheck`, unreasoned `@ts-expect-error`, explicit `any`, and production `console.*` in `apps/desktop/src/**`.

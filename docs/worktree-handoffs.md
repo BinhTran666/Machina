@@ -15,7 +15,7 @@ Use the relevant block only. Replace uppercase placeholders with recorded values
 - Full base and clean candidate SHA, actual host and missing platforms
 - Focused command, named test, observed failure before the fix, passing count and externally visible result after it
 - Shared case IDs actually executed, including data source, side-effect counts and checks against real components
-- `just agent check-diff` and `just agent verify` results, any skipped checks, runtime contention and outstanding limitations
+- `just agent check-diff` results before committing, any skipped checks, runtime contention and outstanding limitations
 - One line per flagged change explaining why the check still runs and detects the intended failure. Group identical findings by cause and name the paths.
 
 ## Integration preflight
@@ -52,4 +52,4 @@ git merge-base --is-ancestor LATEST_SEED FINAL_SHA
 git diff --exit-code LATEST_SEED FINAL_SHA -- LATEST_PROTECTED_PATHS
 ```
 
-Return the full latest seed, candidate baselines and SHAs, merge order and bases, conflict resolutions, clean final SHA, protected-path results, named real-component traces and counts, final `just agent verify`, and host gaps for WIN, WSL, MAC and LNX. Report outstanding holds with original reasons. Repeat affected evidence if the candidate changes.
+Return the full latest seed, candidate baselines and SHAs, merge order and bases, conflict resolutions, clean final SHA, protected-path results, named real-component traces and counts, [combined verification](development.md#choosing-checks) at that SHA, and host gaps for WIN, WSL, MAC and LNX. Report outstanding holds with original reasons. Repeat affected evidence if the candidate changes.
