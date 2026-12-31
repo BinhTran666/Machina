@@ -1,6 +1,6 @@
 ---
 name: machina-fire-pr
-description: Prepare, verify and submit a Machina pull request, tag CodeRabbit and schedule a 15-minute readiness check. Use for fire PR, open PR or publish for review.
+description: Prepare, verify and submit a Machina pull request, tag CodeRabbit and fix confirmed feedback in the same session. Use for fire PR, open PR or publish for review.
 ---
 
 # Submit a Machina PR
@@ -28,4 +28,4 @@ Follow [publication scope](../../../docs/github-untrusted-input.md#3-execution-a
 2. Commit only the scoped changes. Push the verified branch without force. Confirm the remote head SHA. Check for an existing open PR with the same repository, head branch and intended base before creating one.
 3. Use the [PR template](../../../.github/PULL_REQUEST_TEMPLATE.md) to describe impact, risks, compatibility, evidence and remaining platform gaps. Verify the returned URL, base and head. Respect draft or no-review instructions.
 4. For a submitted PR, post one top-level comment containing `@coderabbitai review`. Check for a previous manual request first, including after an uncertain write. [Automatic review](../../../.coderabbit.yaml) can also run. Never repeat the tag on routine updates.
-5. Read `just pr-feedback <N>` for initial status. Schedule the [15-minute PR heartbeat](../../../docs/development.md#15-minute-pr-heartbeat) even if checks are still starting. Report the PR link, head SHA, tag status and scheduled time. Existing findings belong to [machina-fix-pr](../machina-fix-pr/SKILL.md).
+5. Read `just pr-feedback <N>` and report the PR link, verified SHA and tag status. Unless the user requested publication only, own the [15-minute PR heartbeat](../../../docs/development.md#15-minute-pr-heartbeat) in this session. Tell the user when you will resume. Use [machina-fix-pr](../machina-fix-pr/SKILL.md) yourself for confirmed findings within the original scope.
