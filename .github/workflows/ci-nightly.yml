@@ -31,15 +31,15 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Refresh JavaScript advisory audit (pnpm)
-        run: node scripts/ci/audit-policy.mjs --run
+        run: node scripts/ci/audit-policy.mts --run
       - name: Install SHA256-verified actionlint, zizmor, and gitleaks
-        run: node scripts/ci/install-pinned-tool.mjs actionlint zizmor gitleaks
+        run: node scripts/ci/install-pinned-tool.mts actionlint zizmor gitleaks
       - name: Lint workflows and run full-history secret scan (redacted)
         run: |
           actionlint -color
           zizmor --offline .github/workflows
-          node scripts/ci/workflow-policy.mjs
-          node scripts/ci/secret-scan.mjs --run --require-binary --full-history
+          node scripts/ci/workflow-policy.mts
+          node scripts/ci/secret-scan.mts --run --require-binary --full-history
       - name: Setup pinned uv for credential-free Semgrep OSS scan
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -51,8 +51,8 @@ jobs:
           export UV_TOOL_BIN_DIR="$HOME/.local/bin"
           uv tool install --force semgrep==1.190.0
           export PATH="$UV_TOOL_BIN_DIR:$PATH"
-          node scripts/ci/verify-semgrep-rules.mjs --require-semgrep
-          node scripts/ci/run-semgrep.mjs
+          node scripts/ci/verify-semgrep-rules.mts --require-semgrep
+          node scripts/ci/run-semgrep.mts
 
   cold-cache-verify:
     name: Cold-Cache Verify & Synthetic UI Smoke (Linux)
@@ -82,7 +82,7 @@ jobs:
       - name: Run full verification cold
         env:
           MATRIX_OS: ubuntu-24.04-cold
-        run: node scripts/ci/run-verify-ci.mjs
+        run: node scripts/ci/run-verify-ci.mts
       - name: Exercise synthetic UI component fixtures headlessly
         run: |
           just fixtures-shot "design-system/primitives/Button:variants" both

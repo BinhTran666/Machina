@@ -28,7 +28,7 @@ These assignments describe where behavior belongs. Check the owning library and 
 
 Prefer a module and a public behavior test in the existing owner. Add a trait for an actual adapter or test seam. Give a feature a new crate only when it needs a separate dependency or compilation boundary. Keep adapters out of pure decision code.
 
-The direct workspace dependency allowlist and frontend import checks live in [boundaries.mjs](../scripts/boundaries.mjs). They inspect Cargo normal and build dependencies and parsed frontend imports. They cannot enforce OS isolation. Pair them with runtime denial tests. When a rule changes, include a negative fixture that demonstrates what is still rejected.
+The direct workspace dependency allowlist and frontend import checks live in [boundaries.mts](../scripts/boundaries.mts). They inspect Cargo normal and build dependencies and parsed frontend imports. They cannot enforce OS isolation. Pair them with runtime denial tests. When a rule changes, include a negative fixture that demonstrates what is still rejected.
 
 ## Verification across hosts
 
