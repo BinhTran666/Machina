@@ -74,7 +74,7 @@
       "references/fixes.md",
       "references/pr-feedback.md"
     ],
-    "sha256": "ba6a4e67b11c0f018ab25eae1e156cae8838642d60d1fd7acadec3858e8dcf1f"
+    "sha256": "96b95b2f7ccf428af035ffd724706696cc068cdea282eaf405d00dd749eb4014"
   },
   "diagnosing-bugs": {
     "repo": "mattpocock/skills",
@@ -318,7 +318,7 @@
       "SKILL.md",
       "agents/openai.yaml"
     ],
-    "sha256": "356f63c53546f80ebfe55e258aa6c7b4f25a3dc6994bfe1bf4fba705cafb5b80"
+    "sha256": "541b115ae725087a785bd3650bff0d1d7226c959c6a548158ccae98c11a49783"
   },
   "typescript-best-practices": {
     "repo": "backnotprop/pstack",

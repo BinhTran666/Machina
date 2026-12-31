@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -36,4 +37,18 @@ test("findBrokenSkillReferences flags routes to omitted skills and accepts insta
   assert.equal(errors.length, 2);
   assert.ok(errors.some((e) => e.includes("/gestures")));
   assert.ok(errors.some((e) => e.includes("missing-skill")));
+});
+
+test("workflow discovery separates PR submission and feedback with a shared follow-up", () => {
+  const paths = execFileSync(process.execPath, ["scripts/skills.mjs", "workflow"], {
+    encoding: "utf8",
+  })
+    .trim()
+    .split(/\s+/);
+  for (const name of ["machina-fire-pr", "machina-fix-pr"]) {
+    const entry = `.agents/skills/${name}/SKILL.md`;
+    assert.ok(paths.includes(entry), entry);
+    const body = readFileSync(entry, "utf8");
+    assert.ok(body.includes("docs/development.md#15-minute-pr-heartbeat"));
+  }
 });

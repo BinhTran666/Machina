@@ -1,0 +1,3 @@
+interface:
+  display_name: "Machina Fix PR"
+  short_description: "Fix PR feedback and schedule a merge readiness check"

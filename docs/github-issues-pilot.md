@@ -27,7 +27,8 @@ Keep comments for new evidence, decisions and handoffs. Fold accepted changes ba
 | Slice | `to-tickets` | One coherent behavior per issue. Link blockers and preserve parent-level integration tests. A blocked ticket stays out of the dispatch queue. |
 | Parallel dispatch | [V3 planning check](parallel-work.md) | Check overlapping tasks together. Record the approved baseline, shared proof and release condition in each affected brief before branching. |
 | Implement | `machina-implement` with `tdd` | Confirm the revision and scope, demonstrate the failing behavior, implement, run focused checks and then `just agent verify`. |
-| Review | `machina-pr` | Map every acceptance ID to evidence. Reproduce CodeRabbit findings, resolve confirmed problems and state missing host evidence. |
+| Submit | `machina-fire-pr` | Map acceptance evidence, publish the verified branch, tag CodeRabbit and schedule a readiness check. |
+| Fix feedback | `machina-fix-pr` | Verify findings, push confirmed fixes, resolve matching threads and refresh the readiness check. |
 
 Use the brief below for all implementation slices. Use paths as revision-specific starting hints and symbols as durable identifiers. Verify before requesting input. Reserve `grill-with-docs` for genuine product decisions or requested interviews.
 

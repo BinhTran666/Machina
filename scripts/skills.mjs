@@ -6,7 +6,10 @@ import { pathToFileURL } from "node:url";
 const root = ".agents/skills";
 const pinned = JSON.parse(readFileSync(".agents/skills.lock.json", "utf8"));
 const groups = new Map([
-  ["workflow", ["machina-plan", "machina-implement", "machina-diagnose", "machina-pr"]],
+  [
+    "workflow",
+    ["machina-plan", "machina-implement", "machina-diagnose", "machina-fire-pr", "machina-fix-pr"],
+  ],
   [
     "planning",
     ["grill-with-docs", "grilling", "domain-modeling", "to-spec", "to-tickets", "triage"],

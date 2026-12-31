@@ -13,7 +13,7 @@
    unapplied and explain why. Preserve unrelated local work.
 4. Run the relevant repository checks before reporting success or making a
    requested commit. For a separately requested review follow
-   [machina-pr](../../machina-pr/SKILL.md). Fixing existing feedback alone
+   [machina-fire-pr](../../machina-fire-pr/SKILL.md). Fixing existing feedback alone
    does not authorize another review.
 5. Report verified fixes, checks and remaining findings. Commit, push, post
    comments, resolve threads or create PRs only within the user's requested
