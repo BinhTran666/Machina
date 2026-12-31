@@ -145,6 +145,7 @@ function specifier(node) {
 }
 
 export function checkSource(file, source) {
+  const inPicker = file.startsWith("picker/");
   const { module, errors, program } = parseSync(file, source);
   if (errors.length) throw new Error(`Cannot parse ${file}: ${errors[0].message}`);
   const specs = [
@@ -158,12 +159,14 @@ export function checkSource(file, source) {
       specs.push(specifier(node.source));
     },
     CallExpression(node) {
+      if (inPicker && node.callee.type === "Identifier" && node.callee.name === "invoke") {
+        throw new Error(`picker cannot invoke native commands in ${file}`);
+      }
       if (node.callee.type === "Identifier" && node.callee.name === "require") {
         specs.push(specifier(node.arguments[0]));
       }
     },
   }).visit(program);
-  const inPicker = file.startsWith("picker/");
   const inFeatures = file.startsWith("features/");
   const feature = file.split("/")[1];
   for (const spec of specs) {

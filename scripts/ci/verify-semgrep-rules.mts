@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { collectMtsScriptTargets } from "./semgrep-targets.mts";
 
 const RULE_ID_RE = /^\s*-\s+id:\s*([A-Za-z0-9_.-]+)\s*$/;
 const ANNOTATION_RE = /\/\/\s*(ruleid|ok):\s*([A-Za-z0-9_.-]+)/;
@@ -130,7 +129,7 @@ export function evaluateSemgrepFixtureOutput(payload, expectations, definedRules
   };
 }
 
-export function semgrepFixtureScanArgs(rulesFile, baseDir) {
+export function semgrepFixtureScanArgs(rulesFile) {
   return [
     "scan",
     "--config",
@@ -139,9 +138,7 @@ export function semgrepFixtureScanArgs(rulesFile, baseDir) {
     "--metrics=off",
     "--disable-version-check",
     "--json",
-    "--scan-unknown-extensions",
     ".",
-    ...collectMtsScriptTargets(baseDir),
   ];
 }
 
@@ -179,7 +176,7 @@ export function verifySemgrepRulesWithBinary({
     cpSync(testsRoot, staged, { recursive: true });
     // Override Semgrep's built-in default.semgrepignore so fixture paths like tests/ are never skipped.
     writeFileSync(path.join(staged, ".semgrepignore"), "");
-    const proc = spawnSync(binary, semgrepFixtureScanArgs(rulesFile, staged), {
+    const proc = spawnSync(binary, semgrepFixtureScanArgs(rulesFile), {
       cwd: staged,
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,

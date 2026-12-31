@@ -28,10 +28,10 @@ All durations below come from recorded GitHub Actions runs on `BinhTran666/Machi
 
 | Workflow | Job ID | GitHub check name | Runner(s) | Timeout | What it enforces | Local equivalent |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ci.yml` | `fast-checks` | `Fast Checks (Linux)` | `ubuntu-24.04` | 10m | Workflow policy, CI unit tests, skill/boundary/navigation/quality guards, binding drift, `cargo fmt`, `oxfmt`, strict `oxlint` + `@shadcn/lint` + `react-doctor`, `tsc` (app + tests + scripts), Vitest unit tests | `just check` also runs Playwright and Rust checks. Use [scoped checks](development.md#choosing-checks) during development. |
+| `ci.yml` | `fast-checks` | `Fast Checks (Linux)` | `ubuntu-24.04` | 10m | [Workflow policy](../scripts/ci/workflow-policy.mts), CI unit tests, skill/boundary/navigation/quality guards, binding drift, `cargo fmt`, `oxfmt`, strict `oxlint` + `@shadcn/lint` + `react-doctor`, `tsc` (app + tests + scripts), Vitest unit tests | `just check` also runs Playwright and Rust checks. Use [scoped checks](development.md#choosing-checks) during development. |
 | `ci.yml` | `verify` | `verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)` | 3-OS matrix (`fail-fast: false`) | 45m | Frozen `just setup`, pinned Playwright Chromium install, authoritative `just verify` via [run-verify-ci.mts](../scripts/ci/run-verify-ci.mts) requiring nonzero Vitest & Playwright counts and Clippy probe confirmation | `just setup` then `just test-desktop-browsers` then `just verify` |
 | `ci.yml` | `dependencies` | `dependencies` | `ubuntu-24.04` | 15m | Rust `cargo-deny check` ([deny.toml](../deny.toml)) + frozen `pnpm audit --json` via [audit-policy.mts](../scripts/ci/audit-policy.mts) and [security-exceptions.json](../.github/security-exceptions.json) | `just audit` and `node --import tsx scripts/ci/audit-policy.mts --run` |
-| `ci.yml` | `security` | `Security Scanning (Linux)` | `ubuntu-24.04` | 15m | SHA256-verified `actionlint` + `zizmor --offline`, [workflow-policy.mts](../scripts/ci/workflow-policy.mts), `gitleaks` (`--redact`) with synthetic policy self-test, pinned Semgrep OSS (`--metrics=off`) with rule-fixture verification | `node --import tsx scripts/ci/workflow-policy.mts`, `node --import tsx scripts/ci/quality-guard.mts`, `node --import tsx scripts/ci/secret-scan.mts --verify-policy`, `node --import tsx scripts/ci/verify-semgrep-rules.mts` |
+| `ci.yml` | `security` | `Security Scanning (Linux)` | `ubuntu-24.04` | 15m | SHA256-verified `actionlint` + `zizmor --offline`, `gitleaks` (`--redact`) with synthetic policy self-test, pinned Semgrep OSS (`--metrics=off`) with rule-fixture verification | `node --import tsx scripts/ci/secret-scan.mts --verify-policy`, `node --import tsx scripts/ci/verify-semgrep-rules.mts` |
 | `ci.yml` | `ci-required` | `CI required` | `ubuntu-24.04` | 5m | Runs with `if: always()`; requires explicit `success` from `fast-checks`, `verify`, `dependencies`, and `security` via [evaluate-required-gate.mts](../scripts/ci/evaluate-required-gate.mts) | `node --import tsx --test scripts/ci/evaluate-required-gate.test.mts` |
 | `ci-nightly.yml` | `advisory-refresh` | `Daily Dependency & Full-History Security Audit` | `ubuntu-24.04` | 15m | Refreshes RustSec and npm advisories daily without commits, full-history redacted Gitleaks scan, full Semgrep OSS scan, workflow audits | `just audit`, `node --import tsx scripts/ci/audit-policy.mts --run`, `node --import tsx scripts/ci/secret-scan.mts --run --full-history` |
 | `ci-nightly.yml` | `cold-cache-verify` | `Cold-Cache Verify & Synthetic UI Smoke (Linux)` | `ubuntu-24.04` | 45m | Clean install with zero restored caches, full `just verify`, headless synthetic UI fixture captures (`Button:variants`, `SecuritySurface:approvalCard`) | `just verify` and `just fixtures-shot "design-system/primitives/Button:variants" both` |
@@ -82,13 +82,24 @@ GitHub may limit inline annotations. Use the local Tier 2 report for baseline fi
 
 ### Designing Lint and Guardrail Rules
 
-When adding or changing a lint, Clippy, Oxlint, Semgrep, or policy rule, treat it as harness engineering that improves the environment for every future crate, provider, and agent—not a one-off patch for today's diff:
+Before adding a checker, run a failing example against the existing owners. Extend the owner that already sees the input. Add a custom check only for a demonstrated gap, and move its positive and negative examples with it when ownership changes.
+
+| Concern | Owner |
+| --- | --- |
+| Language and framework rules | Type system, Clippy and Oxlint configuration first |
+| Rust source patterns beyond compiler lints | [Semgrep rules](../.semgrep/machina.yml) with paired fixtures under `.semgrep/tests/` |
+| JS/TS source security and test discipline | [Quality guard](../scripts/ci/quality-guard.mts) and its [code checks](../scripts/ci/code-quality.mts). Cover scripts and tests as well as desktop source. Oxlint alone misses cases such as window.eval and object-form HTML props. |
+| Import boundaries, picker isolation and Tauri capabilities | [Boundaries](../scripts/boundaries.mts) |
+| Workflow syntax and general security | actionlint and offline zizmor in the security and nightly audits |
+| Machina workflow requirements | [Workflow policy](../scripts/ci/workflow-policy.mts) rejects duplicate keys and aliases to keep workflow fields explicit. It runs after `just setup` in fast checks and full verification, including the nightly cold run. [Execution tests](../scripts/ci/workflow-execution.test.mts) check which commands actually run. |
+| Advisory complexity and maintainability | [Review signals](../scripts/ci/review-signals.mts) |
+
+Use these criteria for each change.
 
 1. **Solve the root failure class, not the symptom:** Identify *why* the mistake could compile or pass review (for example, untyped JSON construction, string-literal map lookups, or wildcard enum matches) rather than matching today's specific method prefix, field name, or provider with a hardcoded regex.
 2. **Enforce at the strongest structural layer first:**
    - **Type system & API boundaries:** Typed Serde structs, enums, and validated newtypes so invalid payloads or unknown variants fail to compile.
    - **Compiler / language linters:** Workspace-wide lints in [Cargo.toml](../Cargo.toml) (`[workspace.lints]`) and [.oxlintrc.json](../.oxlintrc.json) before crate-local attributes.
-   - **Structural AST rules:** Protocol-agnostic patterns in [.semgrep/machina.yml](../.semgrep/machina.yml) or [quality-guard.mts](../scripts/ci/quality-guard.mts) (such as banning `json!(...)` or `$OBJ["..."]` across production code) instead of hardcoded string lists that go stale when new tools or protocols are added.
 3. **Scope to all production code by default:** Target `crates/**/src/**`, `apps/**/src/**`, or `apps/desktop/src/**` so new modules inherit the guardrail automatically, while keeping test files free to express independent wire/fixture assertions.
 4. **Prove both failure and pass cases:** Back every new guardrail with positive (`ruleid:`) and negative (`ok:`) fixtures (or unit tests) and verify it catches the motivating bug without false positives.
 
@@ -102,9 +113,7 @@ When adding or changing a lint, Clippy, Oxlint, Semgrep, or policy rule, treat i
 | JS frozen dependency graph | `corepack pnpm audit --json` via [audit-policy.mts](../scripts/ci/audit-policy.mts) | Pinned `pnpm@10.34.3` | Same command locally |
 | Workflow syntax & security | `actionlint v1.7.12`, `zizmor v1.33.1` (`--offline`) | Verified SHA256 in [install-pinned-tool.mts](../scripts/ci/install-pinned-tool.mts) | [workflow-policy.mts](../scripts/ci/workflow-policy.mts) |
 | Secret scanning | `gitleaks v8.30.1` (`--redact`, [.gitleaks.toml](../.gitleaks.toml)) | Verified SHA256 in [install-pinned-tool.mts](../scripts/ci/install-pinned-tool.mts) | [secret-scan.mts](../scripts/ci/secret-scan.mts) fallback patterns |
-| Static source security (SAST) | `semgrep==1.190.0` via pinned `uv 0.14.0` ([.semgrep/machina.yml](../.semgrep/machina.yml)) | Pinned `uv` SHA256 + pinned top-level `semgrep==1.190.0` (transitive PyPI wheels resolve at install time) + `--metrics=off` | [quality-guard.mts](../scripts/ci/quality-guard.mts) AST checks |
-
-Local Semgrep directory discovery skips `.mts` files; [run-semgrep.mts](../scripts/ci/run-semgrep.mts) and [verify-semgrep-rules.mts](../scripts/ci/verify-semgrep-rules.mts) keep the `.` target and add `--scan-unknown-extensions` with explicit `scripts/**` `.mts` paths from [semgrep-targets.mts](../scripts/ci/semgrep-targets.mts).
+| Rust source security (SAST) | `semgrep==1.190.0` via pinned `uv 0.14.0` ([.semgrep/machina.yml](../.semgrep/machina.yml)) | Pinned `uv` SHA256 + pinned top-level `semgrep==1.190.0` (transitive PyPI wheels resolve at install time) + `--metrics=off` | `node --import tsx scripts/ci/verify-semgrep-rules.mts --require-semgrep` |
 
 ### Optional Semgrep Cloud Managed Scans (Owner-Controlled, 0 GHA Minutes)
 

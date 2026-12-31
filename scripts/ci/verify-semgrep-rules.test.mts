@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { parse } from "yaml";
 import {
   evaluateSemgrepReport,
   formatSemgrepSummary,
   semgrepRepoScanArgs,
 } from "./run-semgrep.mts";
-import { collectMtsScriptTargets } from "./semgrep-targets.mts";
 import {
   evaluateSemgrepFixtureOutput,
   semgrepFixtureScanArgs,
@@ -19,55 +19,21 @@ import {
 test("every custom Semgrep rule has both positive and negative fixtures and no unknown rule annotations", () => {
   const coverage = verifyFixtureCoverage(".semgrep/machina.yml", ".semgrep/tests");
   assert.equal(coverage.ok, true, coverage.errors.join("; "));
-  assert.ok(coverage.definedRules.size >= 8);
-  assert.ok(collectMtsScriptTargets(".semgrep/tests").includes("scripts/shell-rules.mts"));
-});
-
-test("collectMtsScriptTargets selects sorted nested .mts scripts and ignores other roots, dependency trees and symlinks", (t) => {
-  const dir = mkdtempSync(path.join(tmpdir(), "machina-semgrep-targets-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const nested of [
-    ["scripts", "nested"],
-    ["scripts", "node_modules", "pkg"],
-    ["scripts", "dist"],
-    ["node_modules", "pkg"],
-    ["target"],
-    ["apps"],
-  ]) {
-    mkdirSync(path.join(dir, ...nested), { recursive: true });
+  const { rules } = parse(readFileSync(".semgrep/machina.yml", "utf8"));
+  assert.ok(rules.length > 0);
+  assert.equal(coverage.definedRules.size, rules.length, "each rule must have a unique fixture ID");
+  for (const rule of rules) {
+    assert.ok(coverage.definedRules.has(rule.id));
+    assert.deepEqual(
+      rule.languages,
+      ["rust"],
+      "JS/TS security checks belong in quality-guard or boundaries",
+    );
   }
-  writeFileSync(path.join(dir, "scripts", "zeta.mts"), "export const zeta = 1;\n");
-  writeFileSync(path.join(dir, "scripts", "nested", "alpha.mts"), "export const alpha = 1;\n");
-  writeFileSync(path.join(dir, "scripts", "nested", "ignored.mjs"), "export const ignored = 1;\n");
-  writeFileSync(
-    path.join(dir, "scripts", "node_modules", "pkg", "dep.mts"),
-    "export const dep = 1;\n",
-  );
-  writeFileSync(path.join(dir, "scripts", "dist", "built.mts"), "export const built = 1;\n");
-  writeFileSync(path.join(dir, "node_modules", "pkg", "dep.mts"), "export const dep = 1;\n");
-  writeFileSync(path.join(dir, "target", "dep.mts"), "export const dep = 1;\n");
-  writeFileSync(path.join(dir, "apps", "app.mts"), "export const app = 1;\n");
-  symlinkSync(
-    path.join(dir, "apps"),
-    path.join(dir, "scripts", "linked"),
-    process.platform === "win32" ? "junction" : "dir",
-  );
-
-  assert.deepEqual(collectMtsScriptTargets(dir), ["scripts/nested/alpha.mts", "scripts/zeta.mts"]);
-  assert.deepEqual(collectMtsScriptTargets(path.join(dir, "missing")), []);
-  const fileBase = path.join(dir, "file-base");
-  mkdirSync(fileBase);
-  writeFileSync(path.join(fileBase, "scripts"), "not a directory\n");
-  assert.deepEqual(collectMtsScriptTargets(fileBase), []);
 });
 
-test("repo and fixture Semgrep invocations keep the dot target and add explicit normalized .mts targets", (t) => {
-  const dir = mkdtempSync(path.join(tmpdir(), "machina-semgrep-args-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(path.join(dir, "scripts", "nested"), { recursive: true });
-  writeFileSync(path.join(dir, "scripts", "nested", "rule.mts"), "export const value = 1;\n");
-
-  const repoArgs = semgrepRepoScanArgs(".semgrep/machina.yml", dir);
+test("Semgrep scans the repository and staged Rust fixtures with local rules", () => {
+  const repoArgs = semgrepRepoScanArgs();
   assert.deepEqual(repoArgs.slice(0, 5), [
     "scan",
     "--config",
@@ -76,13 +42,9 @@ test("repo and fixture Semgrep invocations keep the dot target and add explicit 
     "--disable-version-check",
   ]);
   assert.ok(repoArgs.includes("--json"));
-  assert.deepEqual(repoArgs.slice(-3), [
-    "--scan-unknown-extensions",
-    ".",
-    "scripts/nested/rule.mts",
-  ]);
+  assert.equal(repoArgs.at(-1), ".");
 
-  const fixtureArgs = semgrepFixtureScanArgs(".semgrep/machina.yml", dir);
+  const fixtureArgs = semgrepFixtureScanArgs(".semgrep/machina.yml");
   assert.equal(fixtureArgs[0], "scan");
   assert.equal(
     fixtureArgs[fixtureArgs.indexOf("--config") + 1],
@@ -92,11 +54,7 @@ test("repo and fixture Semgrep invocations keep the dot target and add explicit 
   assert.ok(fixtureArgs.includes("--metrics=off"));
   assert.ok(fixtureArgs.includes("--disable-version-check"));
   assert.ok(fixtureArgs.includes("--json"));
-  assert.deepEqual(fixtureArgs.slice(-3), [
-    "--scan-unknown-extensions",
-    ".",
-    "scripts/nested/rule.mts",
-  ]);
+  assert.equal(fixtureArgs.at(-1), ".");
 });
 
 test("verifyFixtureCoverage rejects fixture annotations referencing unknown rule IDs", (t) => {
@@ -192,20 +150,20 @@ test("evaluateSemgrepReport distinguishes clean pass, blocking severities, warni
       JSON.stringify({
         results: [
           {
-            check_id: "semgrep.machina-no-dangerously-set-inner-html",
-            path: "apps/desktop/src/Bad.tsx",
+            check_id: "semgrep.machina-no-rust-unsafe-block",
+            path: "crates/example/src/lib.rs",
             start: { line: 12 },
             extra: { severity: sev, message: "Avoid dangerouslySetInnerHTML" },
           },
         ],
         errors: [],
-        paths: { scanned: ["apps/desktop/src/Bad.tsx"] },
+        paths: { scanned: ["crates/example/src/lib.rs"] },
       }),
       0,
     );
     assert.equal(blocking.status, "policy_violation");
     assert.equal(blocking.exitCode, 1);
-    assert.match(formatSemgrepSummary(blocking), /machina-no-dangerously-set-inner-html/);
+    assert.match(formatSemgrepSummary(blocking), /machina-no-rust-unsafe-block/);
   }
 
   const warningOnly = evaluateSemgrepReport(

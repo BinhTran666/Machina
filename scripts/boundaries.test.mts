@@ -117,6 +117,12 @@ test("scan the actual module behind a local picker import", (t) => {
   }
 });
 
+test("the picker cannot invoke IPC even without an import", () => {
+  assert.throws(() => checkSource("picker/client.ts", 'invoke("shell_info")'), /picker cannot/);
+  checkSource("picker/client.ts", "export const state = { selector };");
+  checkSource("shell.ts", 'invoke("shell_info")');
+});
+
 test("production files cannot import dev-only component fixtures", () => {
   assert.throws(
     () =>

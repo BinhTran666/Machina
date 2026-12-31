@@ -116,6 +116,63 @@ test("rejects DOM XSS, eval/Function, client secrets (including destructuring an
   }
 });
 
+test("desktop source rejects unsafe HTML props, DOM writes and credential reads", () => {
+  const inspect = (source: string) => inspectJsTsSource("apps/desktop/src/view.tsx", source);
+  for (const source of [
+    'createElement("div", { dangerouslySetInnerHTML: html });',
+    'const props = { "dangerouslySetInnerHTML": html };',
+    "el.innerHTML = content;",
+    "el.innerHTML += content;",
+    "el.outerHTML = content;",
+    "document.writeln(content);",
+    'el.insertAdjacentHTML("beforeend", content);',
+  ]) {
+    assert.deepEqual(
+      inspect(source).map((f) => f.rule),
+      ["no-dangerous-dom-or-eval"],
+      source,
+    );
+  }
+  assert.deepEqual(
+    inspect("const key = process.env.GITHUB_TOKEN;").map((f) => f.rule),
+    ["no-client-provider-secrets"],
+  );
+  assert.deepEqual(
+    inspect(
+      "el.textContent = content; const ui = <div>{text}</div>; const mode = import.meta.env.MODE;",
+    ),
+    [],
+  );
+});
+
+test("scripts including tests reject dynamic evaluation and interpolated shell commands", () => {
+  for (const file of ["scripts/tool.mts", "scripts/tool.test.mts"]) {
+    for (const source of ["eval(code)", "window.eval(code)", "new Function(code)"]) {
+      assert.deepEqual(
+        inspectJsTsSource(file, source).map((f) => f.rule),
+        ["no-dangerous-dom-or-eval"],
+      );
+    }
+    for (const source of [
+      'exec("git " + args)',
+      "execSync(`git ${args}`)",
+      'import { exec as run } from "node:child_process"; run(cmd)',
+    ]) {
+      assert.deepEqual(
+        inspectJsTsSource(file, source).map((f) => f.rule),
+        ["no-unsafe-script-shell"],
+      );
+    }
+    assert.deepEqual(
+      inspectJsTsSource(
+        file,
+        'import { execFileSync } from "node:child_process"; execFileSync("git", ["status", arg]); JSON.parse(text);',
+      ),
+      [],
+    );
+  }
+});
+
 test("rejects Rust crate/multiline/expect safety lint bypasses and bare #[ignore] without doc-comment false positives", () => {
   const badRust = `
 #![allow(clippy::unwrap_used)]

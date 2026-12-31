@@ -439,62 +439,187 @@ export function inspectJsTsSource(rawFile, source) {
     return findings;
   }
 
+  function report(node: { start: number }, rule: string, message: string) {
+    findings.push({ file, line: lineAt(normalized, node.start), rule, message });
+  }
+
   for (const comment of comments ?? []) {
     const text = comment.value ?? "";
     if (FORBIDDEN_TS_COMMENT_RE.test(text)) {
-      findings.push({
-        file,
-        line: lineAt(normalized, comment.start),
-        rule: "no-unexplained-suppression",
-        message:
-          "Remove @ts-ignore / @ts-nocheck; fix the type or use a documented @ts-expect-error",
-      });
+      report(
+        comment,
+        "no-unexplained-suppression",
+        "Remove @ts-ignore / @ts-nocheck; fix the type or use a documented @ts-expect-error",
+      );
     } else if (SUPPRESSION_RE.test(text) && !SUPPRESSION_REASON_RE.test(text)) {
-      findings.push({
-        file,
-        line: lineAt(normalized, comment.start),
-        rule: "no-unexplained-suppression",
-        message: "Lint or security suppressions require a concrete explanation after '-- '",
-      });
+      report(
+        comment,
+        "no-unexplained-suppression",
+        "Lint or security suppressions require a concrete explanation after '-- '",
+      );
     }
   }
 
   const inDesktopSrc = file.startsWith("apps/desktop/src/");
-  const inScripts = file.startsWith("scripts/") && !isTestFile(file);
+  const inScripts = file.startsWith("scripts/");
   const inTests = isTestFile(file);
   checkCode(program, comments, {
     inTests,
     browser:
       file.startsWith("apps/desktop/tests/e2e/") || file.startsWith("apps/desktop/tests/support/"),
-    report(node, rule, message) {
-      findings.push({ file, line: lineAt(normalized, node.start), rule, message });
-    },
+    report,
   });
   const cpBindings = inScripts
     ? collectChildProcessBindings(moduleInfo)
     : { named: new Map(), namespaces: new Set() };
 
+  function checkDynamicCall(node) {
+    const callee = node.callee;
+    if (callee?.type === "Identifier" && (callee.name === "eval" || callee.name === "Function")) {
+      report(node, "no-dangerous-dom-or-eval", `Avoid ${callee.name}() dynamic code execution`);
+    }
+    if (callee?.type === "MemberExpression") {
+      const prop = memberPropertyName(callee.property);
+      if (
+        prop === "eval" &&
+        callee.object?.type === "Identifier" &&
+        (callee.object.name === "globalThis" || callee.object.name === "window")
+      ) {
+        report(
+          node,
+          "no-dangerous-dom-or-eval",
+          `Avoid ${callee.object.name}.eval() dynamic code execution`,
+        );
+      }
+      if (
+        inDesktopSrc &&
+        (prop === "insertAdjacentHTML" ||
+          ((prop === "write" || prop === "writeln") &&
+            callee.object?.type === "Identifier" &&
+            callee.object.name === "document"))
+      ) {
+        report(node, "no-dangerous-dom-or-eval", `Avoid DOM HTML injection via ${prop}()`);
+      }
+    }
+  }
+
+  function childProcessMethod({ callee, arguments: args }) {
+    if (
+      callee.type === "MemberExpression" &&
+      callee.object.type === "Identifier" &&
+      cpBindings.namespaces.has(callee.object.name)
+    ) {
+      return memberPropertyName(callee.property);
+    }
+    if (callee.type !== "Identifier") return null;
+    const imported = cpBindings.named.get(callee.name);
+    if (imported) return imported;
+    // Bare exec calls can also come from require().
+    const arg = args[0];
+    const composed =
+      arg?.type === "TemplateLiteral" || (arg?.type === "BinaryExpression" && arg.operator === "+");
+    return composed && ["exec", "execSync"].includes(callee.name) ? callee.name : null;
+  }
+
+  function optionProperties(node) {
+    return node.arguments.flatMap((arg) =>
+      arg.type === "ObjectExpression"
+        ? arg.properties.filter((prop) => prop.type === "Property")
+        : [],
+    );
+  }
+
+  function checkShellCall(node) {
+    const method = childProcessMethod(node);
+    if ((method === "exec" || method === "execSync") && !isStaticStringExpr(node.arguments[0])) {
+      report(
+        node,
+        "no-unsafe-script-shell",
+        `Use execFileSync/spawnSync with an argv array instead of dynamic ${method}()`,
+      );
+    }
+    if (
+      ALLOWED_SHELL_SHIM_FILES.has(file) ||
+      !["spawn", "spawnSync", "execFile", "execFileSync"].includes(method)
+    ) {
+      return;
+    }
+    for (const prop of optionProperties(node)) {
+      if (memberPropertyName(prop.key) !== "shell") continue;
+      if (prop.value.type === "Literal" && prop.value.value === false) continue;
+      report(
+        prop,
+        "no-unsafe-script-shell",
+        "Avoid shell execution options in scripts. Invoke binaries directly with argv arrays",
+      );
+    }
+  }
+
+  function unconditional(value) {
+    return (
+      value.type === "TemplateLiteral" ||
+      (value.type === "Literal" && (typeof value.value === "string" || value.value === true))
+    );
+  }
+
+  function checkTestCall(node) {
+    const callee = node.callee;
+    if (
+      callee?.type === "Identifier" &&
+      ["fit", "fdescribe", "xit", "xdescribe"].includes(callee.name)
+    ) {
+      report(
+        node,
+        "no-hidden-test-skip",
+        `Remove focused or disabled test call '${callee.name}()'`,
+      );
+    }
+
+    const chain = collectCalleeChain(callee);
+    const rootName = chain[0];
+    if (!["test", "it", "describe", "suite"].includes(rootName ?? "")) return;
+    const modifiers = chain.slice(1);
+    if (modifiers.includes("only")) {
+      report(node, "no-hidden-test-skip", `Remove focused test '${chain.join(".")}()'`);
+    }
+    if (modifiers.includes("skip") || modifiers.includes("fixme")) {
+      const firstArg = node.arguments[0];
+      if (!firstArg || unconditional(firstArg)) {
+        report(node, "no-hidden-test-skip", `Remove unconditional '${chain.join(".")}()'`);
+      }
+    }
+
+    for (const prop of optionProperties(node)) {
+      const name = memberPropertyName(prop.key);
+      if ((name === "skip" || name === "only") && unconditional(prop.value)) {
+        report(prop, "no-hidden-test-skip", `Remove '${name}' option on test call`);
+      }
+    }
+  }
+
+  function checkHtmlProp(node, name) {
+    if (inDesktopSrc && name === "dangerouslySetInnerHTML") {
+      report(
+        node,
+        "no-dangerous-dom-or-eval",
+        "Avoid dangerouslySetInnerHTML in desktop React components (XSS risk)",
+      );
+    }
+  }
   new Visitor({
     JSXAttribute(node) {
-      if (inDesktopSrc && node.name?.name === "dangerouslySetInnerHTML") {
-        findings.push({
-          file,
-          line: lineAt(normalized, node.start),
-          rule: "no-dangerous-dom-or-eval",
-          message: "Avoid dangerouslySetInnerHTML in desktop React components (XSS risk)",
-        });
+      checkHtmlProp(node, node.name?.name);
+    },
+    ObjectExpression(node) {
+      for (const prop of node.properties) {
+        if (prop.type === "Property") checkHtmlProp(prop, memberPropertyName(prop.key));
       }
     },
     AssignmentExpression(node) {
       if (inDesktopSrc && node.left?.type === "MemberExpression") {
         const prop = memberPropertyName(node.left.property);
         if (prop === "innerHTML" || prop === "outerHTML") {
-          findings.push({
-            file,
-            line: lineAt(normalized, node.start),
-            rule: "no-dangerous-dom-or-eval",
-            message: `Avoid assigning .${prop} directly (XSS risk)`,
-          });
+          report(node, "no-dangerous-dom-or-eval", `Avoid assigning .${prop} directly (XSS risk)`);
         }
       }
     },
@@ -504,12 +629,11 @@ export function inspectJsTsSource(rawFile, source) {
         node.callee?.type === "Identifier" &&
         node.callee.name === "Function"
       ) {
-        findings.push({
-          file,
-          line: lineAt(normalized, node.start),
-          rule: "no-dangerous-dom-or-eval",
-          message: "Avoid dynamic code execution with new Function()",
-        });
+        report(
+          node,
+          "no-dangerous-dom-or-eval",
+          "Avoid dynamic code execution with new Function()",
+        );
       }
     },
     VariableDeclarator(node) {
@@ -519,12 +643,11 @@ export function inspectJsTsSource(rawFile, source) {
           if (!("key" in prop)) continue;
           const envKey = memberPropertyName(prop.key);
           if (envKey && CLIENT_SECRET_ENVS.has(envKey)) {
-            findings.push({
-              file,
-              line: lineAt(normalized, prop.start),
-              rule: "no-client-provider-secrets",
-              message: `Desktop UI code must not destructure server/provider credential env '${envKey}'`,
-            });
+            report(
+              prop,
+              "no-client-provider-secrets",
+              `Desktop UI code must not destructure server/provider credential env '${envKey}'`,
+            );
           }
         }
       }
@@ -534,172 +657,18 @@ export function inspectJsTsSource(rawFile, source) {
       if (isEnvContainer(node.object)) {
         const envKey = memberPropertyName(node.property);
         if (envKey && CLIENT_SECRET_ENVS.has(envKey)) {
-          findings.push({
-            file,
-            line: lineAt(normalized, node.start),
-            rule: "no-client-provider-secrets",
-            message: `Desktop UI code must not read server/provider credential env '${envKey}'`,
-          });
+          report(
+            node,
+            "no-client-provider-secrets",
+            `Desktop UI code must not read server/provider credential env '${envKey}'`,
+          );
         }
       }
     },
     CallExpression(node) {
-      const callee = node.callee;
-      if (inDesktopSrc || inScripts) {
-        if (
-          callee?.type === "Identifier" &&
-          (callee.name === "eval" || callee.name === "Function")
-        ) {
-          findings.push({
-            file,
-            line: lineAt(normalized, node.start),
-            rule: "no-dangerous-dom-or-eval",
-            message: `Avoid ${callee.name}() dynamic code execution`,
-          });
-        }
-        if (callee?.type === "MemberExpression") {
-          const prop = memberPropertyName(callee.property);
-          if (
-            prop === "eval" &&
-            callee.object?.type === "Identifier" &&
-            (callee.object.name === "globalThis" || callee.object.name === "window")
-          ) {
-            findings.push({
-              file,
-              line: lineAt(normalized, node.start),
-              rule: "no-dangerous-dom-or-eval",
-              message: `Avoid ${callee.object.name}.eval() dynamic code execution`,
-            });
-          }
-          if (
-            inDesktopSrc &&
-            (prop === "insertAdjacentHTML" ||
-              ((prop === "write" || prop === "writeln") &&
-                callee.object?.type === "Identifier" &&
-                callee.object.name === "document"))
-          ) {
-            findings.push({
-              file,
-              line: lineAt(normalized, node.start),
-              rule: "no-dangerous-dom-or-eval",
-              message: `Avoid DOM HTML injection via ${prop}()`,
-            });
-          }
-        }
-      }
-
-      if (inScripts) {
-        let cpFn = null;
-        if (callee?.type === "Identifier" && cpBindings.named.has(callee.name)) {
-          cpFn = cpBindings.named.get(callee.name);
-        } else if (
-          callee?.type === "MemberExpression" &&
-          callee.object?.type === "Identifier" &&
-          cpBindings.namespaces.has(callee.object.name)
-        ) {
-          cpFn = memberPropertyName(callee.property);
-        }
-
-        if ((cpFn === "exec" || cpFn === "execSync") && !isStaticStringExpr(node.arguments[0])) {
-          findings.push({
-            file,
-            line: lineAt(normalized, node.start),
-            rule: "no-unsafe-script-shell",
-            message: `Use execFileSync/spawnSync with an argv array instead of dynamic ${cpFn}()`,
-          });
-        }
-        if (
-          (cpFn === "spawn" ||
-            cpFn === "spawnSync" ||
-            cpFn === "execFile" ||
-            cpFn === "execFileSync") &&
-          !ALLOWED_SHELL_SHIM_FILES.has(file)
-        ) {
-          for (const arg of node.arguments) {
-            if (arg?.type !== "ObjectExpression") continue;
-            for (const prop of arg.properties) {
-              if (prop.type === "Property" && memberPropertyName(prop.key) === "shell") {
-                const isExplicitFalse =
-                  prop.value?.type === "Literal" && prop.value.value === false;
-                if (!isExplicitFalse) {
-                  findings.push({
-                    file,
-                    line: lineAt(normalized, prop.start),
-                    rule: "no-unsafe-script-shell",
-                    message:
-                      "Avoid shell execution options in scripts; invoke binaries directly with argv arrays",
-                  });
-                }
-              }
-            }
-          }
-        }
-      }
-
-      if (inTests) {
-        if (
-          callee?.type === "Identifier" &&
-          ["fit", "fdescribe", "xit", "xdescribe"].includes(callee.name)
-        ) {
-          findings.push({
-            file,
-            line: lineAt(normalized, node.start),
-            rule: "no-hidden-test-skip",
-            message: `Remove focused or disabled test call '${callee.name}()'`,
-          });
-        }
-
-        const chain = collectCalleeChain(callee);
-        const rootName = chain[0];
-        if (["test", "it", "describe", "suite"].includes(rootName ?? "")) {
-          const modifiers = chain.slice(1);
-          if (modifiers.includes("only")) {
-            findings.push({
-              file,
-              line: lineAt(normalized, node.start),
-              rule: "no-hidden-test-skip",
-              message: `Remove focused test '${chain.join(".")}()'`,
-            });
-          }
-          if (modifiers.includes("skip") || modifiers.includes("fixme")) {
-            const firstArg = node.arguments[0];
-            const isUnconditional =
-              !firstArg ||
-              firstArg.type === "TemplateLiteral" ||
-              (firstArg.type === "Literal" &&
-                (typeof firstArg.value === "string" || firstArg.value === true));
-            if (isUnconditional) {
-              findings.push({
-                file,
-                line: lineAt(normalized, node.start),
-                rule: "no-hidden-test-skip",
-                message: `Remove unconditional '${chain.join(".")}()'`,
-              });
-            }
-          }
-          // Catch node:test options object: test("name", { skip: true | "msg", only: true }, fn)
-          for (const arg of node.arguments) {
-            if (arg?.type !== "ObjectExpression") continue;
-            for (const prop of arg.properties) {
-              if (prop.type !== "Property") continue;
-              const optName = memberPropertyName(prop.key);
-              if (optName !== "skip" && optName !== "only") continue;
-              const isTrueOrString =
-                prop.value?.type === "TemplateLiteral" ||
-                (prop.value?.type === "Literal" &&
-                  (prop.value.value === true || typeof prop.value.value === "string"));
-              if (isTrueOrString) {
-                findings.push({
-                  file,
-                  line: lineAt(normalized, prop.start),
-                  rule: "no-hidden-test-skip",
-                  message: `Remove '${optName}' option on test call`,
-                });
-              }
-            }
-          }
-        }
-      }
+      if (inDesktopSrc || inScripts) checkDynamicCall(node);
+      if (inScripts) checkShellCall(node);
+      if (inTests) checkTestCall(node);
     },
   }).visit(program);
 

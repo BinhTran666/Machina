@@ -90,6 +90,40 @@ test("safe PR workflow passes all workflow security and structure policies", () 
   assert.deepEqual(findings, []);
 });
 
+test("workflow policy checks flow mappings and ignores commented examples", () => {
+  const flow = SAFE_WORKFLOW.replace(
+    '      - run: echo "ok"',
+    "      - { uses: actions/checkout@v7 }",
+  );
+  assert.ok(validateWorkflowText("ci.yml", flow).some((f) => f.rule === "pin-action-sha"));
+  assert.deepEqual(
+    validateWorkflowText("ci.yml", `${SAFE_WORKFLOW}\n# \${{ secrets.EXAMPLE }}`),
+    [],
+  );
+});
+
+test("duplicate YAML keys cannot hide workflow steps", () => {
+  const duplicate = SAFE_WORKFLOW.replace("    steps:", "    steps: []\n    steps:");
+  assert.ok(
+    validateWorkflowText("ci.yml", duplicate).some((f) => f.rule === "invalid-workflow-yaml"),
+  );
+});
+
+test("aliases cannot hide a step from the workflow policy", () => {
+  const alias = SAFE_WORKFLOW.replace(
+    '      - run: echo "ok"',
+    "      - &command { run: echo hello }\n      - *command",
+  );
+  assert.ok(validateWorkflowText("ci.yml", alias).some((f) => f.rule === "invalid-workflow-yaml"));
+});
+
+test("host names outside the verify matrix do not satisfy coverage", () => {
+  const mutated = SAFE_WORKFLOW.replace(", macos-26]", "]\n    name: macos-26");
+  assert.ok(
+    validateWorkflowText("ci.yml", mutated).some((f) => f.rule === "verify-matrix-coverage"),
+  );
+});
+
 test("rejects unpinned third-party actions including zero-indent steps, multi-space dashes, and reusable jobs", () => {
   const mutated = SAFE_WORKFLOW.replace(
     "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",

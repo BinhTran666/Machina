@@ -3,7 +3,6 @@ import { appendFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { collectMtsScriptTargets } from "./semgrep-targets.mts";
 
 const BLOCKING_SEVERITIES = new Set(["ERROR", "HIGH", "CRITICAL"]);
 
@@ -143,18 +142,8 @@ export function formatSemgrepSummary(evaluation) {
   return lines.join("\n");
 }
 
-export function semgrepRepoScanArgs(rulesFile = ".semgrep/machina.yml", baseDir = ".") {
-  return [
-    "scan",
-    "--config",
-    rulesFile,
-    "--metrics=off",
-    "--disable-version-check",
-    "--json",
-    "--scan-unknown-extensions",
-    ".",
-    ...collectMtsScriptTargets(baseDir),
-  ];
+export function semgrepRepoScanArgs(rulesFile = ".semgrep/machina.yml") {
+  return ["scan", "--config", rulesFile, "--metrics=off", "--disable-version-check", "--json", "."];
 }
 
 function runSemgrepCli() {

@@ -3,53 +3,13 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml";
+
 const PINNED_ACTION_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$/;
-const BLOCK_SCALAR_RE = /^[|>](?:[+-]\d*|\d+[+-]?)?$/;
+
 const FORBIDDEN_ARTIFACT_PATH_RE = /(?:^|\/)(?:\.env|test-results|trace\.zip|check-diff-cache)/i;
 const REQUIRED_VERIFY_HOSTS = ["ubuntu-24.04", "windows-2025", "macos-26"];
 const REQUIRED_CI_JOBS = ["fast-checks", "verify", "dependencies", "security"];
-
-function stripComment(raw) {
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-    if (ch === "'" && !inDouble) inSingle = !inSingle;
-    else if (ch === '"' && !inSingle) inDouble = !inDouble;
-    else if (ch === "#" && !inSingle && !inDouble && (i === 0 || /\s/.test(raw[i - 1]))) {
-      return raw.slice(0, i).trimEnd();
-    }
-  }
-  return raw.trimEnd();
-}
-
-function indentOf(line) {
-  let count = 0;
-  while (count < line.length && line[count] === " ") count += 1;
-  return count;
-}
-
-function parseMappingEntry(cleanedTrimmed) {
-  const match = /^(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\s*:(?:\s+(.*)|\s*)$/.exec(
-    cleanedTrimmed,
-  );
-  if (!match) return null;
-  return {
-    key: match[1] ?? match[2] ?? match[3],
-    value: (match[4] ?? "").trim(),
-  };
-}
-
-function unquoteScalar(raw) {
-  const trimmed = raw.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
 
 function hasDisallowedSecretReference(line) {
   if (!/\$\{\{/.test(line)) return false;
@@ -84,610 +44,227 @@ export function isStrictDefaultBranchPushGuard(rawExpr) {
   return /\bgithub\.event_name\s*==\s*['"]push['"]/.test(withoutBranchOr);
 }
 
-function parseTopLevelBlocks(lines) {
-  const blocks = new Map();
-  let current = null;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (!line.trim() || line.trimStart().startsWith("#")) continue;
-    if (indentOf(line) === 0) {
-      const parsed = parseMappingEntry(stripComment(line).trim());
-      if (!parsed) continue;
-      current = { key: parsed.key, inline: parsed.value, line: i + 1, entries: [] };
-      blocks.set(parsed.key, current);
-    } else if (current) {
-      current.entries.push({ line: i + 1, text: line });
-    }
-  }
-  return blocks;
+function field(node: unknown, key: string) {
+  return isMap(node) ? node.get(key, true) : undefined;
 }
 
-function parseJobs(jobsBlock) {
-  const jobs = new Map();
-  if (!jobsBlock) return jobs;
-  let jobIndent = null;
-  let current = null;
-  for (const entry of jobsBlock.entries) {
-    const cleaned = stripComment(entry.text);
-    const trimmed = cleaned.trim();
-    if (!trimmed) continue;
-    const indent = indentOf(entry.text);
-    if (jobIndent === null) jobIndent = indent;
-    if (indent === jobIndent) {
-      const parsed = parseMappingEntry(trimmed);
-      if (parsed && parsed.value === "") {
-        current = { id: parsed.key, line: entry.line, indent, entries: [] };
-        jobs.set(parsed.key, current);
-      }
-    } else if (current) {
-      current.entries.push(entry);
-    }
-  }
-  return jobs;
+function scalar(node: unknown) {
+  return isScalar(node) && node.value != null ? String(node.value) : "";
 }
 
-function jobChildIndent(job) {
-  for (const entry of job.entries) {
-    const cleaned = stripComment(entry.text).trim();
-    if (!cleaned) continue;
-    return indentOf(entry.text);
-  }
-  return job.indent + 2;
+function values(node: unknown) {
+  if (isMap(node)) return node.items.map(({ key }) => scalar(key));
+  return isSeq(node) ? node.items.map(scalar) : [scalar(node)];
 }
 
-function parseSteps(job) {
-  const steps = [];
-  const childIndent = jobChildIndent(job);
-  let inSteps = false;
-  let stepsIndent = -1;
-  let stepDashIndent = null;
-  let current = null;
+function readOnly(node: unknown) {
+  return (
+    isMap(node) &&
+    node.items.every(
+      ({ key, value }) =>
+        scalar(value) === "none" || (scalar(key) === "contents" && scalar(value) === "read"),
+    )
+  );
+}
 
-  for (const entry of job.entries) {
-    const indent = indentOf(entry.text);
-    const trimmed = entry.text.trim();
-    if (!trimmed || trimmed.startsWith("#")) {
-      if (current) current.entries.push(entry);
-      continue;
-    }
+type Report = (node: unknown, rule: string, message: string) => void;
 
-    if (!inSteps) {
-      if (indent === childIndent) {
-        const parsed = parseMappingEntry(stripComment(trimmed));
-        if (parsed && parsed.key === "steps" && parsed.value === "") {
-          inSteps = true;
-          stepsIndent = indent;
-        }
-      }
-      continue;
-    }
+function checkPin(node: unknown, report: Report) {
+  const uses = scalar(node);
+  if (!uses.startsWith("./") && !PINNED_ACTION_RE.test(uses)) {
+    report(
+      node,
+      "pin-action-sha",
+      "Pin actions and reusable workflows to a full 40-character commit SHA",
+    );
+  }
+}
 
-    const dashMatch = /^(-\s+)(.*)$/.exec(trimmed);
-    if (indent < stepsIndent || (indent === stepsIndent && !dashMatch)) {
-      break;
-    }
-
+function checkStep(step: unknown, pr: boolean, cold: boolean, report: Report) {
+  const run = field(step, "run");
+  if (scalar(run).includes("${{")) {
+    report(
+      run,
+      "no-unsafe-run-interpolation",
+      "Pass dynamic GitHub expressions via step env instead of interpolating them in shell scripts",
+    );
+  }
+  const uses = field(step, "uses");
+  if (!uses) return;
+  checkPin(uses, report);
+  const action = scalar(uses).split("@")[0];
+  const inputs = field(step, "with");
+  const input = (key: string) => scalar(field(inputs, key));
+  if (action === "actions/checkout" && input("persist-credentials") !== "false") {
+    report(uses, "checkout-persist-credentials", "Set persist-credentials to false on checkout");
+  }
+  if (action === "actions/upload-artifact") {
+    const days = Number(input("retention-days"));
     if (
-      dashMatch &&
-      (stepDashIndent === null || indent === stepDashIndent || indent === stepsIndent)
+      !Number.isFinite(days) ||
+      days <= 0 ||
+      days > 7 ||
+      FORBIDDEN_ARTIFACT_PATH_RE.test(input("path"))
     ) {
-      stepDashIndent = indent;
-      const keyIndent = indent + dashMatch[1].length;
-      current = {
-        line: entry.line,
-        keyIndent,
-        entries: [
-          {
-            line: entry.line,
-            text: `${" ".repeat(keyIndent)}${dashMatch[2]}`,
-          },
-        ],
-      };
-      steps.push(current);
-    } else if (current) {
-      current.entries.push(entry);
+      report(
+        uses,
+        "minimal-safe-artifacts",
+        "Keep artifacts for at most 7 days and exclude raw traces and credentials",
+      );
     }
   }
-
-  return steps.map(extractStepFields);
+  if (!pr && !cold) return;
+  const rust = action === "Swatinem/rust-cache";
+  const cacheAction = action === "actions/cache" || action.startsWith("actions/cache/");
+  const implicitCache =
+    (action === "actions/setup-node" &&
+      (field(inputs, "cache") !== undefined || input("package-manager-cache") !== "false")) ||
+    (action === "astral-sh/setup-uv" && input("enable-cache") !== "false");
+  if (cold && (rust || cacheAction || implicitCache)) {
+    report(uses, "cold-cache-no-restore", "Disable cache restores and writes in cold-cache-verify");
+  }
+  if (pr) {
+    const writes = action === "actions/cache" || action === "actions/cache/save";
+    if (
+      implicitCache ||
+      (rust && !isStrictDefaultBranchPushGuard(input("save-if"))) ||
+      (writes && !isStrictDefaultBranchPushGuard(scalar(field(step, "if"))))
+    ) {
+      report(
+        uses,
+        "isolate-pr-cache-writes",
+        "Disable implicit caching and restrict saves to default-branch pushes",
+      );
+    }
+  }
 }
 
-function extractStepFields(step) {
-  const fields = {
-    line: step.line,
-    uses: null,
-    usesLine: step.line,
-    ifExpr: null,
-    withBlock: new Map(),
-    runBlocks: [],
+function checkGate(jobs: unknown, report: Report) {
+  const verify = field(jobs, "verify");
+  const strategy = field(verify, "strategy");
+  const hosts = field(field(strategy, "matrix"), "os");
+  if (
+    scalar(field(strategy, "fail-fast")) !== "false" ||
+    !isSeq(hosts) ||
+    !REQUIRED_VERIFY_HOSTS.every((host) => values(hosts).includes(host))
+  ) {
+    report(
+      verify,
+      "verify-matrix-coverage",
+      `Disable fail-fast and include ${REQUIRED_VERIFY_HOSTS.join(", ")} in the verify matrix`,
+    );
+  }
+  const gate = field(jobs, "ci-required");
+  const needs = field(gate, "needs");
+  if (
+    scalar(field(gate, "if")) !== "always()" ||
+    !isSeq(needs) ||
+    !REQUIRED_CI_JOBS.every((job) => values(needs).includes(job))
+  ) {
+    report(
+      gate,
+      "ci-required-structure",
+      `Run ci-required with always() after ${REQUIRED_CI_JOBS.join(", ")}`,
+    );
+  }
+}
+
+export function validateWorkflowText(file: string, content: string) {
+  const lineCounter = new LineCounter();
+  const doc = parseDocument(content, { lineCounter });
+  const findings: { file: string; line: number; rule: string; message: string }[] = [];
+  const report: Report = (node, rule, message) => {
+    const offset = isNode(node) ? node.range?.[0] : undefined;
+    findings.push({
+      file,
+      line: offset == null ? 1 : lineCounter.linePos(offset).line,
+      rule,
+      message,
+    });
   };
-  const keyIndent = step.keyIndent;
-  let activeKey = null;
-  let activeBlockIndent = -1;
-
-  for (const entry of step.entries) {
-    const indent = indentOf(entry.text);
-    const trimmed = entry.text.trim();
-    if (!trimmed || trimmed.startsWith("#")) {
-      if (activeKey === "run") {
-        fields.runBlocks[fields.runBlocks.length - 1].lines.push(entry);
-      }
-      continue;
-    }
-
-    if (activeKey === "run" && indent > activeBlockIndent) {
-      fields.runBlocks[fields.runBlocks.length - 1].lines.push(entry);
-      continue;
-    }
-    if (activeKey === "with" && indent > activeBlockIndent) {
-      const cleaned = stripComment(trimmed);
-      const parsed = parseMappingEntry(cleaned);
-      if (parsed) {
-        fields.withBlock.set(parsed.key, {
-          value: unquoteScalar(parsed.value),
-          line: entry.line,
-          extraLines: [],
-        });
-      } else if (fields.withBlock.size > 0) {
-        const lastKey = [...fields.withBlock.keys()].at(-1);
-        fields.withBlock.get(lastKey).extraLines.push({ line: entry.line, text: cleaned });
-      }
-      continue;
-    }
-
-    activeKey = null;
-    if (indent !== keyIndent) continue;
-    const cleaned = stripComment(trimmed);
-    const parsed = parseMappingEntry(cleaned);
-    if (!parsed) continue;
-    const { key, value: val } = parsed;
-    if (key === "uses") {
-      fields.uses = unquoteScalar(val);
-      fields.usesLine = entry.line;
-    } else if (key === "if") {
-      fields.ifExpr = unquoteScalar(val);
-    } else if (key === "with") {
-      activeKey = "with";
-      activeBlockIndent = indent;
-    } else if (key === "run") {
-      if (BLOCK_SCALAR_RE.test(val)) {
-        activeKey = "run";
-        activeBlockIndent = indent;
-        fields.runBlocks.push({ line: entry.line, lines: [] });
-      } else {
-        fields.runBlocks.push({ line: entry.line, lines: [{ line: entry.line, text: val }] });
-      }
-    }
-  }
-  return fields;
-}
-
-function checkPermissionsBlock(file, block, findings, contextLabel) {
-  if (!block) {
-    findings.push({
+  if (doc.errors.length) {
+    return doc.errors.map((error) => ({
       file,
-      line: 1,
-      rule: "read-only-permissions",
-      message: `${contextLabel} must declare explicit read-only permissions`,
-    });
-    return;
+      line: lineCounter.linePos(error.pos[0]).line,
+      rule: "invalid-workflow-yaml",
+      message: error.code,
+    }));
   }
-  if (block.inline) {
-    if (block.inline !== "{}") {
-      findings.push({
-        file,
-        line: block.line,
-        rule: "read-only-permissions",
-        message: `${contextLabel} has unsafe inline permissions: ${block.inline}`,
-      });
-    }
-    return;
-  }
-  if (block.entries.length === 0) {
-    findings.push({
-      file,
-      line: block.line,
-      rule: "read-only-permissions",
-      message: `${contextLabel} has an empty permissions block`,
-    });
-    return;
-  }
-  for (const entry of block.entries) {
-    const cleaned = stripComment(entry.text).trim();
-    if (!cleaned) continue;
-    const parsed = parseMappingEntry(cleaned);
-    if (!parsed) continue;
-    const scope = parsed.key;
-    const access = unquoteScalar(parsed.value);
-    if (access !== "read" && access !== "none") {
-      findings.push({
-        file,
-        line: entry.line,
-        rule: "read-only-permissions",
-        message: `${contextLabel} grants non-read permission (${scope}: ${access})`,
-      });
-    }
-    if (scope !== "contents" && access !== "none") {
-      findings.push({
-        file,
-        line: entry.line,
-        rule: "read-only-permissions",
-        message: `${contextLabel} requests unnecessary permission scope (${scope}: ${access})`,
-      });
-    }
-  }
-}
-
-function checkJobPermissions(file, job, findings) {
-  const childIndent = jobChildIndent(job);
-  let inPerm = false;
-  for (const entry of job.entries) {
-    const indent = indentOf(entry.text);
-    const cleaned = stripComment(entry.text).trim();
-    if (!cleaned) continue;
-    if (indent === childIndent) {
-      const parsed = parseMappingEntry(cleaned);
-      if (parsed && parsed.key === "permissions") {
-        if (parsed.value && parsed.value !== "{}") {
-          findings.push({
-            file,
-            line: entry.line,
-            rule: "read-only-permissions",
-            message: `Job '${job.id}' sets unsafe inline permissions: ${parsed.value}`,
-          });
-        }
-        inPerm = !parsed.value;
-        continue;
+  visit(doc, {
+    Alias(_, node) {
+      report(
+        node,
+        "invalid-workflow-yaml",
+        "Use explicit workflow fields so policy can inspect their values",
+      );
+    },
+    Scalar(_, node) {
+      if (hasDisallowedSecretReference(scalar(node))) {
+        report(
+          node,
+          "no-secrets-in-pr-workflow",
+          "Workflows must remain secret-free without explicit authorization",
+        );
       }
-    }
-    if (inPerm) {
-      if (indent <= childIndent) {
-        inPerm = false;
-        continue;
-      }
-      const parsed = parseMappingEntry(cleaned);
-      if (!parsed) continue;
-      const scope = parsed.key;
-      const access = unquoteScalar(parsed.value);
-      if (access !== "read" && access !== "none") {
-        findings.push({
-          file,
-          line: entry.line,
-          rule: "read-only-permissions",
-          message: `Job '${job.id}' escalates permission (${scope}: ${access})`,
-        });
-      } else if (scope !== "contents" && access !== "none") {
-        findings.push({
-          file,
-          line: entry.line,
-          rule: "read-only-permissions",
-          message: `Job '${job.id}' requests unnecessary permission scope (${scope}: ${access})`,
-        });
-      }
-    }
+    },
+  });
+  const root = doc.contents;
+  const on = field(root, "on");
+  const events = values(on);
+  const pr = events.includes("pull_request");
+  if (events.includes("pull_request_target") || events.includes("workflow_run")) {
+    report(
+      on,
+      "no-privileged-pr-trigger",
+      "Privileged pull_request_target and workflow_run triggers are forbidden",
+    );
   }
-}
-
-function parseNeedsList(job) {
-  const childIndent = jobChildIndent(job);
-  const needs = [];
-  let inNeeds = false;
-  for (const entry of job.entries) {
-    const indent = indentOf(entry.text);
-    const cleaned = stripComment(entry.text).trim();
-    if (!cleaned) continue;
-    if (indent === childIndent) {
-      const parsed = parseMappingEntry(cleaned);
-      if (parsed && parsed.key === "needs") {
-        const inline = parsed.value;
-        if (inline.startsWith("[") && inline.endsWith("]")) {
-          for (const item of inline.slice(1, -1).split(",")) {
-            const name = unquoteScalar(item);
-            if (name) needs.push(name);
-          }
-        } else if (inline) {
-          needs.push(unquoteScalar(inline));
-        } else {
-          inNeeds = true;
-        }
-        continue;
-      }
-    }
-    if (inNeeds) {
-      if (indent < childIndent || (indent === childIndent && !cleaned.startsWith("-"))) break;
-      const item = /^-\s+(.+)$/.exec(cleaned);
-      if (item) needs.push(unquoteScalar(item[1]));
-    }
+  const permissions = field(root, "permissions");
+  if (!readOnly(permissions)) {
+    report(
+      permissions,
+      "read-only-permissions",
+      "Declare explicit permissions limited to contents read",
+    );
   }
-  return needs;
-}
-
-function getJobScalar(job, key) {
-  const childIndent = jobChildIndent(job);
-  for (const entry of job.entries) {
-    if (indentOf(entry.text) !== childIndent) continue;
-    const cleaned = stripComment(entry.text).trim();
-    const parsed = parseMappingEntry(cleaned);
-    if (parsed && parsed.key === key) {
-      return { value: unquoteScalar(parsed.value), line: entry.line };
-    }
-  }
-  return null;
-}
-
-export function validateWorkflowText(file, content) {
-  const findings = [];
-  const lines = content.replaceAll("\r\n", "\n").split("\n");
-  const blocks = parseTopLevelBlocks(lines);
-  const onBlock = blocks.get("on");
-  const onText = [
-    onBlock?.inline ?? "",
-    ...(onBlock?.entries.map((e) => stripComment(e.text)) ?? []),
-  ].join("\n");
-  const isPullRequestWorkflow = /\bpull_request\b/.test(onText);
-
-  if (/\bpull_request_target\b|\bworkflow_run\b/.test(onText)) {
-    findings.push({
-      file,
-      line: onBlock?.line ?? 1,
-      rule: "no-privileged-pr-trigger",
-      message: "Privileged pull_request_target and workflow_run triggers are forbidden",
-    });
-  }
-
-  checkPermissionsBlock(file, blocks.get("permissions"), findings, "Top-level workflow");
-
-  const concurrency = blocks.get("concurrency");
+  const concurrency = field(root, "concurrency");
   if (!concurrency) {
-    findings.push({
-      file,
-      line: 1,
-      rule: "require-concurrency",
-      message: "Workflow must declare a concurrency group",
-    });
-  } else if (isPullRequestWorkflow) {
-    const cancelEntry = concurrency.entries.find((e) => {
-      const parsed = parseMappingEntry(stripComment(e.text).trim());
-      return parsed?.key === "cancel-in-progress";
-    });
-    const cancelValue = cancelEntry
-      ? unquoteScalar(parseMappingEntry(stripComment(cancelEntry.text).trim())?.value ?? "")
-      : "";
-    if (!cancelEntry || cancelValue === "true" || !/pull_request/.test(cancelValue)) {
-      findings.push({
-        file,
-        line: cancelEntry?.line ?? concurrency.line,
-        rule: "pr-only-cancel",
-        message:
-          "PR workflows must only cancel superseded pull_request runs (never default-branch pushes)",
-      });
-    }
+    report(root, "require-concurrency", "Workflow must declare a concurrency group");
+  } else if (pr && !scalar(field(concurrency, "cancel-in-progress")).includes("pull_request")) {
+    report(concurrency, "pr-only-cancel", "Only cancel superseded pull_request runs");
   }
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const cleaned = stripComment(lines[i]);
-    if (hasDisallowedSecretReference(cleaned)) {
-      findings.push({
-        file,
-        line: i + 1,
-        rule: "no-secrets-in-pr-workflow",
-        message: "Workflows must remain secret-free without explicit authorization",
-      });
-    }
-  }
-
-  const jobs = parseJobs(blocks.get("jobs"));
-  if (jobs.size === 0) {
-    findings.push({ file, line: 1, rule: "require-jobs", message: "Workflow defines no jobs" });
+  const jobs = field(root, "jobs");
+  if (!isMap(jobs) || !jobs.items.length) {
+    report(jobs, "require-jobs", "Workflow defines no jobs");
     return findings;
   }
-
-  for (const job of jobs.values()) {
-    checkJobPermissions(file, job, findings);
-    const jobUses = getJobScalar(job, "uses");
-    if (jobUses) {
-      if (!jobUses.value.startsWith("./") && !PINNED_ACTION_RE.test(jobUses.value)) {
-        findings.push({
-          file,
-          line: jobUses.line,
-          rule: "pin-action-sha",
-          message: `Reusable workflow '${jobUses.value}' must be pinned to a full 40-character commit SHA`,
-        });
-      }
+  for (const { key, value: job } of jobs.items) {
+    const permissions = field(job, "permissions");
+    if (permissions && !readOnly(permissions)) {
+      report(
+        permissions,
+        "read-only-permissions",
+        "Job permissions must be limited to contents read",
+      );
+    }
+    const uses = field(job, "uses");
+    if (uses) {
+      checkPin(uses, report);
       continue;
     }
-
-    const timeout = getJobScalar(job, "timeout-minutes");
-    const timeoutVal = timeout ? Number(timeout.value) : Number.NaN;
-    if (!timeout || !Number.isFinite(timeoutVal) || timeoutVal <= 0 || timeoutVal > 60) {
-      findings.push({
-        file,
-        line: timeout?.line ?? job.line,
-        rule: "require-job-timeout",
-        message: `Job '${job.id}' must declare a bounded timeout-minutes (1..60)`,
-      });
+    const timeout = field(job, "timeout-minutes");
+    const minutes = Number(scalar(timeout));
+    if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 60) {
+      report(timeout ?? key, "require-job-timeout", "Declare a job timeout of 1 to 60 minutes");
     }
-
-    const steps = parseSteps(job);
-    for (const step of steps) {
-      if (step.uses) {
-        if (!step.uses.startsWith("./") && !PINNED_ACTION_RE.test(step.uses)) {
-          findings.push({
-            file,
-            line: step.usesLine,
-            rule: "pin-action-sha",
-            message: `Action '${step.uses}' must be pinned to a full 40-character commit SHA`,
-          });
-        }
-
-        const actionName = step.uses.split("@")[0];
-        if (actionName === "actions/checkout") {
-          const persist = step.withBlock.get("persist-credentials");
-          if (persist?.value !== "false") {
-            findings.push({
-              file,
-              line: persist?.line ?? step.usesLine,
-              rule: "checkout-persist-credentials",
-              message: "actions/checkout must explicitly set persist-credentials: false",
-            });
-          }
-        }
-
-        if (isPullRequestWorkflow) {
-          if (actionName === "Swatinem/rust-cache") {
-            const saveIf = step.withBlock.get("save-if");
-            if (!saveIf || !isStrictDefaultBranchPushGuard(saveIf.value)) {
-              findings.push({
-                file,
-                line: saveIf?.line ?? step.usesLine,
-                rule: "isolate-pr-cache-writes",
-                message:
-                  "Swatinem/rust-cache in PR workflows must strictly restrict save-if to default-branch pushes",
-              });
-            }
-          }
-          if (actionName === "actions/cache" || actionName === "actions/cache/save") {
-            if (!step.ifExpr || !isStrictDefaultBranchPushGuard(step.ifExpr)) {
-              findings.push({
-                file,
-                line: step.usesLine,
-                rule: "isolate-pr-cache-writes",
-                message: `${actionName} in PR workflows must strictly guard writes to default-branch pushes (use actions/cache/restore for PRs)`,
-              });
-            }
-          }
-          if (actionName === "actions/setup-node") {
-            const cacheOpt = step.withBlock.get("cache");
-            const pkgCache = step.withBlock.get("package-manager-cache");
-            if (cacheOpt || pkgCache?.value !== "false") {
-              findings.push({
-                file,
-                line: cacheOpt?.line ?? pkgCache?.line ?? step.usesLine,
-                rule: "isolate-pr-cache-writes",
-                message:
-                  "actions/setup-node in PR workflows must disable built-in cache writes (package-manager-cache: false)",
-              });
-            }
-          }
-          if (actionName === "astral-sh/setup-uv") {
-            const enableCache = step.withBlock.get("enable-cache");
-            if (enableCache?.value !== "false") {
-              findings.push({
-                file,
-                line: enableCache?.line ?? step.usesLine,
-                rule: "isolate-pr-cache-writes",
-                message: "astral-sh/setup-uv in PR workflows must set enable-cache: false",
-              });
-            }
-          }
-        }
-
-        if (job.id === "cold-cache-verify") {
-          if (actionName.startsWith("actions/cache") || actionName === "Swatinem/rust-cache") {
-            findings.push({
-              file,
-              line: step.usesLine,
-              rule: "cold-cache-no-restore",
-              message: `cold-cache-verify must not restore or save caches (${actionName})`,
-            });
-          }
-          if (actionName === "actions/setup-node") {
-            const cacheOpt = step.withBlock.get("cache");
-            const pkgCache = step.withBlock.get("package-manager-cache");
-            if (cacheOpt || pkgCache?.value !== "false") {
-              findings.push({
-                file,
-                line: step.usesLine,
-                rule: "cold-cache-no-restore",
-                message: "cold-cache-verify setup-node must disable package-manager caching",
-              });
-            }
-          }
-          if (actionName === "astral-sh/setup-uv") {
-            const enableCache = step.withBlock.get("enable-cache");
-            if (enableCache?.value !== "false") {
-              findings.push({
-                file,
-                line: step.usesLine,
-                rule: "cold-cache-no-restore",
-                message: "cold-cache-verify setup-uv must set enable-cache: false",
-              });
-            }
-          }
-        }
-
-        if (actionName === "actions/upload-artifact") {
-          const retention = step.withBlock.get("retention-days");
-          const days = retention ? Number(retention.value) : Number.NaN;
-          const pathField = step.withBlock.get("path");
-          const pathText = [
-            pathField?.value ?? "",
-            ...(pathField?.extraLines.map((e) => e.text) ?? []),
-          ].join("\n");
-          if (
-            !Number.isFinite(days) ||
-            days <= 0 ||
-            days > 7 ||
-            FORBIDDEN_ARTIFACT_PATH_RE.test(pathText)
-          ) {
-            findings.push({
-              file,
-              line: step.usesLine,
-              rule: "minimal-safe-artifacts",
-              message:
-                "Artifact uploads must use retention-days <= 7 and never include raw traces or credentials",
-            });
-          }
-        }
-      }
-
-      for (const runBlock of step.runBlocks) {
-        for (const runLine of runBlock.lines) {
-          if (/\$\{\{/.test(runLine.text)) {
-            findings.push({
-              file,
-              line: runLine.line,
-              rule: "no-unsafe-run-interpolation",
-              message:
-                "Pass dynamic GitHub expressions via step env: instead of interpolating ${{ ... }} inside run scripts",
-            });
-          }
-        }
+    const steps = field(job, "steps");
+    if (isSeq(steps)) {
+      for (const step of steps.items) {
+        checkStep(step, pr, scalar(key) === "cold-cache-verify", report);
       }
     }
   }
-
-  if (path.basename(file) === "ci.yml") {
-    const verifyJob = jobs.get("verify");
-    const verifyText = verifyJob?.entries.map((e) => stripComment(e.text)).join("\n") ?? "";
-    if (
-      !verifyJob ||
-      !/fail-fast:\s*false/.test(verifyText) ||
-      !REQUIRED_VERIFY_HOSTS.every((host) => verifyText.includes(host))
-    ) {
-      findings.push({
-        file,
-        line: verifyJob?.line ?? 1,
-        rule: "verify-matrix-coverage",
-        message:
-          "ci.yml verify job must keep fail-fast: false and cover ubuntu-24.04, windows-2025, and macos-26",
-      });
-    }
-
-    const gateJob = jobs.get("ci-required");
-    const gateIf = gateJob ? getJobScalar(gateJob, "if") : null;
-    const gateNeeds = gateJob ? parseNeedsList(gateJob) : [];
-    const missingNeeds = REQUIRED_CI_JOBS.filter((req) => !gateNeeds.includes(req));
-    if (!gateJob || gateIf?.value !== "always()" || missingNeeds.length > 0) {
-      findings.push({
-        file,
-        line: gateJob?.line ?? 1,
-        rule: "ci-required-structure",
-        message: `ci.yml must define ci-required with if: always() and needs covering ${REQUIRED_CI_JOBS.join(", ")}`,
-      });
-    }
-  }
-
+  if (path.basename(file) === "ci.yml") checkGate(jobs, report);
   return findings;
 }
 

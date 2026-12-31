@@ -1,5 +1,4 @@
 // This contract is checked by the infrastructure suite after the frozen install.
-// The standalone workflow-policy command also runs on runners without node_modules.
 const sources =
   "apps/desktop/src apps/desktop/tests apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts apps/desktop/vitest.config.ts apps/desktop/playwright.config.ts scripts tests";
 const required = {
@@ -23,7 +22,6 @@ const required = {
   verify: ["node scripts/ci/run-verify-ci.mts"],
   security: [
     "actionlint -color",
-    "node scripts/ci/workflow-policy.mts",
     "zizmor --offline .github/workflows",
     "node scripts/ci/secret-scan.mts --run --require-binary",
     "node scripts/ci/verify-semgrep-rules.mts --require-semgrep",
