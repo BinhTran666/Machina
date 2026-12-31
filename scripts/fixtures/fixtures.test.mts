@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import {
   assertSafeLocalReferencePath,
   matchFixtureIds,
@@ -18,6 +20,146 @@ import {
   createSessionCache,
   processJsonRpcLine,
 } from "./fixtures-mcp-server.mts";
+
+const STITCH_CALLBACK_PROBE_ENV = "MACHINA_STITCH_CALLBACK_PROBE";
+const EXPECTED_STITCH = { width: 84, height: 94 };
+
+function createCompareBrowserGlobals() {
+  class ImageStub {
+    naturalWidth = 10;
+    naturalHeight = 20;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    set src(_value: string) {
+      if (!this.onload) throw new Error("Image onload handler missing");
+      this.onload();
+    }
+  }
+  const context2d = {
+    fillStyle: "",
+    font: "",
+    strokeStyle: "",
+    lineWidth: 0,
+    fillRect() {},
+    fillText() {},
+    strokeRect() {},
+    drawImage() {},
+  };
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext(kind: string) {
+      return kind === "2d" ? context2d : null;
+    },
+    toDataURL() {
+      return "data:image/png;base64,ZmFrZQ==";
+    },
+  };
+  const document = {
+    createElement(tag: string) {
+      if (tag !== "canvas") throw new Error(`Unexpected element: ${tag}`);
+      return canvas;
+    },
+  };
+  return { Image: ImageStub, document };
+}
+
+async function executeSerializedCompareCallback(source: string, args: unknown) {
+  return vm.runInNewContext(`(${source})(${JSON.stringify(args)})`, createCompareBrowserGlobals());
+}
+
+async function captureStitchCallback() {
+  const dir = mkdtempSync(join(tmpdir(), "machina-stitch-callback-"));
+  try {
+    const refPath = join(dir, "ref.png");
+    const actualPath = join(dir, "actual.png");
+    writeFileSync(refPath, "ref");
+    writeFileSync(actualPath, "actual");
+    let captured: { source: string; args: unknown } | undefined;
+    const browser = {
+      newContext: async () => ({
+        newPage: async () => ({
+          evaluate: async (fn: { toString(): string }, args: unknown) => {
+            captured = { source: fn.toString(), args };
+            return {
+              dataUrl: "data:image/png;base64,",
+              width: 1,
+              height: 1,
+              refSize: [1, 1],
+              actualSize: [1, 1],
+            };
+          },
+        }),
+        close: async () => {},
+      }),
+      close: async () => {},
+    };
+    const session = await createFixtureSession({
+      loadVite: async () => ({
+        createServer: async () => ({
+          listen: async () => {},
+          httpServer: { address: () => ({ port: 12345 }) },
+          close: async () => {},
+        }),
+      }),
+      launchBrowser: async () => ({
+        browser: browser as never,
+        server: { close: async () => {} },
+      }),
+    });
+    try {
+      await session.stitchSideBySide({
+        refPath,
+        actualPath,
+        outPath: join(dir, "out.png"),
+        refLabel: "Reference",
+        actualLabel: "Machina",
+        theme: "dark",
+      });
+    } finally {
+      await session.close();
+    }
+    if (!captured) throw new Error("stitchSideBySide did not call page.evaluate");
+    return captured;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const NATIVE_CALLBACK_PROBE = [
+  'import { readFileSync } from "node:fs";',
+  'import { runInNewContext } from "node:vm";',
+  'const { source, args } = JSON.parse(readFileSync(0, "utf8"));',
+  "class Image {",
+  "  naturalWidth = 10;",
+  "  naturalHeight = 20;",
+  "  onload = null;",
+  "  onerror = null;",
+  "  set src(_value) {",
+  '    if (!this.onload) throw new Error("Image onload handler missing");',
+  "    this.onload();",
+  "  }",
+  "}",
+  "const context2d = {",
+  '  fillStyle: "",',
+  '  font: "",',
+  '  strokeStyle: "",',
+  "  lineWidth: 0,",
+  "  fillRect() {},",
+  "  fillText() {},",
+  "  strokeRect() {},",
+  "  drawImage() {},",
+  "};",
+  "const canvas = {",
+  "  width: 0,",
+  "  height: 0,",
+  "  getContext: () => context2d,",
+  '  toDataURL: () => "data:image/png;base64,ZmFrZQ==",',
+  "};",
+  "const document = { createElement: () => canvas };",
+  'const result = await runInNewContext("(" + source + ")(" + JSON.stringify(args) + ")", { Image, document });',
+  'if (result.width !== 84 || result.height !== 94) throw new Error("Unexpected stitch result: " + JSON.stringify(result));',
+].join("\n");
 
 test("safeFixtureSlug rejects traversal and preserves distinct fixture identity", () => {
   const slashId = safeFixtureSlug("a/b:example");
@@ -151,6 +293,42 @@ test("createFixtureSession closes acquired resources on startup failure", async 
     /browser launch failed/,
   );
   assert.deepEqual(closed, ["vite"]);
+});
+
+test("fixture comparison callback serializes without tsx helper dependencies", async () => {
+  const captured = await captureStitchCallback();
+  const result = await executeSerializedCompareCallback(captured.source, captured.args);
+  assert.equal(result.width, EXPECTED_STITCH.width);
+  assert.equal(result.height, EXPECTED_STITCH.height);
+  assert.deepEqual([...result.refSize], [10, 20]);
+  assert.deepEqual([...result.actualSize], [10, 20]);
+  assert.equal(result.dataUrl, "data:image/png;base64,ZmFrZQ==");
+  if (process.env[STITCH_CALLBACK_PROBE_ENV] === "1") return;
+
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, [STITCH_CALLBACK_PROBE_ENV]: "1" };
+  delete childEnv.NODE_TEST_CONTEXT;
+  const tsx = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--test",
+      "--test-name-pattern=fixture comparison callback serializes without tsx helper dependencies",
+      fileURLToPath(import.meta.url),
+    ],
+    { encoding: "utf8", env: childEnv },
+  );
+  assert.equal(tsx.status, 0, `tsx fallback failed:\n${tsx.stdout}\n${tsx.stderr}`);
+  assert.match(
+    tsx.stdout,
+    /fixture comparison callback serializes without tsx helper dependencies/,
+  );
+
+  const native = spawnSync(process.execPath, ["--input-type=module", "-e", NATIVE_CALLBACK_PROBE], {
+    encoding: "utf8",
+    input: JSON.stringify(captured),
+  });
+  assert.equal(native.status, 0, `native Node failed:\n${native.stdout}\n${native.stderr}`);
 });
 
 test("createSessionCache clears rejected session promise and retries", async () => {

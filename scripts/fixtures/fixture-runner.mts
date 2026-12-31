@@ -281,14 +281,17 @@ function buildSession({
       const page = await context.newPage();
       const result = await page.evaluate(
         async ({ refDataUrl, actualDataUrl, leftLabel, rightLabel, themeName }) => {
-          const load = (src: string) =>
-            new Promise<HTMLImageElement>((resolve, reject) => {
-              const img = new Image();
-              img.onload = () => resolve(img);
-              img.onerror = () => reject(new Error("Failed to decode PNG for comparison."));
-              img.src = src;
-            });
-          const [left, right] = await Promise.all([load(refDataUrl), load(actualDataUrl)]);
+          const [left, right] = await Promise.all(
+            [refDataUrl, actualDataUrl].map(
+              (src) =>
+                new Promise<HTMLImageElement>((resolve, reject) => {
+                  const img = new Image();
+                  img.onload = () => resolve(img);
+                  img.onerror = () => reject(new Error("Failed to decode PNG for comparison."));
+                  img.src = src;
+                }),
+            ),
+          );
           const pad = 20;
           const headerH = 34;
           const gap = 24;
