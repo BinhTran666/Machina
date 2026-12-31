@@ -20,7 +20,7 @@ Clean-room design rules for Machina's desktop interface. Canonical tokens live i
 - **Security surfaces:** every trust, repository-approval, ACP-permission, or destructive confirmation UI wraps its root in [SecuritySurface](../apps/desktop/src/design-system/primitives/SecuritySurface.tsx) so user or plugin themes cannot restyle or disguise it.
 - **Scroll containment & focus rings:** every scrollable panel declares explicit overflow ownership. Inside clipped scroll regions, use inset focus rings (`focus-visible:ring-inset`) so keyboard outlines never clip against container edges.
 - **Composite panes and neighbor fixtures.** Keep surroundings fixtures for adjacent controls at 320px, 390px and 720px. Inspect the width most likely to expose the change, then expand for specific layout risks. Keep the other widths available for automated tests.
-- **Native preview airspace:** the Browser tab hosts a native child webview (`Window::add_child`). Test dialogs, popovers, menus, tooltips, and toasts against preview stacking and hide/yield behavior in the native shell.
+- **Native preview airspace.** If a Browser tab mounts a native child webview, test dialogs, popovers, menus, tooltips and toasts against preview stacking and hide/yield behavior in the native shell.
 
 ## UX and copy rules
 

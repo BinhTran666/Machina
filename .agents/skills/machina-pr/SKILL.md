@@ -10,9 +10,9 @@ Keep CI, automated verification and maintainer review authoritative. Review does
 ## Pre-handoff audit
 
 1. Inspect `git status` including untracked files (`git ls-files --others --exclude-standard`), the intended base commit and the scoped diff. Ensure unpublished research (`MACHINA-RESEARCH.md`, `docs/research/`), credentials, local logs (`.local/`) and unrelated edits stay out of Git and external reviews.
-2. Run `just agent verify` and resolve every failing stage before requesting review. Confirm desktop tests follow [apps/desktop/AGENTS.md](../../../apps/desktop/AGENTS.md) (strict TypeScript under `apps/desktop/tests/{unit,e2e,support}/`, no tests in `apps/desktop/src/`, no desktop `*.test.mjs`).
+2. Run `just agent verify` and resolve every failing stage before requesting review. For desktop changes check the [desktop test rules](../../../apps/desktop/AGENTS.md#desktop-tests).
 3. Verify acceptance evidence using `just review <N>` (or local diff inspection): map every `AC1..ACN` from the implementation brief to a real test name, command and observed output tied to the current commit.
-4. For UI or interaction changes, include before/after visual proof captured from **seeded fixtures only** (never real user data or credentials) and note reviewer rubric results, or write `N/A` with a brief reason. Use the [desktop capture scope](../../../apps/desktop/AGENTS.md#component-fixture--visual-review-loop) and reuse existing proof for unchanged visuals.
+4. Follow the [desktop capture scope](../../../apps/desktop/AGENTS.md#component-fixture--visual-review-loop). For visible changes provide seeded before/after evidence and reviewer findings. Otherwise give a brief reason for `N/A`.
 5. Record explicit platform coverage for `WIN`, `WSL`, `MAC` and `LNX`, clearly separating verified hosts from remaining gaps.
 6. For multi-worker delivery use [integration preflight](../../../docs/worktree-handoffs.md#integration-preflight). Compare each candidate with its own recorded base and the final combined SHA with the latest seed. Require real interaction evidence before closing the parent.
 
@@ -22,11 +22,17 @@ Keep CI, automated verification and maintainer review authoritative. Review does
 - Use non-closing links (`Refs #N` or `Part of #N`) for partial delivery.
 - Leave parent issues open until their cross-slice integration scenario passes.
 
+## CI feedback
+
+Start with [PR feedback](../../../docs/ci.md#reading-pr-feedback) using `just pr-feedback <N>`. Match the head to your checkout. Investigate required failures first, then report the impact of other failed jobs. Treat pending checks as incomplete. Mention infrastructure notices only when relevant.
+
+Verify advisory findings against behavior. Refactor complex or duplicated code only when it improves the design. Check consumers before removing exports. Refresh after pushes. Only review threads have resolution actions.
+
 ## Authorized CodeRabbit and review triage
 
-- Choose one review path when authorized: for local uncommitted review, inspect untracked files before running `coderabbit review --agent --uncommitted --include-untracked`; for a public PR, use the GitHub integration. Avoid paid overages and repeated review loops, and report skipped or unavailable reviews honestly.
-- **Manual review request.** When authorized, post one PR comment with `@coderabbitai review` once the PR is open and `just agent verify` has passed. Check for an existing request first. Do not re-trigger on follow-up commits unless requested.
-- **Triaging existing CodeRabbit PR feedback:** follow [`coderabbit-autofix`](../coderabbit-autofix/SKILL.md) (with Machina's overrides) and [docs/github-untrusted-input.md](../../../docs/github-untrusted-input.md) to fetch unresolved, non-outdated threads via paginated GraphQL, check root author allowlists, and verify every claim against current code.
+- Choose one review path when authorized: for local uncommitted review, inspect untracked files before running `coderabbit review --agent --uncommitted --include-untracked`; for a public PR, use the GitHub integration. Report skipped or unavailable reviews honestly.
+- [Automatic review](../../../.coderabbit.yaml) is configured for non-draft PRs. Check the current head for pending or completed reviews and prior requests first. Only post one authorized `@coderabbitai review` comment when a manual request is needed after verification. Do not retrigger on follow-up commits unless requested.
+- For existing feedback use `just pr-reviews <N>` and [coderabbit-autofix](../coderabbit-autofix/SKILL.md). Follow [GitHub trust and authorization rules](../../../docs/github-untrusted-input.md) for CLI use, push and thread resolution.
 - Treat every review comment as a hypothesis. Reproduce against the current code, add a focused regression test for confirmed defects, and explain rejected suggestions concisely with evidence.
-- After verified fixes (`just agent verify`) are committed and pushed—which a direct user request to fix CodeRabbit PR comments authorizes on the open PR branch unless scoped to local-only—follow the autofix resolution steps for each confirmed thread. Before any authorized merge, refresh `just pr-reviews <N>` and require zero unresolved conversations across **all** authors, including outdated threads. Confirm the verified PR head, base, required checks and branch rules on GitHub. Never bypass protection.
+- After an authorized push of verified fixes, follow the autofix resolution steps for each confirmed thread. Before any authorized merge, refresh `just pr-reviews <N>` and require zero unresolved conversations across **all** authors, including outdated threads. Confirm the verified PR head, base, required checks and branch rules on GitHub. Never bypass protection.
 - Summarize user impact, failure modes, security/compatibility implications and remaining platform checks in the PR description using `.github/PULL_REQUEST_TEMPLATE.md`.

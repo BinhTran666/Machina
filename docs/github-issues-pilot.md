@@ -29,7 +29,7 @@ Keep comments for new evidence, decisions and handoffs. Fold accepted changes ba
 | Implement | `machina-implement` with `tdd` | Confirm the revision and scope, demonstrate the failing behavior, implement, run focused checks and then `just agent verify`. |
 | Review | `machina-pr` | Map every acceptance ID to evidence. Reproduce CodeRabbit findings, resolve confirmed problems and state missing host evidence. |
 
-Use the upstream templates for reasoning. For this pilot, the short brief below replaces long lists of user stories. Use paths as revision-specific starting hints and symbols as durable identifiers. Verify before requesting input. Reserve `grill-with-docs` for genuine product decisions or requested interviews.
+Use the brief below for all implementation slices. Use paths as revision-specific starting hints and symbols as durable identifiers. Verify before requesting input. Reserve `grill-with-docs` for genuine product decisions or requested interviews.
 
 ## 3. The implementation brief
 
@@ -37,15 +37,25 @@ Use this template in a maintainer-controlled issue. Keep intake forms short. An 
 
 ```md
 ## Outcome
-One observable outcome and why it matters.
+Who is affected? Describe the action, the visible result and why it matters.
 
 ## Grounding
-Brief revision | checked commit | parent or origin | affected hosts
-Observed behavior and reproduction | relevant symbols and starting paths
-Confirmed requirements | reversible assumptions | unresolved decisions
+- Brief revision: 1
+- Base commit: <SHA>
+- Parent or origin, blockers and integration owner:
+- Affected hosts (WIN, WSL, MAC, LNX), including UI and execution host:
+- Current behavior, trigger, expected behavior and smallest reproduction:
+- Existing symbols and starting paths at the base commit:
+- Interfaces, persisted state and compatibility requirements:
+- Confirmed requirements and supporting evidence:
+- Reversible assumptions and how to check them:
+- Unresolved decisions: None
 
 ## Boundaries
-In scope | excluded | behavior that must survive | trust and data limits
+- In scope and owned by this slice:
+- Excluded work and follow-up owner:
+- Behavior and compatibility guarantees that must survive:
+- Trust boundary, allowed effects and data that must remain private:
 
 ## Acceptance
 AC1 — Given ... when ... then ... | test or independent observation
@@ -53,16 +63,20 @@ AC2 — Given a failure or interruption ... then ... | negative check
 AC3 — Existing behavior preserved | regression check
 
 ## Verification
-Existing command and expected signal | proposed new test and how it must fail first
-Required host runs | explicitly separate follow-up integration evidence
+- Existing command, test name and expected signal:
+- Proposed regression and the defect it must catch before the fix:
+- Host-specific evidence and any unavailable runs:
+- Parent integration scenario, owner and release condition:
 
 ## Stop conditions
-Specific condition that changes scope, requires authority or invalidates the design.
+Which observation invalidates the design or requires a new permission? Name the decision owner and the event that allows work to resume.
 ```
 
 The worker receives a small trusted dispatch record containing repository, issue number, brief revision or digest, base commit and allowed actions. Fetch the current issue body, parents and blockers before dispatch. Verify the revision against a trusted record. A public edit cannot grant execution privileges. If a third-party report changes, re-triage the changed evidence.
 
-The readiness check can validate fields, unique AC IDs, real paths at the checked commit, unresolved dependencies and missing evidence mappings. It cannot decide whether an assertion captures the user's intent. That is what the challenge pass tests. Never execute shell text copied from an issue. Use repository-controlled verification entry points after checking the revision and workspace trust.
+Check drafts with `just spec-check <file> --strict-sha` after filling in the base SHA. A pass checks structure, AC IDs, the local commit and paths in the current checkout. Inspect the named paths at the base commit independently. A local draft has no GitHub state or dependency data.
+
+New [issue forms](../.github/ISSUE_TEMPLATE/brief.yml) start in `state:backlog`. A maintainer must vet the author and contents and move the brief to the appropriate state before agents can read it by number. Before proposing `state:ready`, independently challenge the criteria, verify the revision and base, clear outstanding decisions and check native blockers. Use `just issue <N>` for that evidence on vetted issues. Only `state:ready` triggers the validator's blocker and unresolved-decision errors. A passing check alone never authorizes dispatch.
 
 ## 4. Triage and progress
 

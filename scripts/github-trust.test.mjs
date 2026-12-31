@@ -201,7 +201,14 @@ test("organization-owned same-repo PRs match repoOwner without allowlisting the 
 });
 
 test("just rejects nonnumeric GitHub targets before invoking the shell", () => {
-  for (const recipe of ["issue", "review", "pr-reviews"]) {
+  for (const recipe of [
+    "issue",
+    "review",
+    "pr-reviews",
+    "pr-feedback",
+    "pr-warnings",
+    "pr-failures",
+  ]) {
     const result = spawnSync("just", ["--dry-run", recipe, "1; echo unexpected"], {
       encoding: "utf8",
     });

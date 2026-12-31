@@ -12,10 +12,9 @@
    original severities. Leave unconfirmed, stale, or out-of-scope findings
    unapplied and explain why. Preserve unrelated local work.
 4. Run the relevant repository checks before reporting success or making a
-   requested commit. For an authorized new-review-and-fix cycle, run one
-   verification review with the same requested scope. Further review passes
-   need new evidence or an explicit user request; don't loop indefinitely.
-   Fixing existing PR feedback alone does not authorize a new paid review.
+   requested commit. For a separately requested review follow
+   [machina-pr](../../machina-pr/SKILL.md). Fixing existing feedback alone
+   does not authorize another review.
 5. Report verified fixes, checks and remaining findings. Commit, push, post
    comments, resolve threads or create PRs only within the user's requested
    scope, and verify each outcome before claiming it completed.

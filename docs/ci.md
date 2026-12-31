@@ -70,6 +70,14 @@ Run `corepack pnpm run review:quality` after `just setup`. The advisory Fast Che
 - [Knip](../knip.json) lists potentially unused files, exports, types and dependencies. Review forwarding modules and compatibility aliases for external consumers before removing anything.
 - The report compares direct runtime dependency names in package and Cargo manifests against the same base as the Rust guard. It includes target-specific dependencies and excludes development dependencies.
 
+### Reading PR feedback
+
+Run `just pr-feedback <N>` for an allowlisted PR. It reads GitHub's check rollup on the current head, including legacy commit statuses, and the existing review report. Filter CI output with `just pr-warnings <N>` or `just pr-failures <N>`. All three accept `--json`. JSON includes the head, total and pending counts, selected checks and their annotations. Combined output adds unresolved conversation IDs and the sanitized review report.
+
+A successful command means retrieval completed. Check the job result and required flag separately from annotation severity. A successful job can carry failure annotations. The failure view also includes cancellations, timeouts and checks requiring action. Missing or pending checks leave verification open. Rerun after pushes or reruns. Incomplete pagination, changed heads and access failures stop retrieval.
+
+GitHub may limit inline annotations. Use the local Tier 2 report for baseline findings and Knip results. Annotations have no conversation to resolve. Verify each finding in the checkout and preserve intentional public APIs.
+
 ### Designing Lint and Guardrail Rules
 
 When adding or changing a lint, Clippy, Oxlint, Semgrep, or policy rule, treat it as harness engineering that improves the environment for every future crate, provider, and agent—not a one-off patch for today's diff:
@@ -138,6 +146,8 @@ The `security` job runs Semgrep OSS locally with `--metrics=off --disable-versio
 `ci-required` (`name: CI required`) declares `if: always()` and `needs: [fast-checks, verify, dependencies, security]`. [evaluate-required-gate.mjs](../scripts/ci/evaluate-required-gate.mjs) passes **only** when all four upstream jobs are present and explicitly report `success`. Any `failure`, `skipped`, `cancelled`, or missing job fails `CI required`.
 
 ### Owner-Controlled Branch-Protection Migration (Settings Outside This Repo)
+
+The active master ruleset now requires the GitHub Actions check `CI required` alongside all four original checks. Retain those checks until a separate owner decision. For a future migration follow these steps.
 
 1. Keep existing required checks (`verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, `dependencies`) enabled while merging this PR.
 2. Observe at least two green default-branch + PR runs confirming exact GitHub check names (`Fast Checks (Linux)`, `verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, `dependencies`, `Security Scanning (Linux)`, `CI required`).

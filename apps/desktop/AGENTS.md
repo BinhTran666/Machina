@@ -15,7 +15,7 @@ For visible changes, review the smallest set that demonstrates the change. Behav
 3. For non-trivial visual changes, ask a fresh read-only reviewer subagent to inspect the selected evidence against the Visual Review Rubric in [docs/styleguide.md](../../docs/styleguide.md#visual-review-rubric-for-screenshots--reviewer-subagents) and return `MATCH` / `INTENTIONAL DIFF` / `FIX` rows.
 4. Recheck only corrected cases and directly affected neighbors. Reuse evidence for unchanged visuals across review rounds. Report what you actually inspected.
 
-Verify UI changes in the native shell (`just smoke-windows` or native Tauri run) when they depend on IPC, permissions, focus transfer, DPI scaling, IME, or child-webview layering. Headless Chromium screenshots cannot prove native behavior.
+After a native build, `just smoke-windows` checks the Windows shell diagnostic, platform and protocol version only. For IPC, permissions, focus transfer, DPI, IME or child-webview layering, exercise the affected behavior in a native test or shell that actually mounts it. Report any untested behavior. Headless Chromium cannot establish native coverage.
 
 ## Desktop tests
 
@@ -24,6 +24,5 @@ Write all desktop tests in strict TypeScript under `apps/desktop/tests/` (mirror
 - **Unit tests (Vitest):** `tests/unit/**/*.test.{ts,tsx}` using static typed imports (`import { describe, expect, it } from "vitest"`). Do not mix browser specs into Vitest or add a DOM simulation dependency unless a real test needs one.
 - **Browser interaction tests (Playwright Test, headless):** `tests/e2e/**/*.spec.{ts,tsx}` importing `{ expect, test }` from `tests/support/fixture-page.ts` against `*.fixture.tsx` fixtures. Verify real visible behavior, focus, scrolling, and clipping rather than CSS class strings.
 - **Browser-test helpers:** place Playwright-only helper modules under `tests/support/` so they stay out of `src/` and production `tsconfig.json` while remaining strictly checked by `tsconfig.test.json`.
-- **Node infrastructure tests:** keep repository tooling tests under `scripts/*.test.mjs`.
 
 Run `just test-desktop` for test type-checking (`tsconfig.test.json`), Vitest unit tests and headless Playwright browser specs. Use `just test-desktop-unit` or `just test-desktop-e2e` for focused runs, and `just test-desktop-browsers` for explicit local Chromium installation. See [docs/testing.md](../../docs/testing.md) for browser overrides (`MACHINA_FIXTURES_BROWSER`), CI expectations and bundle isolation.

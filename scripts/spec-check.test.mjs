@@ -4,6 +4,19 @@ import test from "node:test";
 import { computeTrackerSyncPlan, selectExecutableIssues } from "./issues.mjs";
 import { checkAcceptanceCoverage, validateBrief } from "./spec-check.mjs";
 
+test("the planning guide's draft becomes a valid ready brief with a concrete base", () => {
+  const guide = readFileSync("docs/github-issues-pilot.md", "utf8").replaceAll("\r\n", "\n");
+  const draft = guide
+    .split("```md\n")
+    .find((block) => block.startsWith("## Outcome\n"))
+    ?.split("```")[0];
+  assert.ok(draft, "Missing implementation brief template");
+  const ready = { labels: ["state:ready"], verifyCommit: (sha) => sha === "735e71c" };
+  assert.equal(validateBrief(draft, ready).ok, false);
+  const result = validateBrief(draft.replace("<SHA>", "735e71c"), ready);
+  assert.equal(result.ok, true, result.errors.join("; "));
+});
+
 const VALID_BRIEF = `
 ## Outcome
 An incompatible client cannot execute a daemon operation.

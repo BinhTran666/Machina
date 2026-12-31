@@ -16,6 +16,8 @@ metadata:
 
 # Frontend Design Review
 
+For Machina, apply the [desktop rules](../../../apps/desktop/AGENTS.md) and [style guide](../../../docs/styleguide.md) in both modes. Preserve existing typography, tokens, elevation, Radix primitives and security surfaces. Use the creative suggestions below only for requested explorations within those constraints.
+
 Review UI implementations against design quality standards and your design system **OR** create distinctive, production-grade frontend interfaces from scratch.
 
 ## Two Modes

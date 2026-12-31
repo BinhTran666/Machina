@@ -119,6 +119,24 @@ review number:
 pr-reviews number:
     @node scripts/issues.mjs pr-reviews {{number}}
 
+# Show current CI checks, annotations and sanitized review feedback.
+[arg("number", pattern="[1-9][0-9]*")]
+[arg("flags", pattern="--json")]
+pr-feedback number *flags:
+    @node scripts/issues.mjs pr-feedback {{number}} {{flags}}
+
+# Show warning annotations for the current PR head.
+[arg("number", pattern="[1-9][0-9]*")]
+[arg("flags", pattern="--json")]
+pr-warnings number *flags:
+    @node scripts/issues.mjs pr-warnings {{number}} {{flags}}
+
+# Show failed checks and failure annotations for the current PR head.
+[arg("number", pattern="[1-9][0-9]*")]
+[arg("flags", pattern="--json")]
+pr-failures number *flags:
+    @node scripts/issues.mjs pr-failures {{number}} {{flags}}
+
 # Preview or apply (.github/tracker-config.json) GitHub labels and milestones (pass --apply to write).
 [arg("flags", pattern="--apply")]
 tracker-sync *flags:
