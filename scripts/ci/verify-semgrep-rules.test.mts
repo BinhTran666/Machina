@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { evaluateSemgrepReport, formatSemgrepSummary } from "./run-semgrep.mts";
 import {
+  buildSemgrepScanArgs,
+  evaluateSemgrepReport,
+  formatSemgrepSummary,
+} from "./run-semgrep.mts";
+import { collectSemgrepExplicitTargets } from "./semgrep-targets.mts";
+import {
+  buildSemgrepFixtureArgs,
   evaluateSemgrepFixtureOutput,
   verifyFixtureCoverage,
   verifySemgrepRulesWithBinary,
@@ -26,6 +32,28 @@ test("verifyFixtureCoverage rejects fixture annotations referencing unknown rule
   const coverage = verifyFixtureCoverage(".semgrep/machina.yml", dir);
   assert.equal(coverage.ok, false);
   assert.ok(coverage.errors.some((err) => /unknown Semgrep rule/i.test(err)));
+});
+
+test("Semgrep scans explicit .mts and .cts targets with unknown-extension support", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "machina-semgrep-targets-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "scripts", "nested"), { recursive: true });
+  writeFileSync(path.join(dir, "scripts", "one.mts"), "");
+  writeFileSync(path.join(dir, "scripts", "nested", "two.cts"), "");
+  writeFileSync(path.join(dir, "scripts", "skip.mjs"), "");
+
+  assert.deepEqual(collectSemgrepExplicitTargets(dir), [
+    "scripts/nested/two.cts",
+    "scripts/one.mts",
+  ]);
+
+  const scanArgs = buildSemgrepScanArgs(".semgrep/machina.yml", ["scripts/one.mts"]);
+  assert.ok(scanArgs.includes("--scan-unknown-extensions"));
+  assert.deepEqual(scanArgs.slice(-2), [".", "scripts/one.mts"]);
+
+  const fixtureArgs = buildSemgrepFixtureArgs(".semgrep/machina.yml", ".semgrep/tests");
+  assert.ok(fixtureArgs.includes("--scan-unknown-extensions"));
+  assert.ok(fixtureArgs.includes("scripts/shell-rules.mts"));
 });
 
 test("evaluateSemgrepFixtureOutput detects exact matches, missed findings, ok false positives, unexpected hits, and scan errors", () => {

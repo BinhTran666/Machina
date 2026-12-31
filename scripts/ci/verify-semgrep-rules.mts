@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { collectSemgrepExplicitTargets } from "./semgrep-targets.mts";
 
 const RULE_ID_RE = /^\s*-\s+id:\s*([A-Za-z0-9_.-]+)\s*$/;
 const ANNOTATION_RE = /\/\/\s*(ruleid|ok):\s*([A-Za-z0-9_.-]+)/;
@@ -129,6 +130,24 @@ export function evaluateSemgrepFixtureOutput(payload, expectations, definedRules
   };
 }
 
+export function buildSemgrepFixtureArgs(
+  rulesFile = ".semgrep/machina.yml",
+  testsRoot = ".semgrep/tests",
+) {
+  return [
+    "scan",
+    "--config",
+    path.resolve(rulesFile),
+    "--no-git-ignore",
+    "--metrics=off",
+    "--disable-version-check",
+    "--json",
+    "--scan-unknown-extensions",
+    ".",
+    ...collectSemgrepExplicitTargets(testsRoot),
+  ];
+}
+
 export function verifySemgrepRulesWithBinary({
   binary = "semgrep",
   rulesFile = ".semgrep/machina.yml",
@@ -163,20 +182,11 @@ export function verifySemgrepRulesWithBinary({
     cpSync(testsRoot, staged, { recursive: true });
     // Override Semgrep's built-in default.semgrepignore so fixture paths like tests/ are never skipped.
     writeFileSync(path.join(staged, ".semgrepignore"), "");
-    const proc = spawnSync(
-      binary,
-      [
-        "scan",
-        "--config",
-        path.resolve(rulesFile),
-        "--no-git-ignore",
-        "--metrics=off",
-        "--disable-version-check",
-        "--json",
-        ".",
-      ],
-      { cwd: staged, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
-    );
+    const proc = spawnSync(binary, buildSemgrepFixtureArgs(rulesFile, testsRoot), {
+      cwd: staged,
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
     if (proc.status !== 0) {
       return {
         ok: false,

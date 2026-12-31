@@ -104,6 +104,8 @@ When adding or changing a lint, Clippy, Oxlint, Semgrep, or policy rule, treat i
 | Secret scanning | `gitleaks v8.30.1` (`--redact`, [.gitleaks.toml](../.gitleaks.toml)) | Verified SHA256 in [install-pinned-tool.mts](../scripts/ci/install-pinned-tool.mts) | [secret-scan.mts](../scripts/ci/secret-scan.mts) fallback patterns |
 | Static source security (SAST) | `semgrep==1.190.0` via pinned `uv 0.14.0` ([.semgrep/machina.yml](../.semgrep/machina.yml)) | Pinned `uv` SHA256 + pinned top-level `semgrep==1.190.0` (transitive PyPI wheels resolve at install time) + `--metrics=off` | [quality-guard.mts](../scripts/ci/quality-guard.mts) AST checks |
 
+Semgrep 1.190 discovers TypeScript by `.ts`/`.tsx` only and skips `.mts`/`.cts` during directory walks. Both [verify-semgrep-rules.mts](../scripts/ci/verify-semgrep-rules.mts) and [run-semgrep.mts](../scripts/ci/run-semgrep.mts) pass those targets explicitly with `--scan-unknown-extensions`; [semgrep-targets.mts](../scripts/ci/semgrep-targets.mts) owns target collection so the rule fixtures and repository scan stay equivalent.
+
 ### Optional Semgrep Cloud Managed Scans (Owner-Controlled, 0 GHA Minutes)
 
 The `security` job runs Semgrep OSS locally with `--metrics=off --disable-version-check` so pull requests work without tokens, secrets, or source uploads. If the repository owner also wants **Semgrep Cloud Managed Scans** (0 GitHub Actions minutes, managed dashboard):
