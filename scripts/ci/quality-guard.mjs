@@ -7,30 +7,88 @@ import { parseSync, Visitor } from "oxc-parser";
 import { parse } from "smol-toml";
 import { checkCode } from "./code-quality.mjs";
 
-function protectedLints(manifest) {
-  const result = new Map();
+function lintRules(manifest) {
+  const rules = [];
   for (const [tool, entries] of Object.entries(parse(manifest).workspace.lints)) {
-    for (const [name, spec] of Object.entries(entries)) {
-      if (["deny", "forbid"].includes(spec.level ?? spec)) {
-        result.set(tool === "rust" ? name : `${tool}::${name}`, spec.level ?? spec);
-      }
+    for (const [lint, spec] of Object.entries(entries)) {
+      const name = (tool === "rust" ? lint : `${tool}::${lint}`).replaceAll("-", "_");
+      rules.push({ name, level: spec.level ?? spec, priority: spec.priority ?? 0 });
     }
   }
-  return result;
+  return rules;
+}
+
+function protectedLevel(level) {
+  return level === "deny" || level === "forbid";
+}
+
+let groups;
+function lintGroups() {
+  if (groups) return groups;
+  const help = execFileSync("clippy-driver", ["-W", "help"], {
+    encoding: "utf8",
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const catalog = new Map();
+  for (const line of help.split(/\r?\n/)) {
+    const match = /^\s*([\w:-]+)\s{2,}([\w:-]+(?:, [\w:-]+)*)\s*$/.exec(line);
+    if (match) {
+      catalog.set(match[1].replaceAll("-", "_"), match[2].replaceAll("-", "_").split(", "));
+    }
+  }
+  // The pinned driver reports the clippy::all group under its canonical name.
+  const all = catalog.get("clippy::all") ?? catalog.get("clippy::default");
+  if (!all?.length) throw new Error("Cannot read Clippy lint groups from the pinned toolchain");
+  catalog.set("clippy::all", all);
+  groups = catalog;
+  return groups;
+}
+
+function effectiveLevels(rules) {
+  // Preserve manifest order for diagnostics while applying lower priorities first.
+  const levels = new Map(rules.map(({ name, level }) => [name, level]));
+  for (const { name, level } of rules.toSorted((a, b) => a.priority - b.priority)) {
+    levels.set(name, level);
+    for (const member of lintGroups().get(name) ?? []) levels.set(member, level);
+  }
+  return levels;
 }
 export function weakenedLints(before, after) {
-  const current = protectedLints(after);
-  return [...protectedLints(before)]
+  const oldRules = lintRules(before);
+  const newRules = lintRules(after);
+  if (JSON.stringify(oldRules) === JSON.stringify(newRules)) return [];
+  const current = effectiveLevels(newRules);
+  return [...effectiveLevels(oldRules)]
     .filter(
       ([name, level]) =>
-        !current.has(name) || (level === "forbid" && current.get(name) !== "forbid"),
+        protectedLevel(level) &&
+        (!protectedLevel(current.get(name)) ||
+          (level === "forbid" && current.get(name) !== "forbid")),
     )
     .map(([name]) => name);
 }
 
-const workspaceLints = protectedLints(
-  readFileSync(new URL("../../Cargo.toml", import.meta.url), "utf8"),
+const workspaceLints = new Set(
+  lintRules(readFileSync(new URL("../../Cargo.toml", import.meta.url), "utf8"))
+    .filter((rule) => protectedLevel(rule.level))
+    .map((rule) => rule.name),
 );
+
+function baseManifest(root, revision) {
+  try {
+    return execFileSync("git", ["show", `${revision}:Cargo.toml`], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    throw new Error(
+      `Cannot read Cargo.toml at REVIEW_BASE ${
+        revision
+      }. Fetch the base commit before checking workspace lint levels.`,
+    );
+  }
+}
 
 const FORBIDDEN_TS_COMMENT_RE = /(?:^|\n)[/\s*]*@ts-(?:ignore|nocheck)\b/;
 const SUPPRESSION_RE =
@@ -643,10 +701,7 @@ export function runRepositoryQualityGuard(root = process.cwd()) {
   if (revision !== "HEAD" && !/^[0-9a-f]{40}$/.test(revision)) {
     throw new Error("Expected a full commit SHA for REVIEW_BASE");
   }
-  const before = execFileSync("git", ["show", `${revision}:Cargo.toml`], {
-    cwd: root,
-    encoding: "utf8",
-  });
+  const before = baseManifest(root, revision);
   const current = readFileSync(path.join(root, "Cargo.toml"), "utf8");
   for (const name of weakenedLints(before, current)) {
     findings.push({

@@ -74,6 +74,59 @@ function hasObservation(body) {
   return observed;
 }
 
+function resolveImport(file, request, paths) {
+  const stem = path.join(path.dirname(file), request);
+  const source = stem.replace(/\.jsx?$/, "");
+  const candidates = [`${source}.ts`, `${source}.tsx`, stem];
+  if (!path.extname(stem)) candidates.push(`${stem}/index.ts`, `${stem}/index.tsx`);
+  return candidates.find((candidate) => paths.has(candidate));
+}
+
+function testFactory(callee) {
+  const factory = callee.type === "CallExpression" ? callee.callee : callee.tag;
+  if (factory?.property?.name === "each") return factory.object.name;
+  return callee.name;
+}
+
+function indexImports(file, module, paths, uses) {
+  for (const statement of [...module.staticImports, ...module.staticExports]) {
+    for (const entry of statement.entries) {
+      const request = (entry.moduleRequest ?? statement.moduleRequest)?.value;
+      if (!request?.startsWith(".")) continue;
+      const target = resolveImport(file, request, paths);
+      if (target) uses.add(`${target}#${entry.importName.name ?? "*"}`);
+    }
+  }
+}
+
+// Formatting and unrelated edits can move a function without changing its syntax.
+function syntaxKey(node) {
+  return JSON.stringify(node, (name, value) =>
+    ["start", "end", "raw"].includes(name)
+      ? undefined
+      : typeof value === "bigint"
+        ? String(value)
+        : value,
+  );
+}
+
+// Consume each existing occurrence once so a second copy still earns a warning.
+export function newWarnings(before, after) {
+  const key = ({ file, rule, syntax, message }) => JSON.stringify([file, rule, syntax ?? message]);
+  const remaining = new Map();
+  for (const warning of before) {
+    const id = key(warning);
+    remaining.set(id, (remaining.get(id) ?? 0) + 1);
+  }
+  return after.filter((warning) => {
+    const id = key(warning);
+    const count = remaining.get(id) ?? 0;
+    if (!count) return true;
+    remaining.set(id, count - 1);
+    return false;
+  });
+}
+
 export function review(files) {
   const warnings = [];
   const blocks = new Map();
@@ -87,27 +140,19 @@ export function review(files) {
     const uses = test || file.startsWith("apps/desktop/tests/") ? testUses : productionUses;
     // Only attribute statically resolved relative imports. Namespace consumers
     // and production re-exports can use any symbol from the target module.
-    for (const statement of [...module.staticImports, ...module.staticExports]) {
-      for (const entry of statement.entries) {
-        const request = (entry.moduleRequest ?? statement.moduleRequest)?.value;
-        if (!request?.startsWith(".")) continue;
-        const stem = path.join(path.dirname(file), request);
-        const target = [
-          stem,
-          `${stem}.ts`,
-          `${stem}.tsx`,
-          `${stem}/index.ts`,
-          `${stem}/index.tsx`,
-        ].find((p) => paths.has(p));
-        if (target) uses.add(`${target}#${entry.importName.name ?? "*"}`);
-      }
-    }
+    indexImports(file, module, paths, uses);
     function warn(node, rule, message) {
       const line = source.slice(0, node.start).split("\n").length;
-      warnings.push({ file, line, rule, message });
+      warnings.push({
+        file,
+        line,
+        rule,
+        message,
+        syntax: rule === "suppression-density" ? undefined : syntaxKey(node),
+      });
     }
     const suppressions = comments.filter((c) =>
-      /\b(?:(?:oxlint|eslint)-disable|nosemgrep|@ts-expect-error)\b/.test(c.value),
+      /(?:\b(?:(?:oxlint|eslint)-disable|nosemgrep)|(?:^|\s)@ts-expect-error)\b/.test(c.value),
     );
     if (suppressions.length >= 3) {
       warn(
@@ -119,7 +164,7 @@ export function review(files) {
     if (test) {
       new Visitor({
         CallExpression(node) {
-          if (!["test", "it"].includes(node.callee.name)) return;
+          if (!["test", "it"].includes(testFactory(node.callee))) return;
           const callback = node.arguments.at(-1);
           if (callback?.body && !hasObservation(callback.body)) {
             warn(
@@ -142,13 +187,7 @@ export function review(files) {
       ArrowFunctionExpression: checkFunction,
       BlockStatement(node) {
         if (node.body.length < 4 || node.end - node.start < 250) return;
-        const key = JSON.stringify(node.body, (name, value) =>
-          ["start", "end", "raw"].includes(name)
-            ? undefined
-            : typeof value === "bigint"
-              ? String(value)
-              : value,
-        );
+        const key = syntaxKey(node.body);
         const first = blocks.get(key);
         if (first) warn(node, "duplicate-block", `Repeated block also found in ${first}`);
         else blocks.set(key, `${file}:${source.slice(0, node.start).split("\n").length}`);

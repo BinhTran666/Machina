@@ -6,7 +6,15 @@ import { missingChecks } from "./workflow-execution.mjs";
 
 const workflow = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
 test("every required check actually runs in its owning job", () => {
-  assert.deepEqual(missingChecks(workflow.jobs), []);
+  assert.deepEqual(missingChecks(workflow.jobs, workflow.defaults), []);
+});
+test("inherited shell overrides cannot mask failing commands", () => {
+  for (const scope of ["workflow", "job"]) {
+    const copy = structuredClone(workflow);
+    const owner = scope === "workflow" ? copy : copy.jobs["fast-checks"];
+    owner.defaults = { run: { shell: "bash {0}" } };
+    assert.ok(missingChecks(copy.jobs, copy.defaults).some((issue) => issue.includes("exec tsc")));
+  }
 });
 test("echoed, conditional and error-tolerant verification steps do not count", () => {
   for (const mutation of [

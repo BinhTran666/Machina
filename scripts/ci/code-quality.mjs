@@ -18,26 +18,49 @@ const reads = new Set([
 function property(node) {
   return node?.computed ? node.property.value : node?.property?.name;
 }
-function silent(body) {
+function unwrap(node) {
+  while (node?.type === "ParenthesizedExpression") node = node.expression;
+  return node;
+}
+
+function silent(expression) {
+  const body = unwrap(expression);
   if (!body) return false;
-  if (body.type === "BlockStatement") {
-    if (!body.body.length) return true;
-    return (
-      body.body.length === 1 &&
-      body.body[0].type === "ReturnStatement" &&
-      (!body.body[0].argument || silent(body.body[0].argument))
-    );
+  if (body.type === "ExpressionStatement") return silent(body.expression);
+  if (body.type === "UnaryExpression" && body.operator === "void") {
+    const value = unwrap(body.argument);
+    return constant(value) || value.type === "Identifier" || silent(value);
   }
+  if (body.type === "BlockStatement") {
+    return body.body.length === 0 || (body.body.length === 1 && silent(body.body[0]));
+  }
+  if (body.type === "ReturnStatement") return !body.argument || silent(body.argument);
   return body.name === "undefined" || (body.type === "Literal" && body.value === null);
 }
 function constant(node) {
   return node?.type === "Literal" || (node?.type === "TemplateLiteral" && !node.expressions.length);
 }
-function redundant(actual, expected) {
-  return constant(actual) || (actual?.type === "Identifier" && actual.name === expected?.name);
-}
 function isAssertion(node) {
-  return node?.callee?.name === "expect" || node?.callee?.name === "assert";
+  const factory = unwrap(node?.callee);
+  return (
+    factory?.name === "expect" ||
+    factory?.name === "assert" ||
+    (factory?.object?.name === "expect" && property(factory) === "soft")
+  );
+}
+
+function redundantEquality(node, method) {
+  const target = node.callee.object;
+  let [left, right] = node.arguments.map(unwrap);
+  if (
+    target?.name === "assert" &&
+    ["equal", "strictEqual", "deepEqual", "deepStrictEqual"].includes(method)
+  ) {
+    if (constant(left) && constant(right)) return true;
+  } else if (isAssertion(target) && ["toBe", "toEqual", "toStrictEqual"].includes(method)) {
+    right = unwrap(target.arguments[0]);
+  } else return false;
+  return left?.type === "Identifier" && left.name === right?.name;
 }
 
 export function checkCode(program, comments, { inTests, browser, report }) {
@@ -57,7 +80,7 @@ export function checkCode(program, comments, { inTests, browser, report }) {
     );
   }
   function cast(node) {
-    const via = node.expression;
+    const via = unwrap(node.expression);
     if (
       ["TSAsExpression", "TSTypeAssertion"].includes(via.type) &&
       ["TSUnknownKeyword", "TSAnyKeyword"].includes(via.typeAnnotation.type)
@@ -75,7 +98,7 @@ export function checkCode(program, comments, { inTests, browser, report }) {
       const method = property(node.callee);
       const [first, second] = node.arguments;
       if (method === "catch" || method === "then") {
-        const handler = method === "catch" ? first : second;
+        const handler = unwrap(method === "catch" ? first : second);
         if (handler?.body) rejection(handler, handler.body);
       }
       if (!inTests) return;
@@ -87,7 +110,7 @@ export function checkCode(program, comments, { inTests, browser, report }) {
         report(node, "test-sleep", "Wait for a signal or advance a fake clock");
       }
       if (isAssertion(node)) {
-        if (redundant(first)) {
+        if (constant(unwrap(first))) {
           report(node, "vacuous-assertion", "Assert an observed result instead of a constant");
         }
         const read = first?.type === "AwaitExpression" && first.argument;
@@ -99,31 +122,8 @@ export function checkCode(program, comments, { inTests, browser, report }) {
           );
         }
       }
-      if (
-        [
-          "toBe",
-          "toEqual",
-          "toStrictEqual",
-          "equal",
-          "strictEqual",
-          "deepEqual",
-          "deepStrictEqual",
-        ].includes(method)
-      ) {
-        const target = node.callee.object;
-        const actual = isAssertion(target)
-          ? target.arguments[0]
-          : target?.name === "assert"
-            ? first
-            : null;
-        const expected = isAssertion(target) ? first : second;
-        if (
-          actual &&
-          (!constant(actual) || target.name === "assert") &&
-          redundant(actual, expected)
-        ) {
-          report(node, "vacuous-assertion", "Compare the result to an independent expectation");
-        }
+      if (redundantEquality(node, method)) {
+        report(node, "vacuous-assertion", "Compare the result to an independent expectation");
       }
     },
   }).visit(program);

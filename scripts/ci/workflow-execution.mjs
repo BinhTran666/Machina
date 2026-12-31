@@ -36,7 +36,22 @@ function mandatory(item) {
   return item && item.if === undefined && (item["continue-on-error"] ?? false) === false;
 }
 
-export function missingChecks(jobs) {
+function requiredCommands(step, checks, security, shell) {
+  if ((step.shell ?? shell) !== undefined || typeof step.run !== "string") return [];
+  const lines = step.run
+    .trim()
+    .split("\n")
+    .map((line) => line.trim());
+  // Only straight-line blocks can establish that each command executes.
+  const setup = (line) =>
+    security &&
+    (line === 'export UV_TOOL_BIN_DIR="$HOME/.local/bin"' ||
+      line === 'export PATH="$UV_TOOL_BIN_DIR:$PATH"' ||
+      /^uv tool install --force semgrep==[0-9.]+$/.test(line));
+  return lines.every((line) => checks.includes(line) || setup(line)) ? lines : [];
+}
+
+export function missingChecks(jobs, defaults) {
   const missing = [];
   for (const [name, checks] of Object.entries(required)) {
     const job = jobs[name];
@@ -45,27 +60,10 @@ export function missingChecks(jobs) {
     )
       ? (job.steps ?? []).filter(mandatory)
       : [];
-    const commands = new Set();
-    for (const step of steps) {
-      if (step.shell || typeof step.run !== "string") continue;
-      const lines = step.run
-        .trim()
-        .split("\n")
-        .map((line) => line.trim());
-      // Accept only straight-line command blocks. Never count comments, strings or control flow.
-      if (
-        lines.every(
-          (line) =>
-            checks.includes(line) ||
-            (name === "security" &&
-              (line === 'export UV_TOOL_BIN_DIR="$HOME/.local/bin"' ||
-                line === 'export PATH="$UV_TOOL_BIN_DIR:$PATH"' ||
-                /^uv tool install --force semgrep==[0-9.]+$/.test(line))),
-        )
-      ) {
-        for (const line of lines) commands.add(line);
-      }
-    }
+    const shell = job?.defaults?.run?.shell ?? defaults?.run?.shell;
+    const commands = new Set(
+      steps.flatMap((step) => requiredCommands(step, checks, name === "security", shell)),
+    );
     for (const check of checks) if (!commands.has(check)) missing.push(`${name} requires ${check}`);
     if (
       name === "dependencies" &&

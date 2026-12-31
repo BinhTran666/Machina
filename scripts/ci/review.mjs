@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { productionDeps, review } from "./review-signals.mjs";
+import { newWarnings, productionDeps, review } from "./review-signals.mjs";
 
 function git(...args) {
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
@@ -16,18 +16,20 @@ const changes = new Set(
 const files = git("ls-files", "--cached", "--others", "--exclude-standard", "-z")
   .split("\0")
   .filter((file) => file && existsSync(file));
-const sources = files.filter(
-  (file) =>
+function isSource(file) {
+  return (
     /^(?:apps\/desktop\/(src|tests)|scripts)\/.*\.(?:tsx?|mjs)$/.test(file) &&
     !file.includes("/bindings/") &&
-    !file.includes(".fixture."),
-);
-const warnings = review(sources.map((file) => [file, readFileSync(file, "utf8")]));
-const manifests = new Set(git("ls-tree", "--name-only", "-r", "-z", base).split("\0"));
+    !file.includes(".fixture.")
+  );
+}
+const sources = new Map(files.filter(isSource).map((file) => [file, readFileSync(file, "utf8")]));
+const warnings = review([...sources]);
+const baseFiles = new Set(git("ls-tree", "--name-only", "-r", "-z", base).split("\0"));
 for (const file of files) {
   if (!changes.has(file) || !/(?:^|\/)(?:Cargo\.toml|package\.json)$/.test(file)) continue;
   const old = new Set(
-    productionDeps(file, manifests.has(file) ? git("show", `${base}:${file}`) : ""),
+    productionDeps(file, baseFiles.has(file) ? git("show", `${base}:${file}`) : ""),
   );
   for (const dep of productionDeps(file, readFileSync(file, "utf8"))) {
     if (!old.has(dep)) {
@@ -49,8 +51,16 @@ function escapeCommand(value) {
     .replaceAll(",", "%2C")
     .replaceAll(":", "%3A");
 }
-for (const { file, line, rule, message } of warnings) {
-  if (process.env.GITHUB_ACTIONS && changes.has(file)) {
+const annotations = new Set();
+if (process.env.GITHUB_ACTIONS) {
+  const previous = [...baseFiles]
+    .filter(isSource)
+    .map((file) => [file, changes.has(file) ? git("show", `${base}:${file}`) : sources.get(file)]);
+  for (const warning of newWarnings(review(previous), warnings)) annotations.add(warning);
+}
+for (const warning of warnings) {
+  const { file, line, rule, message } = warning;
+  if (annotations.has(warning) && changes.has(file)) {
     console.log(
       `::warning file=${escapeCommand(file)},line=${line},title=${rule}::${escapeCommand(message)}`,
     );
@@ -59,5 +69,5 @@ for (const { file, line, rule, message } of warnings) {
   }
 }
 console.log(
-  `Review only: ${warnings.length} warning(s) across ${sources.length} source files. Checking unused dependencies, files and exports with Knip.`,
+  `Review only: ${warnings.length} warning(s) across ${sources.size} source files. Checking unused dependencies, files and exports with Knip.`,
 );

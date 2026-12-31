@@ -12,7 +12,9 @@
       ]
     },
     "apps/desktop": {
+      "playwright": false,
       "entry": [
+        "playwright.config.ts",
         "src/main.tsx",
         "src/component-fixtures/fixture-host.tsx",
         "src/**/*.fixture.{ts,tsx}",
