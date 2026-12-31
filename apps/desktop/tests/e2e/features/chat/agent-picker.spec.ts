@@ -23,7 +23,8 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
     await expect(emitted).toHaveText("null");
     await page.locator("[data-fixture-release-windows]").click();
     await expect(emitted).toContainText("opencode");
-    expect(await emitted.innerText()).not.toBe(original);
+    const restoredSelection = await emitted.innerText();
+    expect(restoredSelection).not.toBe(original);
     assertNoErrors();
   });
 
@@ -57,8 +58,9 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
 
     await page.locator("[data-agent-picker-host-select]").selectOption('["wsl","Ubuntu"]');
     await page.locator('[data-agent-picker-entry="[\\"codex\\",3]"]').waitFor();
-    expect(await page.locator('[data-agent-picker-entry="[\\"codex\\",3]"]').innerText()).toContain(
+    await expect(page.locator('[data-agent-picker-entry="[\\"codex\\",3]"]')).toContainText(
       "Signed out",
+      { useInnerText: true },
     );
 
     await page.locator("[data-fixture-release-windows]").click();
@@ -66,10 +68,13 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
       "data-agent-picker-stale-discarded",
       "1",
     );
-    expect(await page.locator('[data-agent-picker-entry="[\\"codex\\",3]"]').innerText()).toContain(
+    await expect(page.locator('[data-agent-picker-entry="[\\"codex\\",3]"]')).toContainText(
       "Signed out",
+      { useInnerText: true },
     );
-    expect(await page.locator("[data-fixture-emitted-selection]").innerText()).toBe("null");
+    await expect
+      .poll(() => page.locator("[data-fixture-emitted-selection]").innerText())
+      .toBe("null");
     assertNoErrors();
   });
 
@@ -80,18 +85,12 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
       "features/chat/agent-picker/AgentPicker:AllProviderStates720",
     );
     await page.locator('[data-agent-picker-entry="[\\"agy\\",10]"]').waitFor();
-    expect(await page.locator('[data-agent-picker-select="[\\"agy\\",10]"]').isEnabled()).toBe(
-      true,
-    );
-    expect(await page.locator('[data-agent-picker-select="[\\"opencode\\",11]"]').isEnabled()).toBe(
-      false,
-    );
-    expect(await page.locator('[data-agent-picker-select="[\\"claude\\",12]"]').isEnabled()).toBe(
-      false,
-    );
-    expect(await page.locator('[data-agent-picker-select="[\\"codex\\",13]"]').isEnabled()).toBe(
-      false,
-    );
+    await expect(page.locator('[data-agent-picker-select="[\\"agy\\",10]"]')).toBeEnabled();
+    await expect(
+      page.locator('[data-agent-picker-select="[\\"opencode\\",11]"]'),
+    ).not.toBeEnabled();
+    await expect(page.locator('[data-agent-picker-select="[\\"claude\\",12]"]')).not.toBeEnabled();
+    await expect(page.locator('[data-agent-picker-select="[\\"codex\\",13]"]')).not.toBeEnabled();
     const panelText = await page.locator("[data-agent-picker-panel]").innerText();
     expect(panelText).toContain("Auth rejected");
     expect(panelText).toContain("Unsupported");
@@ -108,8 +107,10 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
     await page.locator('[data-agent-picker-sign-in="[\\"codex\\",3]"]').click();
     const loginPanel = page.locator('.security-surface[data-agent-picker-login-panel="pending"]');
     await loginPanel.waitFor();
-    expect(await page.locator("[data-agent-picker-login-command]").innerText()).toBe("codex login");
-    expect(await loginPanel.locator("input").count()).toBe(0);
+    await expect
+      .poll(() => page.locator("[data-agent-picker-login-command]").innerText())
+      .toBe("codex login");
+    await expect(loginPanel.locator("input")).toHaveCount(0);
     const panelText = await loginPanel.innerText();
     expect(panelText).not.toContain("SENTINEL");
     expect(panelText).not.toContain("C:\\Users");
@@ -123,19 +124,21 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
     await page.locator("[data-agent-picker-fake-terminal]").click();
     await page.locator("[data-agent-picker-login-recheck]").click();
     await expect(page.locator("[data-agent-picker-login-panel]")).toHaveCount(0);
-    expect(await page.locator('[data-agent-picker-entry="[\\"codex\\",3]"]').innerText()).toContain(
+    await expect(page.locator('[data-agent-picker-entry="[\\"codex\\",3]"]')).toContainText(
       "Signed in",
+      { useInnerText: true },
     );
-    expect(await page.locator('[data-agent-picker-entry="[\\"codex\\",3]"]').innerText()).toContain(
+    await expect(page.locator('[data-agent-picker-entry="[\\"codex\\",3]"]')).toContainText(
       "Unverified",
+      { useInnerText: true },
     );
 
     // OpenCode login recheck preserves Unsupported/unverified account state.
     await page.locator('[data-agent-picker-sign-in="[\\"opencode\\",1]"]').click();
     await page.locator('.security-surface[data-agent-picker-login-panel="pending"]').waitFor();
-    expect(await page.locator("[data-agent-picker-login-command]").innerText()).toBe(
-      "opencode auth login",
-    );
+    await expect
+      .poll(() => page.locator("[data-agent-picker-login-command]").innerText())
+      .toBe("opencode auth login");
     await page.locator("[data-agent-picker-fake-terminal]").click();
     await page.locator("[data-agent-picker-login-recheck]").click();
     await expect(page.locator("[data-agent-picker-login-panel]")).toHaveCount(0);
@@ -153,15 +156,17 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
     );
     await page.locator('[data-agent-picker-select="[\\"claude\\",2]"]').click();
     await page.locator('[data-agent-picker-effort="high"]').click();
-    expect(await page.locator("[data-fixture-emitted-selection]").innerText()).toContain(
+    await expect(page.locator("[data-fixture-emitted-selection]")).toContainText(
       "claude-sonnet-primary",
+      { useInnerText: true },
     );
 
     // Selecting OpenCode shows new-session-only notice while active session is Claude #2.
     await page.locator('[data-agent-picker-select="[\\"opencode\\",1]"]').click();
     await page.locator("[data-agent-picker-new-session-notice]").waitFor();
-    expect(await page.locator("[data-agent-picker-new-session-notice]").innerText()).toContain(
+    await expect(page.locator("[data-agent-picker-new-session-notice]")).toContainText(
       "Applies to new sessions only",
+      { useInnerText: true },
     );
 
     // Re-select Claude #2, pick high effort, then shrink capabilities to remove primary model.
@@ -169,10 +174,12 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
     await page.locator('[data-agent-picker-effort="high"]').click();
     await page.locator("[data-fixture-shrink-models]").click();
     await page.locator('[data-slot="field-error"]').waitFor();
-    expect(await page.locator("[data-fixture-emitted-selection]").innerText()).toBe("null");
-    expect(await page.locator('[data-slot="field-error"]').innerText()).toContain(
-      "claude-sonnet-primary",
-    );
+    await expect
+      .poll(() => page.locator("[data-fixture-emitted-selection]").innerText())
+      .toBe("null");
+    await expect(page.locator('[data-slot="field-error"]')).toContainText("claude-sonnet-primary", {
+      useInnerText: true,
+    });
     assertNoErrors();
   });
 
@@ -200,7 +207,7 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
     expect(afterArrow).toBe('["claude",2]');
 
     await page.keyboard.press("Enter");
-    expect(await trigger.innerText()).toContain("Claude Code");
+    await expect(trigger).toContainText("Claude Code", { useInnerText: true });
 
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-agent-picker-panel]")).toHaveCount(0);
@@ -214,13 +221,15 @@ test.describe("agent-picker headless browser verification (AC1-AC5)", () => {
     try {
       await emptyError.page.locator("[data-agent-picker-empty]").waitFor();
       await emptyError.page.locator("[data-agent-picker-error]").waitFor();
-      expect(await emptyError.page.locator("[data-agent-picker-empty]").innerText()).toContain(
+      await expect(emptyError.page.locator("[data-agent-picker-empty]")).toContainText(
         "No coding agents configured on Windows.",
+        { useInnerText: true },
       );
-      expect(await emptyError.page.locator("[data-agent-picker-error]").innerText()).toContain(
+      await expect(emptyError.page.locator("[data-agent-picker-error]")).toContainText(
         "Timed out waiting for agent discovery on this host.",
+        { useInnerText: true },
       );
-      expect(await emptyError.page.locator("[data-agent-picker-retry]").isVisible()).toBe(true);
+      await expect(emptyError.page.locator("[data-agent-picker-retry]")).toBeVisible();
       emptyError.assertNoErrors();
     } finally {
       await emptyError.context.close();

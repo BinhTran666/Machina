@@ -101,9 +101,11 @@ function TurnActions({
     try {
       void Promise.resolve(clipboard.writeText(plainText))
         .then(markCopied)
-        .catch(() => {});
+        .catch(() => {
+          // reason: denied clipboard access leaves Copy available for another attempt.
+        });
     } catch {
-      // Clipboard may reject in restricted contexts.
+      // reason: restricted contexts can also throw before returning a promise.
     }
   };
 

@@ -7,6 +7,10 @@ import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { fixtureShotPath, matchFixtureIds } from "./fixture-paths.mjs";
 
+export function reportCleanupFailure(error) {
+  console.warn("Fixture cleanup failed:", error instanceof Error ? error.message : String(error));
+}
+
 const DESKTOP_ROOT = path.resolve("apps/desktop");
 const FIXTURE_TIMEOUT_MS = 60_000;
 const CONNECT_TIMEOUT_MS = 30_000;
@@ -41,7 +45,7 @@ async function launchHeadlessBrowser() {
       const browser = await chromium.connect(server.wsEndpoint(), { timeout: CONNECT_TIMEOUT_MS });
       return { browser, server };
     } catch (error) {
-      if (server) await server.close().catch(() => {});
+      if (server) await server.close().catch(reportCleanupFailure);
       const message = error instanceof Error ? error.message : String(error);
       failures.push(`${attempt.label}: ${message.split("\n")[0]}`);
     }
@@ -57,7 +61,7 @@ async function atomicWriteFile(filePath, data) {
     await writeFile(tempPath, data);
     await rename(tempPath, filePath);
   } catch (error) {
-    await rm(tempPath, { force: true }).catch(() => {});
+    await rm(tempPath, { force: true }).catch(reportCleanupFailure);
     throw error;
   }
 }
@@ -88,9 +92,9 @@ export async function createFixtureSession(deps = {}) {
     const baseUrl = `http://127.0.0.1:${address.port}`;
     return buildSession({ baseUrl, vite, launched });
   } catch (error) {
-    if (vite) await vite.close().catch(() => {});
-    if (launched?.browser) await launched.browser.close().catch(() => {});
-    if (launched?.server) await launched.server.close().catch(() => {});
+    if (vite) await vite.close().catch(reportCleanupFailure);
+    if (launched?.browser) await launched.browser.close().catch(reportCleanupFailure);
+    if (launched?.server) await launched.server.close().catch(reportCleanupFailure);
     throw error;
   }
 }
@@ -282,18 +286,18 @@ function buildSession({ baseUrl, vite, launched }) {
         actualSize: result.actualSize,
       };
     } finally {
-      await context.close().catch(() => {});
+      await context.close().catch(reportCleanupFailure);
     }
   }
 
   async function close() {
     for (const state of pages.values()) {
-      await state.context.close().catch(() => {});
+      await state.context.close().catch(reportCleanupFailure);
     }
     pages.clear();
-    await vite.close().catch(() => {});
-    await launched.browser.close().catch(() => {});
-    await launched.server.close().catch(() => {});
+    await vite.close().catch(reportCleanupFailure);
+    await launched.browser.close().catch(reportCleanupFailure);
+    await launched.server.close().catch(reportCleanupFailure);
   }
 
   return { listFixtures, screenshotFixtures, stitchSideBySide, close };

@@ -48,10 +48,27 @@ Every change—human or coding agent—must pass all four static layers before c
 2. **Architecture & Boundary Guardrails** ([boundaries.mjs](../scripts/boundaries.mjs), [check-workspace-invariants.mjs](../scripts/check-workspace-invariants.mjs)):
    - Enforces Rust crate dependency edges, workspace lint inheritance, picker isolation, sibling feature APIs, file line budgets (`.ts` <= 300, `.tsx` <= 400), no vague module names (`utils`/`helpers`/`misc`), and Tauri shell capability isolation.
 3. **Cross-Platform Coding-Agent Quality & Static Security Guard** ([quality-guard.mjs](../scripts/ci/quality-guard.mjs)):
-   - Runs in `just check`, `just check-diff`, `just verify`, and `fast-checks` on Windows, macOS, and Linux with zero external binaries.
+   - Runs in `just check`, `just check-diff`, `just verify`, and `fast-checks` using Git and the pinned Rust toolchain.
    - Rejects committed `.env` / `.local/` files, unexplained lint/security suppressions (including Rust `#[allow(clippy::unwrap_used)]` / `#[allow(unsafe_code)]`), focused or unconditionally skipped tests (`.only`, `.skip`, bare `#[ignore]`), DOM XSS sinks, `eval`/`new Function`, desktop references to provider secret env vars, interpolated shell `exec`/`execSync` calls, weakened Tauri CSP, and `playwright-core` vs `@playwright/test` version drift.
 4. **Rust Workspace Safety Lints** ([Cargo.toml](../Cargo.toml), [test-clippy.mjs](../scripts/test-clippy.mjs)):
    - `unsafe_code = "forbid"`, `clippy::all`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, `await_holding_lock`, and `wildcard_enum_match_arm` denied; verified by the negative unwrap-rejection fixture on every `just verify`.
+
+### Tier 1 blocking checks
+
+Run `node scripts/ci/infra-tests.mjs` to discover every `scripts/**/*.test.mjs` suite. Empty discovery fails. Both Fast Checks and `just verify` run this command. The suite parses the CI workflow as YAML and checks that mandatory commands remain in unconditional steps in their owning jobs. Changes to a required command should update [the execution contract](../scripts/ci/workflow-execution.mjs) and its mutation tests together.
+
+- [Type-aware Oxlint](../oxlint.promises.json) checks desktop source and tests for floating promises. Await the operation or handle rejection. Use explicit `void` only for deliberate background tasks with error handling.
+- [The syntax guard](../scripts/ci/code-quality.mjs) checks desktop code and Node scripts for casts through `unknown` or `any` and silent error handlers. For intentional best-effort cleanup, explain why failure can be ignored with a `// reason: ...` comment inside the handler.
+- Tests must observe a result. Constant assertions, self-comparisons and timer sleeps fail. For browser state, use `await expect(locator).toHaveCount(2)` or `await expect.poll(() => locator.inputValue()).toContain(fragment)`. Capture a named snapshot when the value at a particular instant is itself the contract.
+- The Rust guard reads `deny` and `forbid` from workspace lint tables. It rejects production suppressions of protected lints and detects removal or weakening relative to the base manifest. When lint rules change, it checks group membership with the pinned Clippy driver and applies Cargo priorities before comparing levels. Fast Checks fetches history and sets `REVIEW_BASE` from the event. Local checks default to `HEAD` and can use a full base commit SHA in that variable. A missing base stops the check and identifies the commit to fetch.
+
+### Tier 2 review warnings
+
+Run `corepack pnpm run review:quality` after `just setup`. The advisory Fast Checks step prints the full report. Inline annotations cover new findings in changed files compared with `REVIEW_BASE`. Moving a function or editing comments leaves its syntax unchanged and does not repeat an existing complexity warning. Warnings do not affect the job verdict.
+
+- [Review signals](../scripts/ci/review-signals.mjs) scan desktop TypeScript and Node scripts. They flag repeated syntax blocks of at least four statements and 250 characters, functions scoring above 20 for nesting-weighted decisions, three or more suppression comments in one file, desktop exports with only test consumers among resolved relative imports and test callbacks with no detected outcome assertion. Check helper-based assertions manually.
+- [Knip](../knip.json) lists potentially unused files, exports, types and dependencies. Review forwarding modules and compatibility aliases for external consumers before removing anything.
+- The report compares direct runtime dependency names in package and Cargo manifests against the same base as the Rust guard. It includes target-specific dependencies and excludes development dependencies.
 
 ### Designing Lint and Guardrail Rules
 

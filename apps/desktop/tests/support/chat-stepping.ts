@@ -10,7 +10,9 @@ export async function stepUntil(
     if (await predicate()) return;
     const stepButton = page.locator("[data-chat-step-next]");
     if (i === 0 && (await stepButton.count()) === 0) {
-      await stepButton.waitFor({ state: "visible", timeout: 5_000 }).catch(() => {});
+      await stepButton.waitFor({ state: "visible", timeout: 5_000 }).catch(() => {
+        // reason: the predicate may complete without a step button. Check it again below.
+      });
       if (await predicate()) return;
     }
     if ((await stepButton.count()) === 0) break;

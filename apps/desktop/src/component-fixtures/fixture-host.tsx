@@ -113,7 +113,7 @@ function FixtureStage({
   useEffect(() => {
     setDocumentTheme(theme);
     let cancelled = false;
-    (async () => {
+    void (async () => {
       try {
         await document.fonts.ready;
         await nextFrame();

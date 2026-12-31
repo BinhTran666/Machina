@@ -4,13 +4,96 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseSync, Visitor } from "oxc-parser";
+import { parse } from "smol-toml";
+import { checkCode } from "./code-quality.mjs";
+
+function lintRules(manifest) {
+  const rules = [];
+  for (const [tool, entries] of Object.entries(parse(manifest).workspace.lints)) {
+    for (const [lint, spec] of Object.entries(entries)) {
+      const name = (tool === "rust" ? lint : `${tool}::${lint}`).replaceAll("-", "_");
+      rules.push({ name, level: spec.level ?? spec, priority: spec.priority ?? 0 });
+    }
+  }
+  return rules;
+}
+
+function protectedLevel(level) {
+  return level === "deny" || level === "forbid";
+}
+
+let groups;
+function lintGroups() {
+  if (groups) return groups;
+  const help = execFileSync("clippy-driver", ["-W", "help"], {
+    encoding: "utf8",
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const catalog = new Map();
+  for (const line of help.split(/\r?\n/)) {
+    const match = /^\s*([\w:-]+)\s{2,}([\w:-]+(?:, [\w:-]+)*)\s*$/.exec(line);
+    if (match) {
+      catalog.set(match[1].replaceAll("-", "_"), match[2].replaceAll("-", "_").split(", "));
+    }
+  }
+  // The pinned driver reports the clippy::all group under its canonical name.
+  const all = catalog.get("clippy::all") ?? catalog.get("clippy::default");
+  if (!all?.length) throw new Error("Cannot read Clippy lint groups from the pinned toolchain");
+  catalog.set("clippy::all", all);
+  groups = catalog;
+  return groups;
+}
+
+function effectiveLevels(rules) {
+  // Preserve manifest order for diagnostics while applying lower priorities first.
+  const levels = new Map(rules.map(({ name, level }) => [name, level]));
+  for (const { name, level } of rules.toSorted((a, b) => a.priority - b.priority)) {
+    levels.set(name, level);
+    for (const member of lintGroups().get(name) ?? []) levels.set(member, level);
+  }
+  return levels;
+}
+export function weakenedLints(before, after) {
+  const oldRules = lintRules(before);
+  const newRules = lintRules(after);
+  if (JSON.stringify(oldRules) === JSON.stringify(newRules)) return [];
+  const current = effectiveLevels(newRules);
+  return [...effectiveLevels(oldRules)]
+    .filter(
+      ([name, level]) =>
+        protectedLevel(level) &&
+        (!protectedLevel(current.get(name)) ||
+          (level === "forbid" && current.get(name) !== "forbid")),
+    )
+    .map(([name]) => name);
+}
+
+const workspaceLints = new Set(
+  lintRules(readFileSync(new URL("../../Cargo.toml", import.meta.url), "utf8"))
+    .filter((rule) => protectedLevel(rule.level))
+    .map((rule) => rule.name),
+);
+
+function baseManifest(root, revision) {
+  try {
+    return execFileSync("git", ["show", `${revision}:Cargo.toml`], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    throw new Error(
+      `Cannot read Cargo.toml at REVIEW_BASE ${
+        revision
+      }. Fetch the base commit before checking workspace lint levels.`,
+    );
+  }
+}
 
 const FORBIDDEN_TS_COMMENT_RE = /(?:^|\n)[/\s*]*@ts-(?:ignore|nocheck)\b/;
 const SUPPRESSION_RE =
   /(?:(?:^|\n)[/\s*]*(?:(?:eslint|oxlint)-disable(?:-next-line|-line)?|@ts-expect-error)\b|\bnosemgrep\b)/;
 const SUPPRESSION_REASON_RE = /(?:--\s+\S.{6,}|@ts-expect-error\s*:?\s+\S.{6,})/;
-const FORBIDDEN_RUST_LINTS_RE =
-  /\b(?:unsafe_code|unused_must_use|clippy::all|clippy::unwrap_used|clippy::expect_used|clippy::panic|clippy::todo|clippy::unimplemented|clippy::dbg_macro|clippy::let_underscore_must_use|clippy::await_holding_lock)\b/;
 const RUST_LINT_ATTR_RE =
   /#!?\[\s*(?:(?:allow|expect)\s*\(([\s\S]*?)\)|cfg_attr\s*\([^,]+,\s*(?:allow|expect)\s*\(([\s\S]*?)\)\s*\))\s*\]/g;
 const RUST_BARE_IGNORE_RE = /#\[\s*ignore(?:\s*=\s*"\s*")?\s*\]/g;
@@ -211,7 +294,7 @@ function stripRustCommentsPreservingLines(source) {
   return out;
 }
 
-export function inspectRustSource(rawFile, source) {
+export function inspectRustSource(rawFile, source, protectedNames = workspaceLints) {
   const file = rawFile.replaceAll("\\", "/");
   const findings = [];
   const normalized = source.replaceAll("\r\n", "\n");
@@ -223,7 +306,7 @@ export function inspectRustSource(rawFile, source) {
     for (const match of codeOnly.matchAll(RUST_LINT_ATTR_RE)) {
       const inner = match[1] ?? match[2] ?? "";
       const line = lineAt(codeOnly, match.index ?? 0);
-      if (FORBIDDEN_RUST_LINTS_RE.test(inner)) {
+      if (inner.split(",").some((part) => protectedNames.has(part.replaceAll(/\s/g, "")))) {
         findings.push({
           file,
           line,
@@ -358,6 +441,14 @@ export function inspectJsTsSource(rawFile, source) {
   const inDesktopSrc = file.startsWith("apps/desktop/src/");
   const inScripts = file.startsWith("scripts/") && !isTestFile(file);
   const inTests = isTestFile(file);
+  checkCode(program, comments, {
+    inTests,
+    browser:
+      file.startsWith("apps/desktop/tests/e2e/") || file.startsWith("apps/desktop/tests/support/"),
+    report(node, rule, message) {
+      findings.push({ file, line: lineAt(normalized, node.start), rule, message });
+    },
+  });
   const cpBindings = inScripts
     ? collectChildProcessBindings(moduleInfo)
     : { named: new Map(), namespaces: new Set() };
@@ -605,6 +696,21 @@ export function runRepositoryQualityGuard(root = process.cwd()) {
     .filter(Boolean);
 
   const findings = [...checkTrackedFilesHygiene(tracked)];
+  const base = process.env.REVIEW_BASE;
+  const revision = base && !/^0+$/.test(base) ? base : "HEAD";
+  if (revision !== "HEAD" && !/^[0-9a-f]{40}$/.test(revision)) {
+    throw new Error("Expected a full commit SHA for REVIEW_BASE");
+  }
+  const before = baseManifest(root, revision);
+  const current = readFileSync(path.join(root, "Cargo.toml"), "utf8");
+  for (const name of weakenedLints(before, current)) {
+    findings.push({
+      file: "Cargo.toml",
+      line: 1,
+      rule: "workspace-lint-level",
+      message: `Do not remove or weaken ${name}`,
+    });
+  }
 
   const tauriConfPath = path.join(root, "apps/desktop/src-tauri/tauri.conf.json");
   if (existsSync(tauriConfPath)) {

@@ -142,7 +142,9 @@ export function createTauriHostClient(options: TauriHostClientOptions = {}): Age
       const sendCancel = () => {
         if (cancelFired) return;
         cancelFired = true;
-        void invoke("agent_host_cancel_next", { requestId }).catch(() => undefined);
+        void invoke("agent_host_cancel_next", { requestId }).catch(() => {
+          // reason: cancellation is best effort after the caller has already aborted.
+        });
       };
 
       let onAbort: (() => void) | undefined;
