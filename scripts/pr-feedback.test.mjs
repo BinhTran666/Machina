@@ -55,7 +55,6 @@ test("paginated CI and reviews keep job conclusions separate from untrusted anno
     contexts(
       page([{ ...check, annotations: page([annotation("WARNING")], "more", 2) }], "next", 2),
     ),
-    { data: { node: { id: "job", annotations: page([annotation("FAILURE")], null, 2) } } },
     contexts(
       page(
         [
@@ -71,6 +70,7 @@ test("paginated CI and reviews keep job conclusions separate from untrusted anno
         2,
       ),
     ),
+    { data: { node: { id: "job", annotations: page([annotation("FAILURE")], null, 2) } } },
     response({}),
   );
   assert.equal(report.checks.length, 2);
@@ -87,7 +87,7 @@ test("failures include failed jobs without annotations and failure annotations o
   const data = contexts(
     page([
       { ...check, annotations: page([annotation("WARNING"), annotation("FAILURE")]) },
-      { ...check, id: "second", conclusion: "FAILURE" },
+      { ...check, id: "second", name: "Other job", conclusion: "FAILURE" },
     ]),
   );
   const errors = run("pr-failures", data, response({}));
@@ -119,4 +119,69 @@ test("missing rollup is unknown coverage, never a green verdict", () => {
     commits: { nodes: [{ commit: { oid: pr.headRefOid, statusCheckRollup: null } }] },
   });
   assert.match(formatFeedback(run("pr-warnings", data, response({}))), /Coverage unknown/);
+});
+
+test("a passing rerun replaces older failures, warnings and pending runs across pages", () => {
+  const latest = { ...check, startedAt: "2026-01-02T00:00:00Z" };
+  const failed = {
+    ...check,
+    id: "old",
+    startedAt: "2026-01-01T00:00:00Z",
+    conclusion: "FAILURE",
+    annotations: page([annotation("WARNING")]),
+  };
+  const pending = { ...failed, id: "pending", conclusion: null, status: "IN_PROGRESS" };
+  const inputs = [
+    contexts(page([latest], "next", 3)),
+    contexts(page([failed, pending], null, 3)),
+    response({}),
+  ];
+  const report = run("pr-failures", ...inputs);
+  assert.deepEqual(report.checks, []);
+  assert.equal(report.pending, 0);
+  assert.equal(report.total, 1);
+  assert.deepEqual(run("pr-warnings", ...inputs).checks, []);
+});
+
+test("newer queued job takes precedence while separate events and status contexts survive", () => {
+  const suite = (event) => ({
+    ...check.checkSuite,
+    workflowRun: { event, workflow: { name: "CI" } },
+  });
+  const old = {
+    ...check,
+    databaseId: 100,
+    startedAt: "2026-01-01T00:00:00Z",
+    checkSuite: suite("pull_request"),
+    conclusion: "FAILURE",
+  };
+  const queued = {
+    ...old,
+    id: "queued",
+    databaseId: 102,
+    startedAt: null,
+    status: "QUEUED",
+    conclusion: null,
+  };
+  const push = { ...old, id: "push", checkSuite: suite("push") };
+  const legacy = {
+    __typename: "StatusContext",
+    id: "legacy",
+    context: check.name,
+    isRequired: false,
+    state: "ERROR",
+    createdAt: "2026-01-01T00:00:00Z",
+  };
+  const newer = { ...legacy, id: "success", state: "SUCCESS", createdAt: "2026-01-02T00:00:00Z" };
+  const report = run(
+    "pr-failures",
+    contexts(page([queued, old, push, newer, legacy])),
+    response({}),
+  );
+  assert.equal(report.pending, 1);
+  assert.equal(report.total, 3);
+  assert.deepEqual(
+    report.checks.map((c) => c.id),
+    ["push"],
+  );
 });

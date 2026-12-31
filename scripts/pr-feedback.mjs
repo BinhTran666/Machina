@@ -16,10 +16,10 @@ const checksQuery = `query($owner:String!, $repo:String!, $pr:Int!, $cursor:Stri
   commits(last:1){ nodes { commit { oid statusCheckRollup {
    contexts(first:25,after:$cursor){totalCount pageInfo{hasNextPage endCursor} nodes{
     __typename
-    ... on CheckRun { id name url status conclusion isRequired(pullRequestNumber:$pr)
-      checkSuite { app {slug} workflowRun { workflow {name} } }
+    ... on CheckRun { id databaseId startedAt name url status conclusion isRequired(pullRequestNumber:$pr)
+      checkSuite { app {slug} workflowRun { event workflow {id name} } }
       annotations(first:10){${annotations}} }
-    ... on StatusContext { id context state targetUrl isRequired(pullRequestNumber:$pr) }
+    ... on StatusContext { id createdAt context state targetUrl isRequired(pullRequestNumber:$pr) }
    }}
   }}}}
  }}
@@ -89,6 +89,41 @@ function readAnnotations(check, ghJson) {
   );
 }
 
+function checkKey(node) {
+  if (node.__typename === "StatusContext") return JSON.stringify(["status", node.context]);
+  const suite = node.checkSuite;
+  const run = suite?.workflowRun;
+  return JSON.stringify([
+    "check",
+    suite?.app?.slug,
+    node.name,
+    run?.workflow?.id ?? run?.workflow?.name,
+    run?.event,
+  ]);
+}
+
+function newer(candidate, previous) {
+  const a = candidate.createdAt ?? candidate.startedAt;
+  const b = previous.createdAt ?? previous.startedAt;
+  if (a && b && a !== b) return Date.parse(a) > Date.parse(b);
+  // Queued runs may lack a start time. Prefer the later allocation, even if
+  // GraphQL returned the newer job first or both started in the same second.
+  if (candidate.databaseId != null && previous.databaseId != null) {
+    return candidate.databaseId > previous.databaseId;
+  }
+  return !a && Boolean(b);
+}
+
+function currentContexts(nodes) {
+  const latest = new Map();
+  for (const node of nodes) {
+    const key = checkKey(node);
+    const previous = latest.get(key);
+    if (!previous || newer(node, previous)) latest.set(key, node);
+  }
+  return [...latest.values()];
+}
+
 function readCheck(node, ghJson) {
   requireData(node.id && typeof node.isRequired === "boolean");
   const base = { id: node.id, required: node.isRequired };
@@ -111,6 +146,8 @@ function readCheck(node, ghJson) {
   return {
     ...base,
     name: line(node.name),
+    startedAt: node.startedAt ?? null,
+    event: line(node.checkSuite?.workflowRun?.event),
     app: line(node.checkSuite?.app?.slug),
     workflow: line(node.checkSuite?.workflowRun?.workflow?.name),
     result: node.conclusion ?? node.status,
@@ -152,7 +189,7 @@ export function collectFeedback(options, mode) {
     requireData(pr.headRefOid === head);
     return pr;
   }
-  const checks = pages(
+  const contexts = pages(
     (cursor) => {
       const pr = readPr(checksQuery, cursor);
       const commit = pr.commits?.nodes?.[0]?.commit;
@@ -162,9 +199,10 @@ export function collectFeedback(options, mode) {
       }
       return commit.statusCheckRollup?.contexts;
     },
-    (node) => readCheck(node, ghJson),
+    (node) => node,
   );
-  requireData(new Set(checks.map((c) => c.id)).size === checks.length);
+  requireData(new Set(contexts.map((c) => c.id)).size === contexts.length);
+  const checks = currentContexts(contexts).map((node) => readCheck(node, ghJson));
   const latest = readPr(refreshQuery);
   const pending = checks.filter(
     (c) => !failures.has(c.result) && !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.result),
@@ -190,7 +228,7 @@ export function formatFeedback(report) {
   if (!report.total) lines.push("No checks reported. Coverage unknown.");
   else if (!report.checks.length) lines.push("No matching feedback in this snapshot.");
   for (const c of report.checks) {
-    const source = [c.app, c.workflow, c.name].filter(Boolean).join(" / ");
+    const source = [c.app, c.workflow, c.event, c.name].filter(Boolean).join(" / ");
     lines.push(`${c.result} | ${c.required ? "required" : "optional"} | ${source} ${c.url}`);
     for (const a of c.annotations) {
       lines.push(`  ${a.level} ${a.path}:${a.start} ${a.title}`, a.message);
