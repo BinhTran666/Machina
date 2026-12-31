@@ -50,7 +50,33 @@ test("project documentation points to files available in a checkout", () => {
         paths.has(target) || [...paths].some((p) => p.startsWith(`${target.replace(/\/$/, "")}/`)),
         `${path} links to missing ${target}`,
       );
+      const fragment = link.split("#")[1];
+      if (fragment && (path.startsWith(".agents/skills/") || path.endsWith("AGENTS.md"))) {
+        const lines = readFileSync(target, "utf8").split(/\r?\n/);
+        const headings = [...proseLines(lines)]
+          .map(([, line]) => /^ {0,3}#{1,6}\s+(.+)$/.exec(line)?.[1])
+          .filter(Boolean)
+          .map((title) =>
+            title
+              .trim()
+              .toLowerCase()
+              .replace(/[^\p{L}\p{N}_ -]/gu, "")
+              .replaceAll(" ", "-"),
+          );
+        assert.ok(headings.includes(fragment), `${path} links to missing section ${link}`);
+      }
     }
+  }
+});
+
+test("explicit-only skill frontmatter has a matching Codex invocation policy", () => {
+  const imports = JSON.parse(readFileSync(".agents/skills.lock.json", "utf8"));
+  for (const name of Object.keys(imports)) {
+    const dir = join(".agents/skills", name);
+    const header = readFileSync(join(dir, "SKILL.md"), "utf8").split(/^---\s*$/m)[1];
+    if (!header?.split(/\r?\n/).includes("disable-model-invocation: true")) continue;
+    const policy = readFileSync(join(dir, "agents/openai.yaml"), "utf8");
+    assert.match(policy, /^policy:\r?\n  allow_implicit_invocation: false\r?$/m, name);
   }
 });
 

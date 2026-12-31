@@ -1,0 +1,3 @@
+interface:
+  display_name: "Machina Fire PR"
+  short_description: "Submit a verified PR, tag CodeRabbit and schedule a CI check"

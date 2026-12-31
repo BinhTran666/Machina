@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { collectFeedback, formatFeedback } from "./pr-feedback.mjs";
 import process from "node:process";
 import {
   evaluateIssueAccess,
@@ -549,12 +550,26 @@ if (isMain) {
     case "pr-reviews":
       cmdPrReviews(arg);
       break;
+    case "pr-feedback":
+    case "pr-warnings":
+    case "pr-failures": {
+      const prNumber = Number(arg);
+      if (!Number.isSafeInteger(prNumber) || prNumber < 1) {
+        throw new Error("Expected positive PR number");
+      }
+      const report = collectFeedback(
+        { slug: repoSlug(), prNumber, ghJson, trusted: loadTrustedAuthors() },
+        command,
+      );
+      console.log(flags.has("--json") ? JSON.stringify(report) : formatFeedback(report));
+      break;
+    }
     case "sync-config":
       cmdSyncConfig(flags.has("--apply"));
       break;
     default:
       throw new Error(
-        "Expected command: backlog, next, issue <N>, spec-check <N|file>, decisions, review <N>, pr-reviews <N>, or sync-config [--apply]",
+        "Expected command: backlog, next, issue <N>, spec-check <N|file>, decisions, review <N>, pr-reviews <N>, pr-feedback|pr-warnings|pr-failures <N> [--json], or sync-config [--apply]",
       );
   }
 }

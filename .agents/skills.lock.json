@@ -23,17 +23,21 @@
     "path": "skills/ask-emil",
     "license": "MIT",
     "modified": [
-      "SKILL.md"
+      "SKILL.md",
+      "agents/openai.yaml"
     ],
-    "sha256": "672d47d2a82ec7de7191486fd902c009879d4ba096c19d0ed9894e7b7390328a"
+    "sha256": "bf0db45a017b906f0b792536c7014545108e6d40a1de533cf6916ce922ac0199"
   },
   "ask-sonner": {
     "repo": "emilkowalski/skills",
     "commit": "3ee2f065beba5b627beba0217d79d17b9c2a8423",
     "path": "skills/ask-sonner",
     "license": "MIT",
-    "modified": [],
-    "sha256": "3ca274c9a3035093e799a70c10694e7823f9cedee143c16b5fb6ae92213b3c17"
+    "modified": [
+      "SKILL.md",
+      "agents/openai.yaml"
+    ],
+    "sha256": "5f29913b857e49c102eb0d6be09dacc3ad20ad56d0c84937f10dea01afcb2425"
   },
   "break-ui": {
     "repo": "emilkowalski/skills",
@@ -66,9 +70,11 @@
     "license": "MIT",
     "modified": [
       "SKILL.md",
+      "references/cli-workflows.md",
+      "references/fixes.md",
       "references/pr-feedback.md"
     ],
-    "sha256": "386446ecbf5145542ec3394a42b5695b938455cee89c3ab6688830a2a154fb7a"
+    "sha256": "96b95b2f7ccf428af035ffd724706696cc068cdea282eaf405d00dd749eb4014"
   },
   "diagnosing-bugs": {
     "repo": "mattpocock/skills",
@@ -93,8 +99,13 @@
     "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
     "path": "skills/engineering/domain-modeling",
     "license": "MIT",
-    "modified": [],
-    "sha256": "114feb984d7766d713c381a48284ca93a6f52687db930713c5c45fe85399d4ac"
+    "modified": [
+      "SKILL.md"
+    ],
+    "sha256": "5326b254d5bf51a29db9e9881e7b23e9220c169d41b5254f65ddccf40001a0a2",
+    "omitted": [
+      "ADR-FORMAT.md"
+    ]
   },
   "emil-design-eng": {
     "repo": "emilkowalski/skills",
@@ -125,7 +136,7 @@
     "modified": [
       "SKILL.md"
     ],
-    "sha256": "37aa4f02ec75749be1cf2f7e05a744c7db5917f19dc8974de181ff02a32b9776"
+    "sha256": "dd18f3047be21e0068052d889016fc50430707620c110c606c22574e204d0a51"
   },
   "grill-with-docs": {
     "repo": "mattpocock/skills",
@@ -142,8 +153,11 @@
     "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
     "path": "skills/productivity/grilling",
     "license": "MIT",
-    "modified": [],
-    "sha256": "efa49524c40f01eec2cb6554af6dda6a9b897d0ea8b60033417d826a8b65dcad"
+    "modified": [
+      "SKILL.md",
+      "agents/openai.yaml"
+    ],
+    "sha256": "07d0e2e6f196df7b53446318272c9ce6ce5e55d4e654d30260ddf7c2afe5bf84"
   },
   "improve-animations": {
     "repo": "emilkowalski/skills",
@@ -165,9 +179,10 @@
     "path": "skills/learn-taste",
     "license": "MIT",
     "modified": [
-      "SKILL.md"
+      "SKILL.md",
+      "agents/openai.yaml"
     ],
-    "sha256": "58b7bcb939150926aefe21f7764fac6fb71ce8ffae3b8d729550b3477e559935"
+    "sha256": "9a3fdb495112722cd43256eb525b77f322c1800db158a56d88e378a5e8c0a1ca"
   },
   "mcp-builder": {
     "repo": "microsoft/skills",
@@ -185,9 +200,10 @@
     "path": "skills/pick-ui-library",
     "license": "MIT",
     "modified": [
-      "SKILL.md"
+      "SKILL.md",
+      "agents/openai.yaml"
     ],
-    "sha256": "547cf22cc576b52bbbee52fe47c8fdab4cc33922057b4c39816f2fdb66a1f56c"
+    "sha256": "67fad0739f90716b9334ac4a249571502ab00d10f23fc4b9ec9b5de3470fd772"
   },
   "principle-boundary-discipline": {
     "repo": "backnotprop/pstack",
@@ -215,9 +231,10 @@
     "path": "skills/prototype",
     "license": "MIT",
     "modified": [
-      "PICKER.md"
+      "PICKER.md",
+      "agents/openai.yaml"
     ],
-    "sha256": "d43711917cdc8be7d9d9ab4ef5f582bb1c2acd8ed8e78dbde74f19fa2f9f6548"
+    "sha256": "381519c11785385cb00454eb696d9a6caa3429230b403a32d02b62e2737af6d7"
   },
   "rust-skills": {
     "repo": "leonardomso/rust-skills",
@@ -277,7 +294,7 @@
     "modified": [
       "SKILL.md"
     ],
-    "sha256": "1488155d05788f8ee098ec8f6b30ec2bade39d4e5ed8357e79b1f0bd59ab72c3"
+    "sha256": "da20af52e1b4ab293ebbc69a9514f0c6c5c77774be518ac9e377b3f0731feec1"
   },
   "to-tickets": {
     "repo": "mattpocock/skills",
@@ -285,9 +302,10 @@
     "path": "skills/engineering/to-tickets",
     "license": "MIT",
     "modified": [
-      "SKILL.md"
+      "SKILL.md",
+      "agents/openai.yaml"
     ],
-    "sha256": "351a4694b3c422fb217f437d6250f1c9393779d982486892128bba278a92eac6"
+    "sha256": "d651a722e346fb457849b37217b6e924c55620b3c6d9ee3a32d5c7a353dea020"
   },
   "triage": {
     "repo": "mattpocock/skills",
@@ -295,9 +313,12 @@
     "path": "skills/engineering/triage",
     "license": "MIT",
     "modified": [
-      "SKILL.md"
+      "AGENT-BRIEF.md",
+      "OUT-OF-SCOPE.md",
+      "SKILL.md",
+      "agents/openai.yaml"
     ],
-    "sha256": "c6ef8ff1f11f71d662334c0494b3e4329d2bb6e1c5ba3f97c9e2654570ab0d69"
+    "sha256": "541b115ae725087a785bd3650bff0d1d7226c959c6a548158ccae98c11a49783"
   },
   "typescript-best-practices": {
     "repo": "backnotprop/pstack",

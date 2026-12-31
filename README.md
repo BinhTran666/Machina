@@ -6,9 +6,10 @@ An MIT-licensed desktop workbench for reviewing changes and working with coding 
 
 Machina is in early development and has no public releases yet.
 
-- **Native shell and contract:** The Tauri v2 entry point ([main.tsx](apps/desktop/src/main.tsx)) renders the [ShellCheck](apps/desktop/src/app/ShellCheck.tsx) diagnostics view, which invokes `shell_info`. The shell also provides `open_system_link` for web and email links from chat. The build information types come from [machina-ipc-protocol](crates/machina-ipc-protocol/src/lib.rs) (protocol version 1) and `ts-rs`-generated bindings in [bindings.ts](apps/desktop/src/bindings/bindings.ts). The [daemon](apps/daemon/src/main.rs) and [WSL relay](apps/wsl-relay/src/main.rs) binaries implement only `--version` and exit with an error for other operations. The other nine Rust crates contain module documentation stubs only.
+- **Native startup** runs the [ShellCheck diagnostic](apps/desktop/src/main.tsx). The [Tauri shell](apps/desktop/src-tauri/src/lib.rs) registers build information, validated system links and typed agent host commands. It starts with the host bridge disconnected.
+- **Execution host** code includes [agent discovery, session and transport modules](apps/daemon/src/lib.rs), a [WSL bridge](apps/wsl-relay/src/main.rs), [SQLite session storage](crates/machina-persistence/src/lib.rs) and [read-only Git inspection](crates/machina-worktree/src/lib.rs). The [daemon executable](apps/daemon/src/main.rs) still handles only `--version`.
 - **Desktop UI in fixtures and tests:** The desktop package includes semantic theme tokens (`orca-dark` default with a legacy `slate-dark` alias, `machina-dusk`, `midnight-slate`, `editorial-light`, and `high-contrast`), shared primitives including `SecuritySurface`, a responsive workbench shell, a worktree navigator and source control panel, and a chat pane with a floating composer, tool execution cards, a `SecuritySurface`-wrapped permission prompt card, and a host-scoped session provider. These views currently run against seeded catalogs and a simulated agent in the component fixture explorer and automated tests. They are not yet mounted in the native shell entry point.
-- **Planned:** Authenticated daemon IPC, SQLite persistence, WSL2 relay forwarding, real Git worktree operations, live ACP stdio agent sessions, diff and Markdown review tabs, an isolated embedded preview with an element picker, and read-only GitHub, Linear, and Azure DevOps Server providers. See the [roadmap](docs/roadmap.md) and [architecture](docs/architecture.md).
+- **Remaining integration** includes connecting the native workbench to a running daemon, exercising live ACP sessions across hosts and validating recovery after interruption. An isolated preview and element picker remain deferred. See the [roadmap](docs/roadmap.md) and [architecture](docs/architecture.md).
 
 ## Quick start
 
@@ -67,10 +68,10 @@ just test-desktop-browsers
 | Agent chat UI (simulated) | [chat/index.ts](apps/desktop/src/features/chat/index.ts) | [Capture one affected fixture](apps/desktop/AGENTS.md#component-fixture--visual-review-loop) |
 | Component fixtures & capture runner | [define-fixture.ts](apps/desktop/src/component-fixtures/define-fixture.ts), [fixtures-shot.mjs](scripts/fixtures/fixtures-shot.mjs), and [desktop rules](apps/desktop/AGENTS.md) | `just fixtures-list` and `node --test scripts/fixtures/fixtures.test.mjs` |
 | Desktop tests | [testing guide](docs/testing.md) and [desktop rules](apps/desktop/AGENTS.md) | `just test-desktop` |
-| Native commands & permissions | [Tauri entry](apps/desktop/src-tauri/src/main.rs) and [capability](apps/desktop/src-tauri/capabilities/shell.json) | `just dev` |
+| Native commands & permissions | [command registration](apps/desktop/src-tauri/src/lib.rs) and [capability](apps/desktop/src-tauri/capabilities/shell.json) | `just dev` |
 | Shared contract & generated bindings | [Rust definitions](crates/machina-ipc-protocol/src/lib.rs) and [bindings.ts](apps/desktop/src/bindings/bindings.ts) | `cargo test -p machina-ipc-protocol` and `just check-codegen` |
-| Daemon & WSL relay | [daemon](apps/daemon/src/main.rs) and [relay](apps/wsl-relay/src/main.rs) | `cargo run -p machina-daemon -- --version` |
-| Planned Rust crates | [crate ownership](docs/architecture.md) | `cargo test -p <package>` once the package has tests |
+| Daemon & WSL relay | [daemon](apps/daemon/src/lib.rs) and [relay](apps/wsl-relay/src/main.rs) | `cargo test -p machina-daemon -p machina-wsl-relay` |
+| Rust libraries | [crate ownership](docs/architecture.md) | `cargo test -p <package>` once the package has tests |
 | Guardrails, CI & task runner | [ci.yml](.github/workflows/ci.yml), [CI guide](docs/ci.md), [boundaries.mjs](scripts/boundaries.mjs), [tasks.mjs](scripts/tasks.mjs), and [scripts/ci/](scripts/ci/) | `just check-diff` and `node --test scripts/boundaries.test.mjs scripts/check-cache.test.mjs scripts/ci/workflow-policy.test.mjs` |
 | Workflows, skills & decisions | [development guide](docs/development.md), [GitHub Issues workflow](docs/github-issues-pilot.md), [untrusted input policy](docs/github-untrusted-input.md), [skill catalog](docs/skills.md), and [ADRs](docs/decisions/README.md) | `just skills-check` and `just agent check-diff` |
 

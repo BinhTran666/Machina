@@ -70,6 +70,16 @@ Run `corepack pnpm run review:quality` after `just setup`. The advisory Fast Che
 - [Knip](../knip.json) lists potentially unused files, exports, types and dependencies. Review forwarding modules and compatibility aliases for external consumers before removing anything.
 - The report compares direct runtime dependency names in package and Cargo manifests against the same base as the Rust guard. It includes target-specific dependencies and excludes development dependencies.
 
+### Reading PR feedback
+
+Run `just pr-feedback <N>` for an allowlisted PR. It reads GitHub's check rollup on the current head, including legacy commit statuses, and the existing review report. Filter CI output with `just pr-warnings <N>` or `just pr-failures <N>`. All three accept `--json`. JSON includes the head, total and pending counts, selected checks and their annotations. Combined output adds unresolved conversation IDs and the sanitized review report.
+
+On the same head, only the latest run per app, workflow, event and check name contributes annotations and counts. Queued runs without start times use the check run ID for ordering. Commit statuses use the latest creation time per context.
+
+A successful command means retrieval completed. Check the job result and required flag separately from annotation severity. A successful job can carry failure annotations. The failure view also includes cancellations, timeouts and checks requiring action. Missing or pending checks leave verification open. Rerun after pushes or reruns. Incomplete pagination, changed heads and access failures stop retrieval.
+
+GitHub may limit inline annotations. Use the local Tier 2 report for baseline findings and Knip results. Annotations have no conversation to resolve. Verify each finding in the checkout and preserve intentional public APIs.
+
 ### Designing Lint and Guardrail Rules
 
 When adding or changing a lint, Clippy, Oxlint, Semgrep, or policy rule, treat it as harness engineering that improves the environment for every future crate, provider, and agent—not a one-off patch for today's diff:
@@ -139,6 +149,8 @@ The `security` job runs Semgrep OSS locally with `--metrics=off --disable-versio
 
 ### Owner-Controlled Branch-Protection Migration (Settings Outside This Repo)
 
+The active master ruleset now requires the GitHub Actions check `CI required` alongside all four original checks. Retain those checks until a separate owner decision. For a future migration follow these steps.
+
 1. Keep existing required checks (`verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, `dependencies`) enabled while merging this PR.
 2. Observe at least two green default-branch + PR runs confirming exact GitHub check names (`Fast Checks (Linux)`, `verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, `dependencies`, `Security Scanning (Linux)`, `CI required`).
 3. Add `CI required` alongside existing required checks in repository branch protection / rulesets.
@@ -147,7 +159,8 @@ The `security` job runs Semgrep OSS locally with `--metrics=off --disable-versio
 ### Cold-Cache Check and Rollback
 
 - **Cold-cache check:** Run `CI Nightly` (`cold-cache-verify`), which restores zero caches and proves clean-machine setup, Playwright installation, `just verify`, and synthetic UI fixture captures pass from scratch.
-- **Rollback:** If a newly introduced cache key or scanner causes hosted flakiness, revert `.github/workflows/ci.yml` to the prior commit on `master` (`366e42c`). Because legacy check names (`verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, `dependencies`) are preserved throughout, branch protection requires no emergency re-mapping if legacy checks remain enabled during rollout.
+- **Rollback.** Revert only the failing cache or scanner change in a reviewed PR. Preserve the `pull_request` and `merge_group` triggers, the aggregate job and all its dependencies. Restoring the entire workflow from `366e42c` would omit both the merge queue trigger and the aggregate check, leaving required results missing.
+- **Verify the rollback.** Compare the live master ruleset with the proposed workflow. Confirm GitHub Actions reports `verify (ubuntu-24.04)`, `verify (windows-2025)`, `verify (macos-26)`, `dependencies` and `CI required` on the PR and merge group. Stop if any required job is missing. Changes to rules or protection require a separate owner decision.
 
 ## Host Coverage Boundaries
 

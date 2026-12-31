@@ -2,9 +2,9 @@
 
 ## Runtime boundaries
 
-The desktop is a Tauri v2 application with React and TypeScript. The local shell reads build information through `shell_info`. Its `open_system_link` command validates HTTP, HTTPS and mailto links before handing them to the default application on the UI host. Preview webviews have no access to either command. The [session contract](agent-sessions.md) defines the daemon and desktop interfaces, generated wire types, runtime validation and offline compatibility traces. The workbench still uses the simulator.
+The [desktop entry point](../apps/desktop/src/main.tsx) mounts the shell diagnostic. The [shell capability](../apps/desktop/src-tauri/capabilities/shell.json) restricts build information, validated HTTP, HTTPS and mailto links, and agent host commands to the local shell webview. Links open on the UI host. The [Tauri builder](../apps/desktop/src-tauri/src/lib.rs) registers discovery, submit, next and cancel-next commands and starts with a disconnected bridge. The workbench runs in fixtures and tests.
 
-The planned daemon owns Git, files, session processes and SQLite on the execution host. Windows users can choose native or WSL execution. Keep IPC and preview traffic separate. The WSL relay should forward authenticated frames without acquiring domain responsibilities.
+The [daemon library](../apps/daemon/src/lib.rs) owns agent discovery, sessions and authenticated transport. Its [executable](../apps/daemon/src/main.rs) only reports version information. The [WSL relay](../apps/wsl-relay/src/main.rs) supports a stdio bridge to an execution host. Keep Git, files, processes and SQLite on that host. Keep preview traffic separate from the [session protocol](agent-sessions.md).
 
 ## Ownership
 
@@ -22,7 +22,7 @@ The planned daemon owns Git, files, session processes and SQLite on the executio
 | machina-platform | OS-level process and path primitives |
 | machina-provider-github, machina-provider-linear, machina-provider-azdo | Read-only issue and PR adapters |
 
-These are ownership assignments. Most libraries contain only module documentation until the first behavior lands.
+These assignments describe where behavior belongs. Check the owning library and its callers separately to determine what the running shell can reach.
 
 ## Adding a capability
 

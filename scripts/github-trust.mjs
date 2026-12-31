@@ -184,7 +184,7 @@ const REVIEW_THREADS_QUERY = `query($owner:String!, $repo:String!, $pr:Int!, $cu
   }
 }`;
 
-function nextPage(connection, seen) {
+export function nextPage(connection, seen) {
   if (!Array.isArray(connection?.nodes) || typeof connection.pageInfo?.hasNextPage !== "boolean") {
     throw new Error("Invalid or partial GraphQL response; coverage is incomplete.");
   }

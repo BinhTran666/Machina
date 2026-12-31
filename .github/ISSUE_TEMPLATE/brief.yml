@@ -4,7 +4,7 @@ labels: ["state:backlog"]
 body:
   - type: markdown
     attributes:
-      value: Validate with `just spec-check` and an independent challenge pass before applying `state:ready`. Use GitHub native sub-issues and blocking relationships for ordering.
+      value: Check a local draft with `just spec-check <file> --strict-sha`. New issues start in backlog for maintainer vetting. Challenge the brief and check native blockers before marking it ready. Agents can check vetted issues by number.
   - type: textarea
     id: outcome
     attributes:
