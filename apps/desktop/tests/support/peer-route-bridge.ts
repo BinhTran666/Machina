@@ -16,6 +16,7 @@ import {
   decodeEventFrame,
   decodeSessionScope,
   EMPTY_CAPABILITIES,
+  toConversationKey,
   toSessionKey,
 } from "../../src/features/chat";
 import type { ControlledTauriBackend } from "./desktop-app-page";
@@ -24,15 +25,11 @@ const PEER_SCRIPT = fileURLToPath(
   new URL("../../../../scripts/agent-session/peer.mts", import.meta.url),
 );
 
-type Deferred<T> = {
-  readonly promise: Promise<T>;
-  readonly resolve: (value: T) => void;
-  readonly reject: (reason?: unknown) => void;
-};
+type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (r?: unknown) => void };
 
 function createDeferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
+  let resolve!: (v: T) => void;
+  let reject!: (r?: unknown) => void;
   const promise = new Promise<T>((res, rej) => {
     resolve = res;
     reject = rej;
@@ -40,11 +37,7 @@ function createDeferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-type PendingWaiter = {
-  readonly scopeKey: string;
-  readonly after: number;
-  readonly deferred: Deferred<EventFrame>;
-};
+type PendingWaiter = { scopeKey: string; after: number; deferred: Deferred<EventFrame> };
 
 export type PeerRouteBridge = {
   readonly backend: ControlledTauriBackend;
@@ -71,6 +64,7 @@ export function createPeerRouteBridge(options?: {
   };
   const caps: Capabilities = {
     ...EMPTY_CAPABILITIES,
+    resume: true,
     modelSelection: options?.modelSelection ?? true,
   };
   const peerArgs = process.features.typescript ? [PEER_SCRIPT] : ["--import", "tsx", PEER_SCRIPT];
@@ -84,6 +78,7 @@ export function createPeerRouteBridge(options?: {
   const discoveredQueries: CatalogQuery[] = [];
   const commandOrder: string[] = [];
   const eventsByScope = new Map<string, EventFrame[]>();
+  const startedConversations = new Set<string>();
   const waiters = new Map<string, PendingWaiter>();
   const cancelledIds = new Set<string>();
   const rpcPending = new Map<number, Deferred<Record<string, unknown>>>();
@@ -214,15 +209,23 @@ export function createPeerRouteBridge(options?: {
       if (command === "agent_host_submit") {
         const frame = decodeCommandFrame(args.frame);
         submittedCommands.push(frame);
+        const convKey = toConversationKey(frame.scope);
         if (frame.command.kind === "start") {
+          if (startedConversations.has(convKey)) throw "conflict";
           commandOrder.push(`start:begin:${frame.scope.attemptId}`);
           await ensurePeerSession();
+          startedConversations.add(convKey);
           pushRawEvent(frame.scope, {
             kind: "ready",
             capabilities: caps,
             model: frame.command.model,
           });
           commandOrder.push(`start:accepted:${frame.scope.attemptId}`);
+          return null;
+        }
+        if (frame.command.kind === "resume") {
+          if (!startedConversations.has(convKey)) throw "stale";
+          commandOrder.push(`resume:accepted:${frame.scope.attemptId}:${frame.command.after}`);
           return null;
         }
         if (frame.command.kind === "submit") {
@@ -267,6 +270,13 @@ export function createPeerRouteBridge(options?: {
     },
   };
 
+  const rejectAllWaiters = (reason: string) => {
+    for (const [reqId, waiter] of waiters.entries()) {
+      waiters.delete(reqId);
+      waiter.deferred.reject(reason);
+    }
+  };
+
   return {
     backend,
     getDeliveredPrompts: () => [...delivered],
@@ -275,18 +285,10 @@ export function createPeerRouteBridge(options?: {
     getCommandOrder: () => [...commandOrder],
     setDisconnected(next) {
       disconnected = next;
-      if (next) {
-        for (const [reqId, waiter] of waiters.entries()) {
-          waiters.delete(reqId);
-          waiter.deferred.reject("unavailable");
-        }
-      }
+      if (next) rejectAllWaiters("unavailable");
     },
     async close() {
-      for (const [reqId, waiter] of waiters.entries()) {
-        waiters.delete(reqId);
-        waiter.deferred.reject("interrupted");
-      }
+      rejectAllWaiters("interrupted");
       child.stdin.end();
       await new Promise<void>((resolve) => {
         child.once("close", () => resolve());

@@ -71,6 +71,7 @@ export function createEmptyLiveSession(
     model: null,
     modelOptions,
     lastEventSequence: 0,
+    resumeCursor: 0,
     journalOffset: 0,
     seenTurnIds: [],
     seenSubmissionIds: [],

@@ -185,6 +185,7 @@ export type LiveSessionState = {
   readonly model: ModelSelection | null;
   readonly modelOptions: readonly ModelOption[];
   readonly lastEventSequence: number;
+  readonly resumeCursor: number;
   readonly journalOffset: number;
   readonly seenTurnIds: readonly TurnId[];
   readonly seenSubmissionIds: readonly SubmissionId[];

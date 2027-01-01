@@ -80,9 +80,19 @@ export function reduceLiveChatStore(
       const prevActive = store.activeScopesByConversation[toConversationKey(action.scope)];
       if (prevActive && !isSameSession(prevActive, action.scope)) {
         const prevKey = toSessionKey(prevActive);
-        const { prev, next } = transferUnsentFollowUps(store.sessions[prevKey], baseNext);
+        const prevState = store.sessions[prevKey];
+        const carriedResumeCursor = Math.max(
+          baseNext.resumeCursor,
+          prevState?.lastEventSequence ?? 0,
+          prevState?.resumeCursor ?? 0,
+        );
+        const withCursor: LiveSessionState = {
+          ...baseNext,
+          resumeCursor: carriedResumeCursor,
+        };
+        const { prev, next } = transferUnsentFollowUps(prevState, withCursor);
         const nextStore =
-          prev && prev !== store.sessions[prevKey]
+          prev && prev !== prevState
             ? { ...store, sessions: { ...store.sessions, [prevKey]: prev } }
             : store;
         return withSession(nextStore, action.scope, next, { activate: true });
@@ -93,6 +103,7 @@ export function reduceLiveChatStore(
       return withSession(store, action.scope, {
         ...state,
         connectionStatus: action.status,
+        ...(action.status === "ready" ? { resyncRequired: false, canResync: false } : {}),
         ...(action.error !== undefined ? { sessionError: action.error } : {}),
       });
     case "apply_snapshot": {

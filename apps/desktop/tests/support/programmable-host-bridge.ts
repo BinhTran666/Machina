@@ -15,6 +15,7 @@ import {
   decodeEventFrame,
   decodeSessionScope,
   EMPTY_CAPABILITIES,
+  toConversationKey,
   toSessionKey,
 } from "../../src/features/chat";
 import type { ControlledTauriBackend } from "./desktop-app-page";
@@ -146,6 +147,7 @@ export function createProgrammableHostBridge(options?: {
   };
   const commands: CommandFrame[] = [];
   const eventsByScope = new Map<string, EventFrame[]>();
+  const startedConversations = new Set<string>();
   const waiters = new Map<string, PendingWaiter>();
   const cancelledIds = new Set<string>();
   let submitError: SessionError | null = null;
@@ -164,12 +166,7 @@ export function createProgrammableHostBridge(options?: {
   const pushEvent = (scope: SessionScope, event: unknown): EventFrame => {
     const key = toSessionKey(scope);
     const list = eventsByScope.get(key) ?? [];
-    const frame = decodeEventFrame({
-      protocolVersion: 1,
-      scope,
-      sequence: list.length + 1,
-      event,
-    });
+    const frame = decodeEventFrame({ protocolVersion: 1, scope, sequence: list.length + 1, event });
     list.push(frame);
     eventsByScope.set(key, list);
     deliverToWaiters(key, frame);
@@ -219,13 +216,18 @@ export function createProgrammableHostBridge(options?: {
         if (frame.command.kind === "submit" && submitError !== null) {
           throw submitError;
         }
+        const convKey = toConversationKey(frame.scope);
         if (frame.command.kind === "start") {
+          if (startedConversations.has(convKey)) throw "conflict";
+          startedConversations.add(convKey);
           const caps = frame.scope.providerId === "fifth" ? EMPTY_CAPABILITIES : FULL_CAPABILITIES;
           pushEvent(frame.scope, {
             kind: "ready",
             capabilities: caps,
             model: frame.command.model,
           });
+        } else if (frame.command.kind === "resume") {
+          if (!startedConversations.has(convKey)) throw "stale";
         }
         if (onCommand) {
           await onCommand({

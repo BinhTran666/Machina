@@ -185,4 +185,68 @@ describe("createSessionJournalCache", () => {
     expect(folded.state.turns[1]?.sealed).toBe(true);
     expect(folded.state.notice.kind).toBe("uncertain_delivery");
   });
+
+  it("preserves prior resumeAfter across reload without intervening live frames on the intermediate attempt", async () => {
+    const storage = createMemoryStorage();
+    const scopeA3 = decodeSessionScope({ ...SCOPE_A1, attemptId: "a3" });
+    const events: EventFrame[] = [
+      decodeEventFrame({
+        protocolVersion: 1,
+        scope: SCOPE_A1,
+        sequence: 1,
+        event: {
+          kind: "ready",
+          capabilities: { ...EMPTY_CAPABILITIES, resume: true },
+          model: null,
+        },
+      }),
+      decodeEventFrame({
+        protocolVersion: 1,
+        scope: SCOPE_A1,
+        sequence: 2,
+        event: {
+          kind: "turn",
+          turn: { turnId: "t1", submissionId: "s1" },
+          update: { kind: "completed", reason: "endTurn" },
+        },
+      }),
+    ];
+    const inner: AgentHostClient = {
+      async discover() {
+        return { ok: false, error: "unsupported" };
+      },
+      async submit() {
+        return { ok: true, value: undefined };
+      },
+      async next() {
+        const next = events.shift();
+        return next ? { ok: true, value: next } : { ok: false, error: "unavailable" };
+      },
+    };
+
+    const cache1 = createSessionJournalCache(inner, { storage });
+    const ac = new AbortController();
+    await cache1.client.next(SCOPE_A1, 0, ac.signal);
+    await cache1.client.next(SCOPE_A1, 1, ac.signal);
+
+    // Reload #1 into a2 records Resume(a2, after: 2) with ZERO live events on a2.
+    const cache2 = createSessionJournalCache(inner, { storage });
+    const snapA2 = await cache2.snapshotSource.load(SCOPE_A2, ac.signal);
+    expect(snapA2.ok && snapA2.value?.resumeAfter).toBe(2);
+    await cache2.client.submit(
+      decodeCommandFrame({
+        protocolVersion: 1,
+        scope: SCOPE_A2,
+        command: { kind: "resume", after: 2 },
+      }),
+    );
+
+    // Reload #2 into a3 still sees resumeAfter === 2 and scope === a1 (never reset to 0).
+    const cache3 = createSessionJournalCache(inner, { storage });
+    const snapA3 = await cache3.snapshotSource.load(scopeA3, ac.signal);
+    expect(snapA3.ok).toBe(true);
+    if (!snapA3.ok || snapA3.value === null) throw new Error("Expected snapshot on second reload");
+    expect(snapA3.value.resumeAfter).toBe(2);
+    expect(snapA3.value.scope.attemptId).toBe("a1");
+  });
 });
