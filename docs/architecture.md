@@ -2,9 +2,17 @@
 
 ## Runtime boundaries
 
-The [desktop entry point](../apps/desktop/src/main.tsx) mounts the shell diagnostic. The [shell capability](../apps/desktop/src-tauri/capabilities/shell.json) restricts build information, validated HTTP, HTTPS and mailto links, and agent host commands to the local shell webview. Links open on the UI host. The [Tauri builder](../apps/desktop/src-tauri/src/lib.rs) registers discovery, submit, next and cancel-next commands and starts with a disconnected bridge. The workbench runs in fixtures and tests.
+The [desktop entry point](../apps/desktop/src/main.tsx) mounts the shell diagnostic. The [shell capability](../apps/desktop/src-tauri/capabilities/shell.json) restricts build information, validated HTTP, HTTPS and mailto links, and agent host commands to the local shell webview. Links open on the UI host. The [Tauri builder](../apps/desktop/src-tauri/src/lib.rs) registers discovery, submit, next and cancel-next commands and configures the local host bridge. Missing or invalid configuration leaves the bridge disconnected. The workbench runs in fixtures and tests.
 
-The [daemon library](../apps/daemon/src/lib.rs) owns agent discovery, sessions and authenticated transport. Its [executable](../apps/daemon/src/main.rs) only reports version information. The [WSL relay](../apps/wsl-relay/src/main.rs) supports a stdio bridge to an execution host. Keep Git, files, processes and SQLite on that host. Keep preview traffic separate from the [session protocol](agent-sessions.md).
+The [daemon library](../apps/daemon/src/lib.rs) owns agent discovery, sessions and authenticated transport. Its [executable](../apps/daemon/src/main.rs) serves one worktree and uses the selected provider profile to launch ACP sessions. The [WSL relay](../apps/wsl-relay/src/main.rs) supports a stdio bridge to an execution host. Keep Git, files, processes and SQLite on that host. Keep preview traffic separate from the [session protocol](agent-sessions.md).
+
+## Local daemon configuration
+
+A trusted launcher starts the daemon independently of the desktop. Both processes need the same `MACHINA_ENDPOINT` and `MACHINA_SECRET_FILE` pointing to a private authentication secret. Supply absolute file and directory paths outside repository-controlled configuration. The desktop checks the execution host during authentication.
+
+The [daemon](../apps/daemon/src/host.rs) also requires `MACHINA_DATABASE`, `MACHINA_WORKTREE`, `MACHINA_WORKTREE_ID` and at least one provider CLI. Set `MACHINA_OPENCODE` or `MACHINA_AGY` for built-in ACP. For Claude Code and Codex, pair `MACHINA_CLAUDE` or `MACHINA_CODEX` with the corresponding `_ADAPTER` executable and optional `_ADAPTER_SCRIPT`. Each configured provider has one default profile. A missing adapter cannot redirect a session to another provider.
+
+Standalone mode stops on Ctrl+C. In `--supervised` mode the daemon prints `ready` after binding and stops on a line or EOF from the launcher. Keep that launcher alive across desktop restarts for live reattachment. SQLite retains prior frames, but the desktop event stream only delivers fresh events. After the provider exits, a desktop session ID alone cannot authorize a new process to resume the provider session. The daemon returns `Unsupported` in that case.
 
 ## Ownership
 
