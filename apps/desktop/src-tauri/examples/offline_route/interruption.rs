@@ -88,6 +88,10 @@ pub(super) fn trace(client: &mut Client, scope: &mut Value, gate: &Path) -> Resu
         }
         assert!(client.submit(scope, send).is_err());
         assert!(client.submit(scope, start).is_err());
+        let mut fresh = scope.clone();
+        fresh["attemptId"] = json!("cold");
+        client.send(6,"agent_host_submit",json!({"frame":{"protocolVersion":1,"scope":fresh,"command":{"kind":"resume","after":cursor}}}))?;
+        assert_eq!(client.read()?, json!({"id":6,"error":"unsupported"}));
     }
     Ok(observed)
 }

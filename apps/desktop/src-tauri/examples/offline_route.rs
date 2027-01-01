@@ -19,6 +19,8 @@ use tauri::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[path = "offline_route/interruption.rs"]
 mod interruption;
+#[path = "offline_route/providers.rs"]
+mod providers;
 
 fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
@@ -137,13 +139,20 @@ impl Drop for Client {
     }
 }
 
-fn trace(mut launch: impl FnMut() -> Result<Client>, gate: Option<&Path>) -> Result<Vec<String>> {
+fn trace(
+    mut launch: impl FnMut() -> Result<Client>,
+    gate: Option<&Path>,
+    providers: bool,
+) -> Result<Vec<String>> {
     let mut client = launch()?;
     let host = json!({"kind":env::consts::OS});
     let catalog = client.call(
         "agent_host_discover",
         json!({"query":{"protocolVersion":1,"host":host,"worktreeId":"test","attemptId":"probe"}}),
     )?;
+    if providers {
+        return providers::trace(&mut client, &catalog);
+    }
     let entry = &catalog["entries"][0];
     assert_eq!(entry["adapter"], "ready", "{entry}");
     let mut scope = json!({"host":host,"worktreeId":"test","providerId":entry["providerId"],"profileId":entry["profileId"],"sessionId":"chat","attemptId":"a1"});
@@ -216,6 +225,8 @@ fn run(daemon: &Path, mode: Option<&str>) -> Result<()> {
             .env("MACHINA_SECRET_FILE", &secret);
     };
     let mut host = hidden(daemon);
+    let providers = mode == Some("--providers");
+    providers::configure(&mut host, dir, &exe, providers)?;
     let gate = (mode == Some("--interrupt")).then(|| dir.join("exit"));
     host.env_remove("OFFLINE_INTERRUPT");
     if let Some(path) = &gate {
@@ -227,7 +238,6 @@ fn run(daemon: &Path, mode: Option<&str>) -> Result<()> {
         .env("MACHINA_DATABASE", dir.join("db"))
         .env("MACHINA_WORKTREE", dir)
         .env("MACHINA_WORKTREE_ID", "test")
-        .env("MACHINA_OPENCODE", &exe)
         .env("OFFLINE_DELIVERIES", &deliveries)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -257,18 +267,39 @@ fn run(daemon: &Path, mode: Option<&str>) -> Result<()> {
                 Ok(Client { child, output })
             },
             gate.as_deref(),
+            providers,
         )?
     };
     drop(host.stdin.take());
     assert!(host.wait()?.success());
+    if providers {
+        // Windows can briefly retain the executable after the host retires it.
+        for name in ["MACHINA_CLAUDE_ADAPTER", "MACHINA_CODEX_ADAPTER"] {
+            let file = dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+            for _ in 0..100 {
+                if fs::remove_file(&file).is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!file.exists());
+        }
+    }
     let log = fs::read_to_string(deliveries)?;
     let delivered = log.lines().collect::<Vec<_>>();
-    if stdio {
+    verify(mode, &delivered, &desktop)
+}
+
+fn verify(mode: Option<&str>, delivered: &[&str], desktop: &[String]) -> Result<()> {
+    if mode == Some("--stdio") {
         eprintln!("{}", json!({"delivered":delivered}));
     } else {
         println!("{}", json!({"delivered":delivered,"desktop":desktop}));
+        if mode == Some("--providers") {
+            return providers::verify(delivered, desktop);
+        }
         assert_eq!(delivered, ["first", "second"]);
-        if gate.is_some() {
+        if mode == Some("--interrupt") {
             assert_eq!(
                 desktop,
                 [
@@ -296,6 +327,9 @@ fn run(daemon: &Path, mode: Option<&str>) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    if providers::fixture()? {
+        return Ok(());
+    }
     match env::args().nth(1).as_deref() {
         Some("--version") => println!("1.2.3"),
         Some("acp") if env::args().nth(2).as_deref() == Some("--help") => println!("acp"),

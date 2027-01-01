@@ -1,11 +1,13 @@
 //! One actor owns each stdio connection, including its pending ACP request.
+use crate::agent_catalog::{HostAgentCatalog, RuntimeProbe};
 use crate::{agent_sessions::AdmittedCommand, session_driver::SessionDriver};
-use machina_acp_runtime::{OPENCODE, Tools, session as acp};
+use machina_acp_runtime::{AGENTS, session as acp};
 use machina_domain::session::{Conversation, SessionScope as Owner};
 use machina_ipc_protocol::{
     Capabilities, CommandFrame, PermissionDecision, RequestId, SessionCommand, SessionError,
     SessionEvent, SessionScope, StopReason, ToolCallId, ToolStatus, TurnRef, TurnUpdate,
 };
+use std::sync::Arc;
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -24,7 +26,7 @@ pub(crate) fn capabilities() -> Capabilities {
 }
 
 pub(crate) struct Driver {
-    tools: Tools,
+    catalog: Arc<HostAgentCatalog<RuntimeProbe>>,
     directory: PathBuf,
     sessions: Mutex<HashMap<Conversation, mpsc::Sender<Dispatch>>>,
     events: mpsc::Sender<Event>,
@@ -32,10 +34,10 @@ pub(crate) struct Driver {
 }
 
 impl Driver {
-    pub(crate) fn new(tools: Tools, directory: PathBuf) -> Self {
+    pub(crate) fn new(catalog: Arc<HostAgentCatalog<RuntimeProbe>>, directory: PathBuf) -> Self {
         let (events, receiver) = mpsc::channel(256);
         Self {
-            tools,
+            catalog,
             directory,
             sessions: Mutex::default(),
             events,
@@ -45,9 +47,15 @@ impl Driver {
 
     async fn open(&self, scope: SessionScope) -> Result<(), SessionError> {
         let owner = Owner::from(&scope);
+        let (profile, launch) = self.catalog.launch_profile(&scope)?;
+        let agent = AGENTS
+            .iter()
+            .copied()
+            .find(|agent| agent.id == launch.provider_id.0.as_str())
+            .ok_or(SessionError::Unsupported)?;
         let connection = acp::Connection::connect(
-            OPENCODE,
-            &self.tools,
+            agent,
+            profile.tools(),
             owner.clone(),
             Duration::from_secs(60),
         )
@@ -67,6 +75,7 @@ impl Driver {
         drop(sessions);
         let actor = Actor {
             session,
+            capabilities: launch.capabilities,
             events: self.events.clone(),
             origin: scope.clone(),
             active: None,
@@ -77,7 +86,7 @@ impl Driver {
             .send((
                 scope,
                 SessionEvent::Ready {
-                    capabilities: capabilities(),
+                    capabilities: launch.capabilities,
                     model: None,
                 },
             ))
@@ -148,6 +157,7 @@ impl SessionDriver for Driver {
 
 struct Actor {
     session: acp::Session,
+    capabilities: Capabilities,
     events: mpsc::Sender<Event>,
     origin: SessionScope,
     active: Option<TurnRef>,
@@ -273,6 +283,7 @@ impl Actor {
         let update = match event.update {
             Update::Text(delta) => TurnUpdate::Text { delta },
             Update::UserText(_) | Update::ModelsChanged => return Ok(()),
+            Update::Plan(_) if !self.capabilities.plans => return Ok(()),
             Update::Plan(steps) => TurnUpdate::Plan { steps },
             Update::Tool(tool) => TurnUpdate::Tool {
                 tool_call_id: ToolCallId(tool.id),
@@ -295,7 +306,7 @@ impl Actor {
                 can_allow_once,
             } => {
                 let request_id = RequestId(request.id.clone());
-                if !can_allow_once {
+                if !self.capabilities.permissions || !can_allow_once {
                     self.session
                         .answer(&request, acp::Answer::Cancel)
                         .await
@@ -315,6 +326,13 @@ impl Actor {
                 message,
                 choices,
             } => {
+                if !self.capabilities.input {
+                    self.session
+                        .answer(&request, acp::Answer::Cancel)
+                        .await
+                        .map_err(map_failure)?;
+                    return Ok(());
+                }
                 let request_id = RequestId(request.id.clone());
                 self.pending = Some(request);
                 TurnUpdate::InputRequested {
