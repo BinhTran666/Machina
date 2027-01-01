@@ -99,9 +99,10 @@ export async function loadValidatedSnapshot(
   ctx: TransportLoopContext,
   scope: SessionScope,
   signal: AbortSignal,
-  modelOptions?: ConnectSessionOptions["modelOptions"],
+  purpose: "connect" | "resync",
+  options?: ConnectSessionOptions,
 ): Promise<boolean> {
-  if (!ctx.snapshotSource) return true;
+  if (!ctx.snapshotSource) return purpose === "connect";
   const loaded = await ctx.snapshotSource.load(scope, signal);
   if (signal.aborted || ctx.isDisposed() || isSupersededScope(ctx.getStore(), scope)) return false;
   if (!loaded.ok) {
@@ -113,10 +114,11 @@ export async function loadValidatedSnapshot(
     });
     return false;
   }
-  if (loaded.value === null) return true;
+  // A first connection may have no history. A sequence gap needs a snapshot.
+  if (loaded.value === null) return purpose === "connect";
   try {
     const { snapshot, rejectedCount } = validateSessionSnapshot(loaded.value, scope);
-    ctx.dispatch({ type: "apply_snapshot", scope, snapshot, modelOptions });
+    ctx.dispatch({ type: "apply_snapshot", scope, snapshot, modelOptions: options?.modelOptions });
     for (let i = 0; i < rejectedCount; i += 1) {
       ctx.dispatch({
         type: "record_rejected_event",

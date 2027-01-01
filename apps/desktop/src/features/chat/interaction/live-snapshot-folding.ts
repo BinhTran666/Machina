@@ -111,7 +111,11 @@ export function applyLiveEventFrame(state: LiveSessionState, frame: EventFrame):
       },
     };
   }
-  const advanced: LiveSessionState = { ...state, lastEventSequence: frame.sequence };
+  const advanced: LiveSessionState = {
+    ...state,
+    lastEventSequence: frame.sequence,
+    resumeCursor: Math.max(state.resumeCursor, frame.sequence),
+  };
   switch (frame.event.kind) {
     case "ready":
       return {
@@ -267,6 +271,7 @@ export function foldSessionSnapshot(
     ...state,
     connectionStatus: sameAttempt ? "ready" : "connecting",
     lastEventSequence: sameAttempt ? snapshot.resumeAfter : 0,
+    resumeCursor: Math.max(snapshot.resumeAfter, existingState?.resumeCursor ?? 0),
     journalOffset: snapshot.journalOffset ?? snapshot.records.length,
     resyncRequired: false,
     canResync: false,

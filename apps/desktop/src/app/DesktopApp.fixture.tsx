@@ -189,6 +189,7 @@ function createFixtureClient(mode: "active" | "disconnected"): AgentHostClient {
 
   const invoke: HostInvokeFn = async (command, args) => {
     if (command === "agent_host_discover") {
+      if (mode === "disconnected") throw "unavailable";
       const reply: CatalogReply = decodeCatalogReply({
         query: args.query,
         entries: [

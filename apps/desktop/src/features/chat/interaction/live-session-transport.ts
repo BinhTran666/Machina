@@ -44,14 +44,9 @@ export type CreateLiveSessionControllerOptions = {
   readonly onStateChange?: ((store: LiveChatStoreState) => void) | undefined;
 };
 
-function noopReply(): void {
-  // Read-only projection for matchesPendingReply validation.
-}
+function noopReply(): void {}
 
-/**
- * Coordinates injected AgentHostClient calls, optional snapshot loading,
- * restart-safe ID allocation, serialized draft saves, and ordered event loops.
- */
+/** Coordinates host client calls, snapshots, restart-safe IDs, draft saves, and event loops. */
 export function createLiveSessionController(
   options: CreateLiveSessionControllerOptions,
 ): LiveChatController {
@@ -123,10 +118,11 @@ export function createLiveSessionController(
       model: opts?.model,
       modelOptions: opts?.modelOptions,
     });
-    if (!(await loadValidatedSnapshot(loopCtx, scope, ctrl.signal, opts?.modelOptions))) return;
+    const loaded = await loadValidatedSnapshot(loopCtx, scope, ctrl.signal, "connect", opts);
+    if (!loaded) return;
     if (ctrl.signal.aborted || disposed || isSupersededScope(store, scope)) return;
     const state = selectLiveSessionState(store, scope);
-    const after = Math.max(opts?.resumeAfter ?? 0, state.lastEventSequence);
+    const after = Math.max(opts?.resumeAfter ?? 0, state.lastEventSequence, state.resumeCursor);
     const cmd = buildConnectCommand(
       after,
       state.capabilities.resume,
@@ -138,6 +134,9 @@ export function createLiveSessionController(
     if (!res.ok) {
       dispatch({ type: "set_connection_status", scope, status: "disconnected", error: res.error });
       return;
+    }
+    if (cmd.kind === "resume") {
+      dispatch({ type: "set_connection_status", scope, status: "ready", error: null });
     }
     void runSessionEventLoop(loopCtx, scope, ctrl.signal);
   };
@@ -167,8 +166,9 @@ export function createLiveSessionController(
     async resyncSession(scope) {
       if (disposed || !snapshotSource || isSupersededScope(store, scope)) return;
       const ctrl = startLoop(scope);
-      const ok = await loadValidatedSnapshot(loopCtx, scope, ctrl.signal);
+      const ok = await loadValidatedSnapshot(loopCtx, scope, ctrl.signal, "resync");
       if (ok && !ctrl.signal.aborted && !disposed && !isSupersededScope(store, scope)) {
+        dispatch({ type: "set_connection_status", scope, status: "ready", error: null });
         void runSessionEventLoop(loopCtx, scope, ctrl.signal);
       }
     },

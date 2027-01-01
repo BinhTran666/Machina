@@ -240,10 +240,13 @@ describe("live session guards, snapshot envelope, and supersession races", () =>
     expect(state.turns.map((t) => t.prompt)).toEqual(["older attempt prompt"]);
     expect(state.journalOffset).toBe(24);
     expect(state.lastEventSequence).toBe(0);
+    expect(state.resumeCursor).toBe(11);
     expect(state.pending).toBeNull();
     expect(state.turns[0]?.receipts[0]?.status).toBe("expired");
     expect(controller.getChatView(WSL_A2).pending).toBeNull();
-    expect(client.getRecordedCommands()[0]?.command.kind).toBe("start");
+    // Resumable conversation on a new attempt sends Resume with prior cursor (polling a2 from 0).
+    expect(client.getRecordedCommands()[0]?.command).toEqual({ kind: "resume", after: 11 });
+    expect(state.connectionStatus).toBe("ready");
   });
 
   it("2a: delayed reply failure for superseded R1 preserves R2 and allows exactly one R2 reply", async () => {

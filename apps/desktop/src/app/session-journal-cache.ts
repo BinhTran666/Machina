@@ -99,16 +99,19 @@ export function createSessionJournalCache(
     const existing = conversations.get(key);
     const sameAttempt =
       existing !== undefined && toSessionKey(existing.scope) === toSessionKey(scope);
+    const nextScope = sequence !== undefined || existing === undefined ? scope : existing.scope;
     const nextResumeAfter =
       sequence !== undefined
         ? sameAttempt
           ? Math.max(existing.resumeAfter, sequence)
           : sequence
-        : sameAttempt
-          ? existing.resumeAfter
+        : existing !== undefined
+          ? record.kind === "intent" && record.frame.command.kind === "resume"
+            ? Math.max(existing.resumeAfter, record.frame.command.after)
+            : existing.resumeAfter
           : 0;
     const records = existing ? [...existing.records, record] : [record];
-    conversations.set(key, { scope, resumeAfter: nextResumeAfter, records });
+    conversations.set(key, { scope: nextScope, resumeAfter: nextResumeAfter, records });
     persist();
   };
 

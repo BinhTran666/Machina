@@ -172,6 +172,14 @@ export function LiveSessionSlot({
   };
   const latestTurn = state.turns[state.turns.length - 1];
   const providerMeta = getProviderProfileMeta(scope.providerId);
+  const baseSelection = sessionEntry.activeSelection;
+  const effectiveActiveSelection: AgentSelection | null =
+    baseSelection &&
+    state.model !== null &&
+    baseSelection.entry.capabilities.modelSelection &&
+    !isSameModel(baseSelection.model, state.model)
+      ? { ...baseSelection, model: state.model }
+      : baseSelection;
 
   const handlePickerSelection = (next: AgentSelection | null) => {
     if (!next) {
@@ -333,9 +341,10 @@ export function LiveSessionSlot({
           hosts={hostOptions}
           worktreeId={scope.worktreeId}
           client={hostClient}
-          selection={pendingNewProfile ?? sessionEntry.activeSelection ?? undefined}
+          selection={pendingNewProfile ?? effectiveActiveSelection ?? undefined}
           onSelectionChange={handlePickerSelection}
           activeSession={scope}
+          compactTrigger={state.capabilities.modelSelection}
           density={density}
         />
       }

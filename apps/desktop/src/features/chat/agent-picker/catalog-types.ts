@@ -204,6 +204,7 @@ export type AgentPickerProps = {
   readonly activeSession?: Readonly<SessionScope> | null | undefined;
   readonly density?: ChatDensity | undefined;
   readonly inline?: boolean | undefined;
+  readonly compactTrigger?: boolean | undefined;
   readonly defaultOpen?: boolean | undefined;
   readonly loginTimeoutMs?: number | undefined;
   readonly refreshSignal?: number | undefined;

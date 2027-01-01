@@ -101,7 +101,7 @@ export function ComposerControlsRow({
   const showLeftStatusInline = !liveControls || !activeTurn;
 
   const leftTools = (
-    <div className="flex shrink-0 flex-nowrap items-center gap-0.5">
+    <div className="flex min-w-0 max-w-full flex-nowrap items-center gap-0.5">
       {liveControls?.capabilities.attachments ? (
         <Button
           variant={attachmentsOpen ? "secondary" : "ghost"}
@@ -117,7 +117,7 @@ export function ComposerControlsRow({
         </Button>
       ) : null}
       {pickerSlot ? (
-        <div data-chat-picker-slot className="shrink-0">
+        <div data-chat-picker-slot className="min-w-0 max-w-full">
           {pickerSlot}
         </div>
       ) : null}

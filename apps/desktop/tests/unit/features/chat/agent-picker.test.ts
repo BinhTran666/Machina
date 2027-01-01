@@ -9,6 +9,7 @@ import {
   assessCatalogEntry,
   createInitialPickerState,
   formatSessionError,
+  formatTriggerSummary,
   getProviderProfileMeta,
   isProfileChangeForActiveSession,
   pickerReducer,
@@ -432,5 +433,40 @@ describe("picker launch evidence", () => {
     });
     const previous = { query: managed.query, entry: managed.entries[0]!, model: null };
     expect(validateAgentSelection(managed, previous).selection).toEqual(previous);
+  });
+
+  it("formats compact trigger summary and preserves active session provider while discovery is pending or offline", () => {
+    const active = decodeSessionScope({
+      host: WINDOWS,
+      worktreeId: "Oak/a",
+      providerId: "opencode",
+      profileId: 1,
+      sessionId: "session-1",
+      attemptId: "a1",
+    });
+    const opencodeReply = makeReply(WINDOWS, "t1", [
+      entryJson({
+        providerId: "opencode",
+        profileId: 1,
+        profileLabel: "Work",
+        account: "unsupported",
+        models: [{ modelId: "oc-fast", efforts: ["low", "high"] }],
+      }),
+    ]);
+    const opencodeEntry = opencodeReply.entries[0]!;
+    const sel = {
+      query: opencodeReply.query,
+      entry: opencodeEntry,
+      model: { modelId: opencodeEntry.models[0]!.modelId, effort: "low" },
+    };
+
+    expect(formatTriggerSummary(sel, false)).toBe("OpenCode · Work · oc-fast (low)");
+    expect(formatTriggerSummary(sel, false, { compact: true })).toBe("OpenCode · Work");
+    expect(
+      formatTriggerSummary(null, false, { activeSession: active, activeProfileLabel: "Work" }),
+    ).toBe("OpenCode · Work");
+    expect(formatTriggerSummary(null, false, { activeSession: active })).toBe("OpenCode · #1");
+    expect(formatTriggerSummary(null, true, { activeSession: active })).toBe("Resolve selection");
+    expect(formatTriggerSummary(null, false)).toBe("Select agent…");
   });
 });

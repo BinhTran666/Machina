@@ -37,6 +37,7 @@ export function AgentPicker({
   activeSession,
   density = "comfortable",
   inline = false,
+  compactTrigger = false,
   defaultOpen = false,
   loginTimeoutMs = DEFAULT_LOGIN_TIMEOUT_MS,
   refreshSignal = 0,
@@ -242,7 +243,25 @@ export function AgentPicker({
     return panel;
   }
 
-  const triggerSummary = formatTriggerSummary(visibleSelection, needsResolution);
+  const matchingActiveSession =
+    activeSession !== null &&
+    activeSession !== undefined &&
+    isSameExecutionHost(activeSession.host, host) &&
+    activeSession.worktreeId === worktreeId
+      ? activeSession
+      : null;
+  const activeProfileLabel =
+    matchingActiveSession &&
+    externalSelection &&
+    externalSelection.entry.providerId === matchingActiveSession.providerId &&
+    externalSelection.entry.profileId === matchingActiveSession.profileId
+      ? externalSelection.entry.profileLabel
+      : undefined;
+  const triggerSummary = formatTriggerSummary(visibleSelection, needsResolution, {
+    compact: compactTrigger,
+    activeSession: matchingActiveSession,
+    activeProfileLabel,
+  });
 
   return (
     <PopoverRoot open={open} onOpenChange={setOpen}>

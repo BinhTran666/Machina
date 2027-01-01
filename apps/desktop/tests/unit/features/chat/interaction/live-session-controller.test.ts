@@ -129,6 +129,12 @@ describe("live session transport controller", () => {
     expect(controller.getSessionState(WSL).connectionStatus).toBe("stale");
     expect(controller.getSessionState(WSL).resyncRequired).toBe(true);
 
+    // Missing history cannot repair a sequence gap or authorize new writes.
+    client.setSnapshot(WSL, null);
+    await controller.resyncSession(WSL);
+    expect(controller.getSessionState(WSL).connectionStatus).toBe("stale");
+    expect(controller.getSessionState(WSL).resyncRequired).toBe(true);
+
     const snapshot: SessionSnapshot = {
       scope: WSL,
       resumeAfter: 5,

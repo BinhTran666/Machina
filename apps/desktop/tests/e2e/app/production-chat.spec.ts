@@ -50,7 +50,7 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
         expect(firstSub.turn.submissionId).not.toBe(secondSub.turn.submissionId);
       }
 
-      // Full page reload (remount): zero replayed submits, history preserved.
+      // Reload #1 (a2): live reattach uses Resume (no new Ready event), zero replayed submits.
       await page.reload();
       await expect(
         page.locator('[data-chat-pane][data-chat-connection-status="ready"]'),
@@ -59,7 +59,16 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
       await expect(page.locator('[data-transcript-tool-card="inspect-2"]')).toBeVisible();
       expect(bridge.getDeliveredPrompts()).toEqual(["first", "second"]);
 
-      // Two disconnect -> reconnect cycles: fresh attempts, zero replayed submits.
+      // Reload #2 (a3) with zero intervening live frames on a2: still sends Resume, never Start.
+      await page.reload();
+      await expect(
+        page.locator('[data-chat-pane][data-chat-connection-status="ready"]'),
+      ).toBeVisible();
+      await expect(page.locator('[data-transcript-tool-card="inspect-1"]')).toBeVisible();
+      await expect(page.locator('[data-transcript-tool-card="inspect-2"]')).toBeVisible();
+      expect(bridge.getDeliveredPrompts()).toEqual(["first", "second"]);
+
+      // Two disconnect -> reconnect cycles (a4, a5): fresh attempts with Resume, zero replayed submits.
       for (let cycle = 0; cycle < 2; cycle += 1) {
         bridge.setDisconnected(true);
         await expect(page.locator("[data-live-disconnected-banner]")).toBeVisible();
@@ -71,13 +80,29 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
         ).toBeVisible();
       }
       expect(bridge.getDeliveredPrompts()).toEqual(["first", "second"]);
-      const startAttempts = new Set(
-        bridge
-          .getSubmittedCommands()
-          .filter((frame) => frame.command.kind === "start")
-          .map((frame) => frame.scope.attemptId),
-      );
-      expect(startAttempts.size).toBeGreaterThanOrEqual(4);
+
+      // Require exactly one Start (a1) followed by Resumes on fresh attempts (a2..a5) polling from 0.
+      const startAttempts = bridge
+        .getSubmittedCommands()
+        .filter((frame) => frame.command.kind === "start")
+        .map((frame) => frame.scope.attemptId);
+      const resumeCommands = bridge
+        .getSubmittedCommands()
+        .filter((frame) => frame.command.kind === "resume");
+      expect(startAttempts).toEqual(["a1"]);
+      expect(resumeCommands.map((frame) => frame.scope.attemptId)).toEqual([
+        "a2",
+        "a3",
+        "a4",
+        "a5",
+      ]);
+      for (const frame of resumeCommands) {
+        if (frame.command.kind === "resume") {
+          expect(frame.command.after).toBeGreaterThan(0);
+        }
+      }
+      expect(bridge.getCommandOrder()).toContain("next:a2:0");
+      expect(bridge.getCommandOrder()).toContain("next:a3:0");
 
       // Final disconnect: explicit disconnected state, zero simulated replies.
       bridge.setDisconnected(true);
@@ -335,11 +360,11 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
   test("AC3 & AC4: preserves scroll/drafts/receipts, recovers interrupted submission without replay, rejects stale approvals, and runs fifth minimal provider", async ({
     openDesktopApp,
   }) => {
-    let lastStartedScope: SessionScope | null = null;
+    let lastConnectedScope: SessionScope | null = null;
     const bridge = createProgrammableHostBridge({
       onCommand({ frame, push }) {
-        if (frame.command.kind === "start") {
-          lastStartedScope = frame.scope;
+        if (frame.command.kind === "start" || frame.command.kind === "resume") {
+          lastConnectedScope = frame.scope;
           return;
         }
         if (frame.command.kind === "submit" && frame.command.text === "Long transcript") {
@@ -410,7 +435,7 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
       // Open a pending approval, capture old attempt scope, then interrupt a write.
       await submitPrompt(page, "Open approval");
       await expect(page.locator('[data-transcript-permission-prompt="req-stale-1"]')).toBeVisible();
-      const oldScope = lastStartedScope;
+      const oldScope = lastConnectedScope;
 
       // Save draft via debounced saveDraft and disconnect before resolving approval.
       const input = page.locator("[data-chat-composer-input]");
@@ -445,7 +470,7 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
 
       // Inject late stale-attempt frame: must be rejected by host client without reopening approval.
       if (oldScope) {
-        const currentScope = lastStartedScope;
+        const currentScope = lastConnectedScope;
         if (currentScope) {
           bridge.pushRawFrame(
             currentScope,
@@ -517,6 +542,16 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
       await page.locator("[data-chat-restore-draft]").click();
       await expect(input).toHaveValue("Uncertain write prompt");
 
+      // WSL OpenCode conversation must have used exactly 1 Start followed by Resumes across reconnect/reloads.
+      const wslStarts = bridge
+        .getCommandsByKind("start")
+        .filter((f) => f.scope.providerId === "opencode");
+      const wslResumes = bridge
+        .getCommandsByKind("resume")
+        .filter((f) => f.scope.providerId === "opencode");
+      expect(wslStarts).toHaveLength(1);
+      expect(wslResumes.length).toBeGreaterThanOrEqual(3);
+
       // AC4: Launch conforming fifth minimal provider with reduced capabilities.
       await page.locator('[data-slot="new-session-button"]').click();
       await expect(page.locator("[data-agent-picker-panel]")).toBeVisible();
@@ -577,6 +612,29 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
       const firstNextIndex = order.indexOf("next:a1:0");
       expect(startAcceptedIndex).toBeGreaterThanOrEqual(0);
       expect(firstNextIndex).toBeGreaterThan(startAcceptedIndex);
+
+      // Verify two consecutive mounted reloads (a2, a3 with no intervening frames) reattach via Resume.
+      await page.reload();
+      await expect(
+        page.locator('[data-chat-pane][data-chat-connection-status="ready"]'),
+      ).toBeVisible();
+      await page.reload();
+      await expect(
+        page.locator('[data-chat-pane][data-chat-connection-status="ready"]'),
+      ).toBeVisible();
+      expect(
+        bridge
+          .getSubmittedCommands()
+          .filter((frame) => frame.command.kind === "start")
+          .map((frame) => frame.scope.attemptId),
+      ).toEqual(["a1"]);
+      expect(
+        bridge
+          .getSubmittedCommands()
+          .filter((frame) => frame.command.kind === "resume")
+          .map((frame) => frame.scope.attemptId),
+      ).toEqual(["a2", "a3"]);
+      expect(bridge.getDeliveredPrompts()).toEqual(["first", "second"]);
 
       assertNoErrors();
     } finally {
