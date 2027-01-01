@@ -2,6 +2,7 @@
 
 mod bridge;
 mod commands;
+mod connection;
 mod links;
 
 pub use bridge::{AgentHostBridge, BridgeFuture, HostBridgeState, RemoteHostBridge};
@@ -23,6 +24,9 @@ pub fn build_app<R: tauri::Runtime>(
 }
 
 pub fn run() -> tauri::Result<()> {
-    build_app(tauri::Builder::default(), HostBridgeState::disconnected())
-        .run(tauri::generate_context!())
+    build_app(
+        tauri::Builder::default(),
+        HostBridgeState::configured().unwrap_or_else(|_| HostBridgeState::disconnected()),
+    )
+    .run(tauri::generate_context!())
 }

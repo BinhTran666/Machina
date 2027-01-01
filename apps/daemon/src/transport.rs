@@ -16,6 +16,15 @@ pub use server::{ServerHandle, TransportServer, TransportServerConfig};
 pub use wire::{NextRequestPayload, execution_host_matches, map_transport_error, to_platform_host};
 
 pub trait HostChannel: AgentCatalog {
+    /// Stateful hosts require Start or Resume on this authenticated connection.
+    fn owns_attachments(&self) -> bool {
+        false
+    }
+
+    fn detach(&self, _scope: &SessionScope) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
+
     fn submit(
         &self,
         command: CommandFrame,

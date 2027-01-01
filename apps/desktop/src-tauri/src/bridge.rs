@@ -1,5 +1,4 @@
 //! Narrow host-transport bridge state managed by Tauri.
-//! Production startup uses `HostBridgeState::disconnected()` until final integration.
 
 use machina_ipc_protocol::{
     CatalogQuery, CatalogReply, CommandFrame, EventFrame, ExecutionHost as WireHost,
@@ -319,7 +318,7 @@ fn to_platform_host(wire: &WireHost) -> PlatformHost {
     }
 }
 
-fn map_transport_error(err: TransportError) -> SessionError {
+pub(crate) fn map_transport_error(err: TransportError) -> SessionError {
     match err {
         TransportError::InvalidFrame | TransportError::FrameTooLarge => SessionError::Invalid,
         TransportError::IncompatibleProtocol => SessionError::Unsupported,

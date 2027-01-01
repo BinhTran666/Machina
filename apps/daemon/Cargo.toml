@@ -18,7 +18,7 @@ machina-platform = { path = "../../crates/machina-platform" }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11.3"
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
 
 [dev-dependencies]
 tempfile = "3"

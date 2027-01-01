@@ -277,6 +277,7 @@ pub struct AgentSessionService<C, D, J, K = SystemClock> {
     clock: K,
     state: Mutex<SupervisorState>,
     notify: Signal,
+    managed_host: bool,
 }
 
 impl<C, D, J, K> AgentSessionService<C, D, J, K>
@@ -295,6 +296,42 @@ where
             clock,
             state: Mutex::new(SupervisorState::default()),
             notify: Signal::default(),
+            managed_host: false,
+        }
+    }
+
+    /// The native host owns the driver pump, durable identities and connection attachments.
+    pub(crate) fn with_managed_host(mut self) -> Self {
+        self.managed_host = true;
+        self
+    }
+
+    /// Process peer progress even when there is no desktop long poll.
+    pub(crate) async fn drive(&self) -> Result<(), SessionError> {
+        loop {
+            let (origin, event) = self.driver.next_event().await?;
+            if matches!(
+                event,
+                SessionEvent::Error {
+                    error: SessionError::Interrupted
+                }
+            ) {
+                let conv = Owner::from(&origin).conversation;
+                let live = self
+                    .state
+                    .lock()
+                    .map_err(|_| SessionError::Unavailable)?
+                    .conversations
+                    .get(&conv)
+                    .is_some_and(|s| {
+                        s.is_live_writer() && s.accepts_driver_origin(&origin, &event)
+                    });
+                if live {
+                    self.disconnect_session(&conv).await?;
+                }
+            } else {
+                self.ingest_driver_event(origin, event).await?;
+            }
         }
     }
 
@@ -1106,6 +1143,20 @@ where
 
         let mut claim_guard = self.begin_claim(&owner.conversation)?;
         self.journal.claim(&owner).await?;
+        // Never reset submission history by starting over with a durable identity.
+        if self.managed_host {
+            match self
+                .journal
+                .read(&owner.conversation, JournalOffset(0), 1)
+                .await
+            {
+                Ok(records) if records.is_empty() => {}
+                result => {
+                    self.journal.release(&owner).await?;
+                    return Err(result.err().unwrap_or(SessionError::Conflict));
+                }
+            }
+        }
         if let Err(err) = self
             .journal
             .append(&owner, JournalRecord::Intent(admitted.frame().clone()))
@@ -1186,6 +1237,11 @@ where
                 admitted,
                 claimed_here,
             } => (owner, instance_id, admitted, claimed_here),
+            // The journal contains desktop IDs only. Do not manufacture an ACP
+            // session ID or append a resume intent for an unrelated identity.
+            ResumePlan::Recover { .. } if self.managed_host => {
+                return Err(SessionError::Unsupported);
+            }
             ResumePlan::Recover { command } => {
                 let _recovered = self.recover_session(scope.clone()).await?;
                 self.reserve_recovered_resume(&conv, &scope, command)
@@ -2577,6 +2633,20 @@ where
     J: SessionJournal,
     K: Clock,
 {
+    fn owns_attachments(&self) -> bool {
+        self.managed_host
+    }
+
+    async fn detach(&self, scope: &SessionScope) {
+        let conversation = Owner::from(scope).conversation;
+        if self
+            .session_snapshot(&conversation)
+            .is_some_and(|s| s.scope == *scope)
+        {
+            let _report = self.disconnect_desktop(&conversation).await;
+        }
+    }
+
     async fn submit(&self, command: CommandFrame) -> Result<(), SessionError> {
         let _timed_out = self.check_timeouts().await?;
         self.check_host(&command.scope)?;
@@ -2659,7 +2729,7 @@ where
                     SessionLifecycle::Disconnected | SessionLifecycle::Closed
                 ) {
                     return Err(SessionError::Interrupted);
-                } else if guard.pumping {
+                } else if self.managed_host || guard.pumping {
                     NextStep::Wait(self.notify.version())
                 } else {
                     guard.pumping = true;
