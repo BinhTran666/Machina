@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Decision Brief — {{DECISION_TITLE}}</title>
+    <style>
+      :root {
+        --bg: #f6f7f9;
+        --surface: #ffffff;
+        --surface-muted: #f0f2f6;
+        --border: #d8dde6;
+        --text: #141923;
+        --text-muted: #4b5568;
+        --accent: #1d4ed8;
+        --accent-soft: #eff4ff;
+        --accent-border: #93b4fd;
+        --warn-bg: #fef7e6;
+        --warn-border: #e5b84b;
+        --warn-text: #7c4d03;
+        --good-text: #116329;
+        --bad-text: #a40e26;
+        --radius: 10px;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0e1117;
+          --surface: #161b22;
+          --surface-muted: #1c222b;
+          --border: #2e3643;
+          --text: #e6edf3;
+          --text-muted: #9aa6b8;
+          --accent: #6ea8fe;
+          --accent-soft: #13223a;
+          --accent-border: #2b5cb8;
+          --warn-bg: #2a210d;
+          --warn-border: #7a5c14;
+          --warn-text: #f3c969;
+          --good-text: #6ee7a0;
+          --bad-text: #ff949c;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--sans);
+        font-size: 14px;
+        line-height: 1.5;
+        overflow-x: hidden;
+      }
+
+      .page {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 24px 20px 40px;
+      }
+
+      header.masthead {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        margin-bottom: 18px;
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .eyebrow {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        margin: 0 0 4px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+      }
+
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      .meta code,
+      code {
+        font-family: var(--mono);
+        font-size: 0.9em;
+        background: var(--surface-muted);
+        padding: 1px 5px;
+        border-radius: 4px;
+        overflow-wrap: anywhere;
+      }
+
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--warn-border);
+        background: var(--warn-bg);
+        color: var(--warn-text);
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .decision-banner {
+        background: var(--accent-soft);
+        border: 1px solid var(--accent-border);
+        border-left: 4px solid var(--accent);
+        border-radius: var(--radius);
+        padding: 16px 18px;
+        margin-bottom: 20px;
+      }
+
+      .decision-banner .label {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--accent);
+        margin: 0 0 6px;
+      }
+
+      .decision-question {
+        margin: 0 0 12px;
+        font-size: 17px;
+        font-weight: 700;
+        line-height: 1.35;
+      }
+
+      .consequence-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .consequence-box {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+
+      .consequence-box > strong {
+        display: block;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+        margin-bottom: 4px;
+      }
+
+      section {
+        margin-bottom: 22px;
+      }
+
+      h2 {
+        margin: 0 0 10px;
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .options-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .option-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .option-card.recommended {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent-border);
+      }
+
+      .option-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 8px;
+      }
+
+      .option-head h3 {
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.3;
+      }
+
+      .tag {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--surface-muted);
+        color: var(--text-muted);
+        white-space: nowrap;
+      }
+
+      .tag.rec {
+        background: var(--accent-soft);
+        color: var(--accent);
+        border: 1px solid var(--accent-border);
+      }
+
+      .kv {
+        margin: 0;
+        display: grid;
+        gap: 8px;
+      }
+
+      .kv dt {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+        margin-bottom: 2px;
+      }
+
+      .kv dd {
+        margin: 0;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+
+      .pros {
+        color: var(--good-text);
+        font-weight: 600;
+      }
+
+      .cons {
+        color: var(--bad-text);
+        font-weight: 600;
+      }
+
+      .two-col {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 14px 16px;
+        min-width: 0;
+      }
+
+      .panel h3 {
+        margin: 0 0 8px;
+        font-size: 14px;
+      }
+
+      .panel ul {
+        margin: 0;
+        padding-left: 18px;
+      }
+
+      .panel li {
+        margin-bottom: 5px;
+      }
+
+      .verify-list {
+        display: grid;
+        gap: 10px;
+      }
+
+      .verify-item {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 12px 14px;
+        display: grid;
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.9fr);
+        gap: 12px;
+      }
+
+      .verify-item .cell-label {
+        display: block;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+        margin-bottom: 3px;
+      }
+
+      footer.record-note {
+        background: var(--surface-muted);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 12px 16px;
+        font-size: 13px;
+        color: var(--text-muted);
+      }
+
+      footer.record-note strong {
+        color: var(--text);
+      }
+
+      @media (max-width: 900px) {
+        .options-grid,
+        .consequence-grid,
+        .two-col,
+        .verify-item {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 520px) {
+        .page {
+          padding: 16px 12px 28px;
+        }
+
+        h1 {
+          font-size: 19px;
+        }
+
+        .decision-question {
+          font-size: 15px;
+        }
+      }
+
+      @media print {
+        body {
+          background: #ffffff;
+          color: #111111;
+        }
+
+        .page {
+          max-width: none;
+          padding: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="masthead">
+        <div>
+          <p class="eyebrow">Machina Architecture Decision Brief</p>
+          <h1>{{DECISION_TITLE}}</h1>
+          <div class="meta">
+            <span>Related: <code>{{RELATED_ISSUES}}</code></span>
+            <span>Base: <code>{{BASE_SHA}}</code></span>
+            <span>Owner: <strong>Human decision required</strong></span>
+          </div>
+        </div>
+        <span class="status-pill">Proposal · Pending human approval</span>
+      </header>
+
+      <section class="decision-banner" aria-label="Decision summary">
+        <p class="label">One decision question</p>
+        <p class="decision-question">{{ONE_DECISION_QUESTION}}</p>
+        <div class="consequence-grid">
+          <div class="consequence-box">
+            <strong>Recommendation (not approved)</strong>
+            <span>{{RECOMMENDED_OPTION_SUMMARY}}</span>
+          </div>
+          <div class="consequence-box">
+            <strong>Held until you decide</strong>
+            <span>{{HELD_WORK_SUMMARY}}</span>
+          </div>
+          <div class="consequence-box">
+            <strong>Continuing independently</strong>
+            <span>{{INDEPENDENT_WORK_SUMMARY}}</span>
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Options comparison">
+        <h2>Options comparison</h2>
+        <div class="options-grid">
+          <article class="option-card">
+            <div class="option-head">
+              <h3>Option A — {{OPTION_A_TITLE}}</h3>
+              <span class="tag">Baseline</span>
+            </div>
+            <dl class="kv">
+              <div>
+                <dt>Summary</dt>
+                <dd>{{OPTION_A_SUMMARY}}</dd>
+              </div>
+              <div>
+                <dt>Trade-offs</dt>
+                <dd>
+                  <span class="pros">Pro:</span> {{OPTION_A_PRO}}<br />
+                  <span class="cons">Con:</span> {{OPTION_A_CON}}
+                </dd>
+              </div>
+              <div>
+                <dt>Cost of reversal</dt>
+                <dd>{{OPTION_A_REVERSAL}}</dd>
+              </div>
+              <div>
+                <dt>Change amplification &amp; risk</dt>
+                <dd>{{OPTION_A_RISK}}</dd>
+              </div>
+              <div>
+                <dt>Initial scope &amp; next change</dt>
+                <dd>{{OPTION_A_SCOPE}}</dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="option-card recommended">
+            <div class="option-head">
+              <h3>Option B — {{OPTION_B_TITLE}}</h3>
+              <span class="tag rec">Recommended</span>
+            </div>
+            <dl class="kv">
+              <div>
+                <dt>Summary</dt>
+                <dd>{{OPTION_B_SUMMARY}}</dd>
+              </div>
+              <div>
+                <dt>Trade-offs</dt>
+                <dd>
+                  <span class="pros">Pro:</span> {{OPTION_B_PRO}}<br />
+                  <span class="cons">Con:</span> {{OPTION_B_CON}}
+                </dd>
+              </div>
+              <div>
+                <dt>Cost of reversal</dt>
+                <dd>{{OPTION_B_REVERSAL}}</dd>
+              </div>
+              <div>
+                <dt>Change amplification &amp; risk</dt>
+                <dd>{{OPTION_B_RISK}}</dd>
+              </div>
+              <div>
+                <dt>Initial scope &amp; next change</dt>
+                <dd>{{OPTION_B_SCOPE}}</dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="option-card">
+            <div class="option-head">
+              <h3>Option C — {{OPTION_C_TITLE}}</h3>
+              <span class="tag">Alternative</span>
+            </div>
+            <dl class="kv">
+              <div>
+                <dt>Summary</dt>
+                <dd>{{OPTION_C_SUMMARY}}</dd>
+              </div>
+              <div>
+                <dt>Trade-offs</dt>
+                <dd>
+                  <span class="pros">Pro:</span> {{OPTION_C_PRO}}<br />
+                  <span class="cons">Con:</span> {{OPTION_C_CON}}
+                </dd>
+              </div>
+              <div>
+                <dt>Cost of reversal</dt>
+                <dd>{{OPTION_C_REVERSAL}}</dd>
+              </div>
+              <div>
+                <dt>Change amplification &amp; risk</dt>
+                <dd>{{OPTION_C_RISK}}</dd>
+              </div>
+              <div>
+                <dt>Initial scope &amp; next change</dt>
+                <dd>{{OPTION_C_SCOPE}}</dd>
+              </div>
+            </dl>
+          </article>
+        </div>
+      </section>
+
+      <section aria-label="Boundaries and non-goals">
+        <h2>Stable boundaries and non-goals</h2>
+        <div class="two-col">
+          <div class="panel">
+            <h3>Stable boundaries (preserved across options)</h3>
+            <ul>
+              <li>{{STABLE_BOUNDARY_1}}</li>
+              <li>{{STABLE_BOUNDARY_2}}</li>
+            </ul>
+          </div>
+          <div class="panel">
+            <h3>Explicit non-goals</h3>
+            <ul>
+              <li>{{NON_GOAL_1}}</li>
+              <li>{{NON_GOAL_2}}</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Falsifiable verification plan">
+        <h2>Falsifiable verification plan</h2>
+        <div class="verify-list">
+          <div class="verify-item">
+            <div>
+              <span class="cell-label">Criterion / claim</span>
+              {{VERIFY_CLAIM_1}}
+            </div>
+            <div>
+              <span class="cell-label">Where architectural tests belong</span>
+              {{VERIFY_LOCATION_1}}
+            </div>
+            <div>
+              <span class="cell-label">Negative case (shortcut that fails)</span>
+              {{VERIFY_NEGATIVE_1}}
+            </div>
+            <div>
+              <span class="cell-label">Owner of independent proof</span>
+              {{VERIFY_OWNER_1}}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="record-note">
+        <strong>After a real decision:</strong> This local page is a proposal only and does not
+        constitute approval. Once you choose a direction, record the accepted decision and rationale
+        in <code>docs/decisions/NNNN-short-title.md</code> and cite it in
+        <code>.local/manger/&lt;run-id&gt;.md</code> so resumed work reuses it without re-asking.
+        Keep private decision drafts local under <code>.local/</code>; never auto-open a browser,
+        make network requests, or publish private artifacts.
+      </footer>
+    </main>
+  </body>
+</html>

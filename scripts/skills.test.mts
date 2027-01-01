@@ -62,3 +62,74 @@ test("workflow discovery separates PR submission and feedback with a shared foll
     assert.ok(body.includes("docs/development.md#15-minute-pr-heartbeat"));
   }
 });
+
+test("HTML decision brief template and worked ACP example are self-contained and complete", () => {
+  for (const file of [
+    "docs/decisions/decision-brief.template.html",
+    "docs/decisions/examples/acp-provider-registration.html",
+  ]) {
+    const html = readFileSync(file, "utf8");
+    assert.doesNotMatch(html, /<script\b/i, `${file} must not contain script tags`);
+    assert.doesNotMatch(
+      html,
+      /(?:src|href)\s*=\s*["']https?:\/\//i,
+      `${file} must not reference external URLs`,
+    );
+    assert.doesNotMatch(html, /@import\b|url\(\s*['"]?https?:/i, `${file} must stay offline`);
+    for (const phrase of [
+      "One decision question",
+      "Cost of reversal",
+      "Change amplification",
+      "Stable boundaries",
+      "Falsifiable verification plan",
+      "After a real decision",
+      "pending human",
+    ]) {
+      assert.ok(
+        html.toLowerCase().includes(phrase.toLowerCase()),
+        `${file} missing required section: ${phrase}`,
+      );
+    }
+  }
+
+  const example = readFileSync("docs/decisions/examples/acp-provider-registration.html", "utf8");
+  for (const signal of [
+    "#18 AC2",
+    "#27 AC4",
+    "Option A",
+    "Option B",
+    "Option C",
+    "Live hot swapping",
+    "four-name",
+    "mock-only fifth provider",
+  ]) {
+    assert.ok(example.includes(signal), `ACP decision example missing: ${signal}`);
+  }
+});
+
+test("Manager, planning, and issue/PR templates preserve parent architectural criteria and decision boundaries", () => {
+  const manager = readFileSync(".agents/skills/manger/SKILL.md", "utf8");
+  assert.ok(manager.includes("decision-brief.template.html"));
+  assert.ok(manager.includes("acp-provider-registration.html"));
+  assert.ok(manager.includes("Recommendation is never approval"));
+  assert.ok(manager.includes("Routine engineering"));
+  assert.ok(manager.includes("Consequential architecture"));
+
+  const plan = readFileSync(".agents/skills/machina-plan/SKILL.md", "utf8");
+  assert.ok(plan.includes("decision-brief.template.html"));
+  assert.ok(plan.includes("four-name"));
+  assert.ok(plan.includes("mock-only fifth provider"));
+
+  for (const template of [
+    ".github/ISSUE_TEMPLATE/brief.yml",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    "docs/github-issues-pilot.md",
+  ]) {
+    const content = readFileSync(template, "utf8");
+    assert.ok(
+      content.includes("Parent architectural criteria"),
+      `${template} missing Parent architectural criteria`,
+    );
+    assert.ok(content.includes("N/A"), `${template} must keep routine tasks lightweight with N/A`);
+  }
+});

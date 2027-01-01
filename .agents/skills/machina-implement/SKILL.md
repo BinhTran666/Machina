@@ -19,8 +19,8 @@ Work on one independently verifiable change in an isolated branch or worktree. F
 Follow `tdd`, `principle-boundary-discipline` and `principle-type-system-discipline`:
 
 - Locate the owner in `README.md` and `docs/architecture.md`, and check any local `AGENTS.md`.
-- Write one behavioral test at an observable boundary that fails for the intended reason before changing production code. Use crate tests for domain behavior and independent compatibility fixtures for wire payloads. Follow the [desktop test rules](../../../apps/desktop/AGENTS.md#desktop-tests) for UI work. Never report a filtered zero-test run as passing.
-- Make the smallest vertical change that passes. Validate external data at boundaries, use typed IDs and exhaustive variants inside, and keep OS/process/storage effects in owning adapters.
+- Write one behavioral test at an observable boundary that fails for the intended reason before changing production code. Use crate tests for domain behavior and independent compatibility fixtures for wire payloads. When the brief carries an applicable parent architectural criterion, verify against the named production/boundary owner and negative case rather than a hardcoded list or mock-only shortcut. Follow the [desktop test rules](../../../apps/desktop/AGENTS.md#desktop-tests) for UI work. Never report a filtered zero-test run as passing.
+- Make the smallest vertical change that passes. Validate external data at boundaries, use typed IDs and exhaustive variants inside, and keep OS/process/storage effects in owning adapters. If a consequential architectural choice is unresolved in the brief, stop and ask the Manager before editing dependent code.
 - Document any new workspace dependency edge in `scripts/boundaries.mts` with a negative test case. Include a denial test whenever a behavior touches a security or permission boundary.
 - Follow the [desktop visual review loop](../../../apps/desktop/AGENTS.md#component-fixture--visual-review-loop) for visible changes.
 

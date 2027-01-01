@@ -1,7 +1,47 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { planDiff } from "./check-diff.mts";
+import { classifyCiDocOrSkillPath, planDiff } from "./check-diff.mts";
 import { discover } from "./ci/infra-tests.mts";
+
+test("CI scoped allowlist accepts approved docs and inert skills and rejects executable skills or lockfile", () => {
+  for (const allowed of [
+    "README.md",
+    "AGENTS.md",
+    "apps/desktop/AGENTS.md",
+    "docs/ci.md",
+    "docs/decisions/README.md",
+    ".agents/skills/manger/SKILL.md",
+    ".agents/skills/manger/agents/openai.yaml",
+    ".agents/skills/agent-client-protocol/metadata.json",
+    ".agents/skills/manger/LICENSE",
+    ".agents/skills/tauri-ipc/LICENSE.txt",
+  ]) {
+    assert.equal(classifyCiDocOrSkillPath(allowed).allowed, true, `Expected allowed: ${allowed}`);
+  }
+
+  for (const rejected of [
+    ".agents/skills/mcp-builder/scripts/evaluation.py",
+    ".agents/skills/diagnosing-bugs/scripts/hitl-loop.template.sh",
+    ".agents/skills.lock.json",
+    "docs/decisions/decision-brief.template.html",
+    "docs/research/notes.md",
+    ".github/workflows/ci.yml",
+    "scripts/check-diff.mts",
+  ]) {
+    assert.equal(
+      classifyCiDocOrSkillPath(rejected).allowed,
+      false,
+      `Expected rejected: ${rejected}`,
+    );
+  }
+
+  assert.deepEqual(planDiff([".agents/skills/mcp-builder/scripts/evaluation.py"]).stages, [
+    "policy",
+    "rust",
+    "web",
+    "desktop-tests",
+  ]);
+});
 
 test("documentation and skill metadata stay local even inside code directories", () => {
   assert.deepEqual(planDiff([]).stages, []);

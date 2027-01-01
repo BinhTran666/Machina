@@ -20,6 +20,52 @@ concurrency:
 # by the repository owner in Semgrep UI without adding PR secrets here.
 
 jobs:
+  ci-scope:
+    name: CI Scope (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+      reason: ${{ steps.classify.outputs.reason }}
+      changed_count: ${{ steps.classify.outputs.changed_count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          path: pr
+      - name: Checkout trusted base commit for PR scope classification
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.sha != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Classify CI scope using trusted base classifier
+        id: classify
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CI_REPO_DIR: pr
+          CI_BASE_DIR: base
+        run: |
+          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ] && [ -f "${CI_BASE_DIR}/scripts/ci/ci-scope.mts" ]; then
+            node "${CI_BASE_DIR}/scripts/ci/ci-scope.mts"
+          else
+            reason="non-pull-request-event"
+            if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+              reason="missing-base-classifier"
+            fi
+            printf 'mode=full\nreason=%s\nchanged_count=0\n' "$reason" >> "$GITHUB_OUTPUT"
+            printf '## CI Scope Decision\n\n- Mode: **full**\n- Event: `%s`\n- Reason: `%s`\n' "${GITHUB_EVENT_NAME:-unknown}" "$reason" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   fast-checks:
     name: Fast Checks (Linux)
     runs-on: ubuntu-24.04
@@ -89,6 +135,7 @@ jobs:
         run: corepack pnpm run review:quality
 
   verify:
+    needs: [ci-scope]
     strategy:
       fail-fast: false
       matrix:
@@ -103,19 +150,24 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      - name: Setup just
+        if: github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
         with:
           just-version: "1.59.0"
       - name: Resolve OS-native cache and browser paths
+        if: github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'
         id: paths
         run: node scripts/ci/resolve-ci-paths.mts
       - name: Restore Rust compilation cache
+        if: github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-rust-verify
           key: ${{ matrix.os }}
           save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') }}
       - name: Restore pnpm store cache
+        if: github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'
         id: pnpm-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -124,11 +176,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ matrix.os }}-pnpm-v1-
       - name: Install Linux Tauri prerequisites
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && (github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills')
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - name: Install frozen JavaScript dependencies
+        if: github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'
         run: just setup
       - name: Save pnpm store cache on default branch
         if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.pnpm-cache.outputs.cache-hit != 'true'
@@ -137,15 +190,17 @@ jobs:
           path: ${{ steps.paths.outputs.pnpm_store }}
           key: ${{ runner.os }}-${{ matrix.os }}-pnpm-v1-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Restore Playwright Chromium cache
+        if: github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'
         id: pw-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.paths.outputs.playwright_dir }}
           key: ${{ runner.os }}-${{ matrix.os }}-playwright-v1-${{ hashFiles('package.json', 'apps/desktop/package.json', 'pnpm-lock.yaml') }}
       - name: Install Playwright Chromium OS dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && (github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills')
         run: corepack pnpm --filter @machina/desktop exec playwright install-deps chromium
       - name: Provision pinned Playwright Chromium binary
+        if: github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'
         run: just test-desktop-browsers
       - name: Save Playwright Chromium cache on default branch
         if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && steps.pw-cache.outputs.cache-hit != 'true'
@@ -154,11 +209,34 @@ jobs:
           path: ${{ steps.paths.outputs.playwright_dir }}
           key: ${{ runner.os }}-${{ matrix.os }}-playwright-v1-${{ hashFiles('package.json', 'apps/desktop/package.json', 'pnpm-lock.yaml') }}
       - name: Run authoritative workspace verification
+        id: full-verify
+        if: github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'
         env:
           MATRIX_OS: ${{ matrix.os }}
         run: node scripts/ci/run-verify-ci.mts
+      - name: Summarize scoped PR verification leg
+        id: scoped-verify
+        if: github.event_name == 'pull_request' && needs.ci-scope.outputs.mode == 'docs-skills'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          CI_MODE: ${{ needs.ci-scope.outputs.mode }}
+          CI_SCOPE_REASON: ${{ needs.ci-scope.outputs.reason }}
+          CI_CHANGED_COUNT: ${{ needs.ci-scope.outputs.changed_count }}
+          JOB_NAME: verify
+          MATRIX_OS: ${{ matrix.os }}
+        run: node scripts/ci/ci-scope-summary.mts
+      - name: Verify leg execution outcome
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          CI_MODE: ${{ needs.ci-scope.outputs.mode }}
+          JOB_NAME: verify
+          MATRIX_OS: ${{ matrix.os }}
+          FULL_STEP_OUTCOMES: full-verify=${{ steps.full-verify.outcome }}
+          SCOPED_STEP_OUTCOME: ${{ steps.scoped-verify.outcome }}
+        run: node scripts/ci/verify-leg-outcome.mts
 
   dependencies:
+    needs: [ci-scope]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -166,6 +244,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Audit Rust dependencies, advisories, bans, and licenses
+        id: cargo-deny
+        if: github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
@@ -175,7 +255,27 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Audit frozen JavaScript dependency graph (pnpm)
+        id: pnpm-audit
+        if: github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'
         run: node scripts/ci/audit-policy.mts --run
+      - name: Summarize scoped PR dependency leg
+        id: scoped-dependencies
+        if: github.event_name == 'pull_request' && needs.ci-scope.outputs.mode == 'docs-skills'
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          CI_MODE: ${{ needs.ci-scope.outputs.mode }}
+          CI_SCOPE_REASON: ${{ needs.ci-scope.outputs.reason }}
+          CI_CHANGED_COUNT: ${{ needs.ci-scope.outputs.changed_count }}
+          JOB_NAME: dependencies
+        run: node scripts/ci/ci-scope-summary.mts
+      - name: Verify dependency leg outcome
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          CI_MODE: ${{ needs.ci-scope.outputs.mode }}
+          JOB_NAME: dependencies
+          FULL_STEP_OUTCOMES: cargo-deny=${{ steps.cargo-deny.outcome }},pnpm-audit=${{ steps.pnpm-audit.outcome }}
+          SCOPED_STEP_OUTCOME: ${{ steps.scoped-dependencies.outcome }}
+        run: node scripts/ci/verify-leg-outcome.mts
 
   security:
     name: Security Scanning (Linux)
@@ -249,7 +349,7 @@ jobs:
   ci-required:
     name: CI required
     if: always()
-    needs: [fast-checks, verify, dependencies, security]
+    needs: [ci-scope, fast-checks, verify, dependencies, security]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -263,4 +363,7 @@ jobs:
       - name: Require explicit success from every upstream job
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          CI_MODE: ${{ needs.ci-scope.outputs.mode }}
+          CI_SCOPE_REASON: ${{ needs.ci-scope.outputs.reason }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: node scripts/ci/evaluate-required-gate.mts

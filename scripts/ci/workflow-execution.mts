@@ -1,7 +1,13 @@
 // This contract is checked by the infrastructure suite after the frozen install.
 const sources =
   "apps/desktop/src apps/desktop/tests apps/desktop/vite.config.ts apps/desktop/vite.fixtures.config.ts apps/desktop/vitest.config.ts apps/desktop/playwright.config.ts scripts tests";
-const required = {
+
+export const FULL_MODE_GUARD =
+  "github.event_name != 'pull_request' || needs.ci-scope.outputs.mode != 'docs-skills'";
+export const SCOPED_PR_GUARD =
+  "github.event_name == 'pull_request' && needs.ci-scope.outputs.mode == 'docs-skills'";
+
+const requiredMandatory: Record<string, string[]> = {
   "fast-checks": [
     "node scripts/ci/infra-tests.mts",
     "node scripts/ci/workflow-policy.mts",
@@ -19,7 +25,8 @@ const required = {
     "corepack pnpm --filter @machina/desktop run test:types",
     "just test-desktop-unit",
   ],
-  verify: ["node scripts/ci/run-verify-ci.mts"],
+  verify: ["node scripts/ci/verify-leg-outcome.mts"],
+  dependencies: ["node scripts/ci/verify-leg-outcome.mts"],
   security: [
     "actionlint -color",
     "zizmor --offline .github/workflows",
@@ -27,21 +34,24 @@ const required = {
     "node scripts/ci/verify-semgrep-rules.mts --require-semgrep",
     "node scripts/ci/run-semgrep.mts",
   ],
-  dependencies: ["node scripts/ci/audit-policy.mts --run"],
   "ci-required": ["node scripts/ci/evaluate-required-gate.mts"],
 };
 
 export type WorkflowStep = {
+  id?: string;
   run?: string;
   if?: unknown;
   "continue-on-error"?: boolean;
   uses?: string;
   with?: Record<string, unknown>;
+  env?: Record<string, unknown>;
   shell?: string;
 };
 
 export type WorkflowJob = {
   if?: unknown;
+  needs?: string | string[];
+  outputs?: Record<string, unknown>;
   "continue-on-error"?: boolean;
   defaults?: { run?: { shell?: string } };
   steps?: WorkflowStep[];
@@ -51,10 +61,33 @@ export type WorkflowDefaults = {
   run?: { shell?: string };
 };
 
-function mandatory(item: WorkflowStep | undefined): item is WorkflowStep {
+function normalizeExpr(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  const wrapped = /^\$\{\{([\s\S]+)\}\}$/.exec(trimmed);
+  return (wrapped ? wrapped[1] : trimmed).replace(/\s+/g, " ").trim();
+}
+
+function mandatory(item: WorkflowStep | WorkflowJob | undefined): boolean {
   return (
     item !== undefined && item.if === undefined && (item["continue-on-error"] ?? false) === false
   );
+}
+
+function fullModeAllowed(step: WorkflowStep | undefined): boolean {
+  if (!step || (step["continue-on-error"] ?? false) !== false) return false;
+  if (step.if === undefined) return true;
+  return normalizeExpr(step.if) === FULL_MODE_GUARD;
+}
+
+function scopedPrAllowed(step: WorkflowStep | undefined): boolean {
+  if (!step || (step["continue-on-error"] ?? false) !== false) return false;
+  return normalizeExpr(step.if) === SCOPED_PR_GUARD;
+}
+
+function jobNeeds(job: WorkflowJob | undefined): string[] {
+  if (!job?.needs) return [];
+  return Array.isArray(job.needs) ? job.needs : [job.needs];
 }
 
 function requiredCommands(step: WorkflowStep, checks: string[], security: boolean, shell?: string) {
@@ -64,7 +97,7 @@ function requiredCommands(step: WorkflowStep, checks: string[], security: boolea
     .split("\n")
     .map((line) => line.trim());
   // Only straight-line blocks can establish that each command executes.
-  const setup = (line) =>
+  const setup = (line: string) =>
     security &&
     (line === 'export UV_TOOL_BIN_DIR="$HOME/.local/bin"' ||
       line === 'export PATH="$UV_TOOL_BIN_DIR:$PATH"' ||
@@ -72,12 +105,124 @@ function requiredCommands(step: WorkflowStep, checks: string[], security: boolea
   return lines.every((line) => checks.includes(line) || setup(line)) ? lines : [];
 }
 
+function checkCiScopeContract(job: WorkflowJob | undefined, missing: string[]) {
+  if (!mandatory(job)) {
+    missing.push("ci-scope must be an unconditional job");
+    return;
+  }
+  const outputs = job?.outputs ?? {};
+  if (!outputs.mode || !outputs.reason) {
+    missing.push("ci-scope must export mode and reason outputs");
+  }
+  const steps = job?.steps ?? [];
+  const baseCheckout = steps.some(
+    (step) =>
+      step.uses?.startsWith("actions/checkout@") &&
+      normalizeExpr(step.with?.ref) === "github.event.pull_request.base.sha" &&
+      step.with?.path === "base",
+  );
+  if (!baseCheckout) {
+    missing.push("ci-scope requires trusted base checkout into base/");
+  }
+  const classify = steps.find(
+    (step) =>
+      mandatory(step) &&
+      step.env?.CI_BASE_DIR === "base" &&
+      typeof step.run === "string" &&
+      step.run.includes('node "${CI_BASE_DIR}/scripts/ci/ci-scope.mts"') &&
+      !step.run.includes("pr/scripts/ci/ci-scope.mts") &&
+      step.run.includes("mode=full"),
+  );
+  if (!classify) {
+    missing.push("ci-scope requires trusted base classifier invocation with mode=full fallback");
+  }
+}
+
+function checkScopedJob(
+  name: "verify" | "dependencies",
+  job: WorkflowJob | undefined,
+  defaults: WorkflowDefaults | undefined,
+  missing: string[],
+) {
+  if (!mandatory(job)) {
+    missing.push(`${name} must not have a job-level if or continue-on-error`);
+    return;
+  }
+  if (!jobNeeds(job).includes("ci-scope")) {
+    missing.push(`${name} must depend on ci-scope`);
+  }
+  const steps = job?.steps ?? [];
+  const shell = job?.defaults?.run?.shell ?? defaults?.run?.shell;
+  if (name === "verify") {
+    const hasRunVerify = steps.some(
+      (step) =>
+        fullModeAllowed(step) &&
+        requiredCommands(step, ["node scripts/ci/run-verify-ci.mts"], false, shell).includes(
+          "node scripts/ci/run-verify-ci.mts",
+        ),
+    );
+    if (!hasRunVerify) {
+      missing.push("verify requires node scripts/ci/run-verify-ci.mts on the full-mode path");
+    }
+  } else {
+    const hasCargoDeny = steps.some(
+      (step) =>
+        fullModeAllowed(step) &&
+        step.uses?.startsWith("EmbarkStudios/cargo-deny-action@") &&
+        step.with?.command === "check",
+    );
+    if (!hasCargoDeny) {
+      missing.push("dependencies requires cargo-deny check on the full-mode path");
+    }
+    const hasAudit = steps.some(
+      (step) =>
+        fullModeAllowed(step) &&
+        requiredCommands(step, ["node scripts/ci/audit-policy.mts --run"], false, shell).includes(
+          "node scripts/ci/audit-policy.mts --run",
+        ),
+    );
+    if (!hasAudit) {
+      missing.push(
+        "dependencies requires node scripts/ci/audit-policy.mts --run on the full-mode path",
+      );
+    }
+  }
+
+  const hasScopedSummary = steps.some(
+    (step) =>
+      scopedPrAllowed(step) &&
+      requiredCommands(step, ["node scripts/ci/ci-scope-summary.mts"], false, shell).includes(
+        "node scripts/ci/ci-scope-summary.mts",
+      ),
+  );
+  if (!hasScopedSummary) {
+    missing.push(`${name} requires ci-scope-summary.mts on the explicit scoped PR path`);
+  }
+}
+
+function checkGateContract(job: WorkflowJob | undefined, missing: string[]) {
+  const gateStep = job?.steps?.find(
+    (step) => mandatory(step) && step.run?.trim() === "node scripts/ci/evaluate-required-gate.mts",
+  );
+  const env = gateStep?.env ?? {};
+  for (const key of ["NEEDS_JSON", "CI_MODE", "GITHUB_EVENT_NAME"]) {
+    if (typeof env[key] !== "string" || !env[key].trim()) {
+      missing.push(`ci-required gate step requires env.${key}`);
+    }
+  }
+}
+
 export function missingChecks(
   jobs: Record<string, WorkflowJob | undefined>,
   defaults?: WorkflowDefaults,
 ) {
-  const missing = [];
-  for (const [name, checks] of Object.entries(required)) {
+  const missing: string[] = [];
+  checkCiScopeContract(jobs["ci-scope"], missing);
+  checkScopedJob("verify", jobs.verify, defaults, missing);
+  checkScopedJob("dependencies", jobs.dependencies, defaults, missing);
+  checkGateContract(jobs["ci-required"], missing);
+
+  for (const [name, checks] of Object.entries(requiredMandatory)) {
     const job = jobs[name];
     const eligible =
       name === "ci-required" ? job?.if === "always()" && !job["continue-on-error"] : mandatory(job);
@@ -87,16 +232,6 @@ export function missingChecks(
       steps.flatMap((step) => requiredCommands(step, checks, name === "security", shell)),
     );
     for (const check of checks) if (!commands.has(check)) missing.push(`${name} requires ${check}`);
-    if (
-      name === "dependencies" &&
-      !steps.some(
-        (step) =>
-          step.uses?.startsWith("EmbarkStudios/cargo-deny-action@") &&
-          step.with?.command === "check",
-      )
-    ) {
-      missing.push("dependencies requires cargo-deny check");
-    }
   }
   return missing;
 }

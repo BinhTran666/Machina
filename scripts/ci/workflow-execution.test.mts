@@ -24,14 +24,81 @@ test("echoed, conditional and error-tolerant verification steps do not count", (
   for (const mutation of [
     { run: "echo node scripts/ci/run-verify-ci.mts" },
     { if: false },
+    { if: "needs.ci-scope.outputs.mode == 'full'" },
+    { if: "needs.ci-scope.outputs.mode != 'docs-skills'" },
     { "continue-on-error": true },
     { run: "exit 0\nnode scripts/ci/run-verify-ci.mts" },
   ]) {
     const jobs = structuredClone(workflow.jobs);
-    const step = jobs.verify?.steps?.at(-1);
+    const step = jobs.verify?.steps?.find((s) => s.run?.includes("run-verify-ci.mts"));
     if (!step) throw new Error("Missing verify step");
     Object.assign(step, mutation);
     assert.ok(missingChecks(jobs).some((check) => check.includes("run-verify-ci")));
+  }
+});
+test("weakening ci-scope, job-level guards, leg outcome checks, or gate scope inputs fails", () => {
+  // 1. Job-level if on verify or dependencies must fail
+  for (const jobName of ["verify", "dependencies"]) {
+    const jobs = structuredClone(workflow.jobs);
+    const job = jobs[jobName];
+    if (!job) throw new Error(`Missing ${jobName} job`);
+    job.if = "needs.ci-scope.outputs.mode != 'docs-skills'";
+    assert.ok(
+      missingChecks(jobs).some((issue) => issue.includes(jobName)),
+      `Expected job-level if failure for ${jobName}`,
+    );
+  }
+
+  // 2. Removing verify-leg-outcome.mts or making it conditional must fail
+  for (const jobName of ["verify", "dependencies"]) {
+    const jobs = structuredClone(workflow.jobs);
+    const step = jobs[jobName]?.steps?.find((s) => s.run?.includes("verify-leg-outcome.mts"));
+    if (!step) throw new Error(`Missing verify-leg-outcome step in ${jobName}`);
+    step.if = "needs.ci-scope.outputs.mode == 'full'";
+    assert.ok(
+      missingChecks(jobs).some((issue) => issue.includes("verify-leg-outcome")),
+      `Expected conditional leg verification failure for ${jobName}`,
+    );
+  }
+
+  // 3. Running PR classifier instead of trusted base classifier must fail
+  {
+    const jobs = structuredClone(workflow.jobs);
+    const step = jobs["ci-scope"]?.steps?.find((s) => s.run?.includes("ci-scope.mts"));
+    if (!step?.run) throw new Error("Missing ci-scope classify step");
+    step.run = step.run.replaceAll("${CI_BASE_DIR}", "pr");
+    assert.ok(
+      missingChecks(jobs).some((issue) => issue.includes("ci-scope")),
+      "Expected failure when ci-scope runs untrusted PR script",
+    );
+  }
+
+  // 4. Removing CI_MODE or GITHUB_EVENT_NAME from ci-required must fail
+  for (const envKey of ["CI_MODE", "GITHUB_EVENT_NAME"]) {
+    const jobs = structuredClone(workflow.jobs);
+    const step = jobs["ci-required"]?.steps?.find((s) =>
+      s.run?.includes("evaluate-required-gate.mts"),
+    );
+    if (!step?.env) throw new Error("Missing ci-required gate env");
+    delete step.env[envKey];
+    assert.ok(
+      missingChecks(jobs).some((issue) => issue.includes(envKey)),
+      `Expected failure when ci-required omits ${envKey}`,
+    );
+  }
+
+  // 5. Weakening dependencies cargo-deny or audit-policy guard fails
+  {
+    const jobs = structuredClone(workflow.jobs);
+    const deny = jobs.dependencies?.steps?.find((s) =>
+      s.uses?.startsWith("EmbarkStudios/cargo-deny-action@"),
+    );
+    if (!deny) throw new Error("Missing cargo-deny step");
+    deny.if = "needs.ci-scope.outputs.mode == 'full'";
+    assert.ok(
+      missingChecks(jobs).some((issue) => issue.includes("cargo-deny")),
+      "Expected failure when cargo-deny guard fails open",
+    );
   }
 });
 test("removing scanners, fast checks or the final decision breaks the contract", () => {

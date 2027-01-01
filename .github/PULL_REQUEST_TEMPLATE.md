@@ -18,6 +18,7 @@ What changed for the user or contributor, and why?
 | AC2 | | |
 
 - [ ] New tests fail without the change and avoid the [test anti-patterns](../docs/testing.md).
+- **Parent architectural criteria (if applicable, else `N/A`):** named owner, negative case (shortcut that must fail) and independent system check.
 
 ## Platform coverage
 

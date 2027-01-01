@@ -21,6 +21,23 @@ concurrency:
   cancel-in-progress: \${{ github.event_name == 'pull_request' }}
 
 jobs:
+  ci-scope:
+    name: CI Scope (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: pr
+      - if: github.event_name == 'pull_request' && github.event.pull_request.base.sha != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: \${{ github.event.pull_request.base.sha }}
+          path: base
+      - run: echo "scope"
+
   fast-checks:
     name: Fast Checks (Linux)
     runs-on: ubuntu-24.04
@@ -72,7 +89,7 @@ jobs:
   ci-required:
     name: CI required
     if: always()
-    needs: [fast-checks, verify, dependencies, security]
+    needs: [ci-scope, fast-checks, verify, dependencies, security]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -345,6 +362,32 @@ test("rejects CI workflow missing aggregate gate if: always() or required verify
   );
   assert.ok(
     validateWorkflowText("ci.yml", missingHost).some((f) => f.rule === "verify-matrix-coverage"),
+  );
+});
+
+test("rejects path-filter triggers on ci.yml and missing trusted base checkout in ci-scope", () => {
+  const withPathsIgnore = SAFE_WORKFLOW.replace(
+    "  pull_request:\n",
+    "  pull_request:\n    paths-ignore:\n      - '**.md'\n",
+  );
+  assert.ok(
+    validateWorkflowText("ci.yml", withPathsIgnore).some((f) => f.rule === "no-ci-path-filters"),
+  );
+
+  const withPushPaths = SAFE_WORKFLOW.replace(
+    "    branches: [main, master]\n",
+    "    branches: [main, master]\n    paths:\n      - 'crates/**'\n",
+  );
+  assert.ok(
+    validateWorkflowText("ci.yml", withPushPaths).some((f) => f.rule === "no-ci-path-filters"),
+  );
+
+  const untrustedRef = SAFE_WORKFLOW.replace(
+    "ref: ${{ github.event.pull_request.base.sha }}",
+    "ref: ${{ github.event.pull_request.head.sha }}",
+  );
+  assert.ok(
+    validateWorkflowText("ci.yml", untrustedRef).some((f) => f.rule === "ci-scope-trusted-base"),
   );
 });
 

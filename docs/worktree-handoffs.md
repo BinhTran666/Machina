@@ -5,6 +5,7 @@ Use the relevant block only. Replace uppercase placeholders with recorded values
 ## Manager to worker
 
 - Issue, brief revision, one owned behavior and forbidden effect
+- Applicable parent architectural criteria (if any, else `N/A`): named owner, negative case and independent system check
 - Full `WORKER_BASE` SHA, approved read-only paths for this baseline, shared case IDs and exact test commands
 - Worker-owned test adapter, first failing observation and expected result
 - Execution host, per-run database and endpoints, build directory or scheduled exclusive slot
@@ -14,6 +15,7 @@ Use the relevant block only. Replace uppercase placeholders with recorded values
 
 - Full base and clean candidate SHA, actual host and missing platforms
 - Focused command, named test, observed failure before the fix, passing count and externally visible result after it
+- Applicable parent architectural criteria results (or `N/A`), naming the negative case and independent system check owner
 - Shared case IDs actually executed, including data source, side-effect counts and checks against real components
 - `just agent check-diff` results before committing, any skipped checks, runtime contention and outstanding limitations
 - One line per flagged change explaining why the check still runs and detects the intended failure. Group identical findings by cause and name the paths.

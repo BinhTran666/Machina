@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Decision Brief — ACP Provider Registration Boundary (#18 AC2 / #27 AC4)</title>
+    <style>
+      :root {
+        --bg: #f6f7f9;
+        --surface: #ffffff;
+        --surface-muted: #f0f2f6;
+        --border: #d8dde6;
+        --text: #141923;
+        --text-muted: #4b5568;
+        --accent: #1d4ed8;
+        --accent-soft: #eff4ff;
+        --accent-border: #93b4fd;
+        --warn-bg: #fef7e6;
+        --warn-border: #e5b84b;
+        --warn-text: #7c4d03;
+        --good-text: #116329;
+        --bad-text: #a40e26;
+        --radius: 10px;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0e1117;
+          --surface: #161b22;
+          --surface-muted: #1c222b;
+          --border: #2e3643;
+          --text: #e6edf3;
+          --text-muted: #9aa6b8;
+          --accent: #6ea8fe;
+          --accent-soft: #13223a;
+          --accent-border: #2b5cb8;
+          --warn-bg: #2a210d;
+          --warn-border: #7a5c14;
+          --warn-text: #f3c969;
+          --good-text: #6ee7a0;
+          --bad-text: #ff949c;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--sans);
+        font-size: 14px;
+        line-height: 1.5;
+        overflow-x: hidden;
+      }
+
+      .page {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 24px 20px 40px;
+      }
+
+      header.masthead {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        margin-bottom: 18px;
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .eyebrow {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--text-muted);
+        margin: 0 0 4px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 22px;
+        line-height: 1.25;
+        letter-spacing: -0.01em;
+      }
+
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      code {
+        font-family: var(--mono);
+        font-size: 0.9em;
+        background: var(--surface-muted);
+        padding: 1px 5px;
+        border-radius: 4px;
+        overflow-wrap: anywhere;
+      }
+
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--warn-border);
+        background: var(--warn-bg);
+        color: var(--warn-text);
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .decision-banner {
+        background: var(--accent-soft);
+        border: 1px solid var(--accent-border);
+        border-left: 4px solid var(--accent);
+        border-radius: var(--radius);
+        padding: 16px 18px;
+        margin-bottom: 20px;
+      }
+
+      .decision-banner .label {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.07em;
+        color: var(--accent);
+        margin: 0 0 6px;
+      }
+
+      .decision-question {
+        margin: 0 0 12px;
+        font-size: 17px;
+        font-weight: 700;
+        line-height: 1.35;
+      }
+
+      .consequence-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .consequence-box {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+
+      .consequence-box > strong {
+        display: block;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+        margin-bottom: 4px;
+      }
+
+      section {
+        margin-bottom: 22px;
+      }
+
+      h2 {
+        margin: 0 0 10px;
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .options-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .option-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .option-card.recommended {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent-border);
+      }
+
+      .option-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 8px;
+      }
+
+      .option-head h3 {
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.3;
+      }
+
+      .tag {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--surface-muted);
+        color: var(--text-muted);
+        white-space: nowrap;
+      }
+
+      .tag.rec {
+        background: var(--accent-soft);
+        color: var(--accent);
+        border: 1px solid var(--accent-border);
+      }
+
+      .tag.risk {
+        background: var(--warn-bg);
+        color: var(--warn-text);
+        border: 1px solid var(--warn-border);
+      }
+
+      .kv {
+        margin: 0;
+        display: grid;
+        gap: 8px;
+      }
+
+      .kv dt {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+        margin-bottom: 2px;
+      }
+
+      .kv dd {
+        margin: 0;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+
+      .pros {
+        color: var(--good-text);
+        font-weight: 600;
+      }
+
+      .cons {
+        color: var(--bad-text);
+        font-weight: 600;
+      }
+
+      .two-col {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 14px 16px;
+        min-width: 0;
+      }
+
+      .panel h3 {
+        margin: 0 0 8px;
+        font-size: 14px;
+      }
+
+      .panel ul {
+        margin: 0;
+        padding-left: 18px;
+      }
+
+      .panel li {
+        margin-bottom: 5px;
+      }
+
+      .verify-list {
+        display: grid;
+        gap: 10px;
+      }
+
+      .verify-item {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 12px 14px;
+        display: grid;
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 0.9fr);
+        gap: 12px;
+      }
+
+      .verify-item .cell-label {
+        display: block;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+        margin-bottom: 3px;
+      }
+
+      footer.record-note {
+        background: var(--surface-muted);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 12px 16px;
+        font-size: 13px;
+        color: var(--text-muted);
+      }
+
+      footer.record-note strong {
+        color: var(--text);
+      }
+
+      @media (max-width: 900px) {
+        .options-grid,
+        .consequence-grid,
+        .two-col,
+        .verify-item {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 520px) {
+        .page {
+          padding: 16px 12px 28px;
+        }
+
+        h1 {
+          font-size: 19px;
+        }
+
+        .decision-question {
+          font-size: 15px;
+        }
+      }
+
+      @media print {
+        body {
+          background: #ffffff;
+          color: #111111;
+        }
+
+        .page {
+          max-width: none;
+          padding: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="masthead">
+        <div>
+          <p class="eyebrow">Machina Architecture Decision Brief · Worked Example</p>
+          <h1>ACP Provider Registration vs. Fixed List vs. Live Hot Swapping</h1>
+          <div class="meta">
+            <span>Parent criteria: <code>#18 AC2</code>, <code>#27 AC4</code></span>
+            <span>Grounded at: <code>d92b5a4b3b82</code></span>
+            <span>Decision owner: <strong>Human (not approved)</strong></span>
+          </div>
+        </div>
+        <span class="status-pill">Worked example · Proposal pending human decision</span>
+      </header>
+
+      <section class="decision-banner" aria-label="Decision summary">
+        <p class="label">One decision question</p>
+        <p class="decision-question">
+          Should Machina register ACP providers via a trusted host-owned N+1 registry at daemon
+          startup/reload (Option B), stay hardcoded to today's four built-in names (Option A), or
+          support live mid-session hot swapping (Option C)?
+        </p>
+        <div class="consequence-grid">
+          <div class="consequence-box">
+            <strong>Recommendation (not approved)</strong>
+            <span>
+              <strong>Option B</strong> — seed today's four built-ins inside a host-owned N+1
+              registry validated at startup/reload, keeping live hot swapping out of scope.
+            </span>
+          </div>
+          <div class="consequence-box">
+            <strong>Held until you decide</strong>
+            <span>
+              Daemon composition root wiring for <code>#27 AC4</code> and any runtime registration
+              schema in <code>machina-acp-runtime</code> and <code>apps/daemon</code>.
+            </span>
+          </div>
+          <div class="consequence-box">
+            <strong>Continuing independently</strong>
+            <span>
+              Offline compatibility traces, SQLite persistence recovery, desktop transcript
+              fixtures, and CI/workflow hygiene.
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Options comparison">
+        <h2>Options comparison</h2>
+        <div class="options-grid">
+          <article class="option-card">
+            <div class="option-head">
+              <h3>Option A — Fixed four built-ins</h3>
+              <span class="tag risk">Status quo</span>
+            </div>
+            <dl class="kv">
+              <div>
+                <dt>Summary</dt>
+                <dd>
+                  Keep static <code>AGENTS</code> (<code>opencode</code>, <code>agy</code>,
+                  <code>claude</code>, <code>codex</code>) in <code>machina-acp-runtime</code>,
+                  four-name matching in <code>expected_profile_kind</code>, and static lookup in
+                  <code>login_command_for</code>.
+                </dd>
+              </div>
+              <div>
+                <dt>Trade-offs</dt>
+                <dd>
+                  <span class="pros">Pro:</span> Zero config surface and smallest immediate diff.<br />
+                  <span class="cons">Con:</span> Fails <code>#18 AC2</code> and
+                  <code>#27 AC4</code> — a fifth provider cannot run on the production path without
+                  code changes across crates.
+                </dd>
+              </div>
+              <div>
+                <dt>Cost of reversal</dt>
+                <dd>
+                  Moderate-high once persistence, UI pickers, and tests assume a closed four-name
+                  set instead of opaque <code>ProviderId</code>.
+                </dd>
+              </div>
+              <div>
+                <dt>Change amplification &amp; risk</dt>
+                <dd>
+                  Every new ACP agent touches runtime definitions, catalog isolation rules, login
+                  guidance, and integration tests. Testing one built-in with fewer capabilities
+                  masks the missing extension seam.
+                </dd>
+              </div>
+              <div>
+                <dt>Initial scope &amp; expected next change</dt>
+                <dd>
+                  <strong>Initial:</strong> Four built-ins only.
+                  <strong>Next:</strong> Breaking refactor as soon as a fifth ACP adapter arrives.
+                </dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="option-card recommended">
+            <div class="option-head">
+              <h3>Option B — Trusted configurable N+1 registry</h3>
+              <span class="tag rec">Recommended</span>
+            </div>
+            <dl class="kv">
+              <div>
+                <dt>Summary</dt>
+                <dd>
+                  Host-owned provider registry initialized at daemon startup/explicit reload. Pre-loads
+                  the four built-in specs plus any trusted host-configured N+1 ACP provider spec
+                  (absolute binary path, <code>ProfileKind::Custom</code> or declared isolation,
+                  optional login command, capability policy).
+                </dd>
+              </div>
+              <div>
+                <dt>Trade-offs</dt>
+                <dd>
+                  <span class="pros">Pro:</span> Satisfies <code>#18 AC2</code> and
+                  <code>#27 AC4</code> on the production path while keeping execution-host trust
+                  strict.<br />
+                  <span class="cons">Con:</span> Adds a host-local registration validation layer at
+                  startup/reload; new providers require a clean daemon reload rather than live
+                  mid-turn injection.
+                </dd>
+              </div>
+              <div>
+                <dt>Cost of reversal</dt>
+                <dd>
+                  Low-moderate. Built-ins stay first-class defaults; the registry interface stays
+                  behind the daemon composition root without changing the wire contract.
+                </dd>
+              </div>
+              <div>
+                <dt>Change amplification &amp; risk</dt>
+                <dd>
+                  Localized to <code>machina-acp-runtime</code> + <code>apps/daemon</code> startup.
+                  <code>machina-domain</code>, <code>machina-ipc-protocol</code>, and desktop UI
+                  already carry opaque <code>ProviderId</code> and capability flags. Risk: allowing
+                  repo-supplied configs would break the trust boundary, so host-only paths must be
+                  enforced.
+                </dd>
+              </div>
+              <div>
+                <dt>Initial scope &amp; expected next change</dt>
+                <dd>
+                  <strong>Initial:</strong> Four built-ins + trusted N+1 registration exercised on
+                  the production daemon path.
+                  <strong>Next:</strong> Versioned host-local user config file for custom ACP
+                  adapters after M1 integration passes.
+                </dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="option-card">
+            <div class="option-head">
+              <h3>Option C — Live hot swapping</h3>
+              <span class="tag">Out of scope</span>
+            </div>
+            <dl class="kv">
+              <div>
+                <dt>Summary</dt>
+                <dd>
+                  Dynamically register, replace, or unload ACP provider definitions and binaries
+                  while active turns, pending permissions, and journal streams are in flight.
+                </dd>
+              </div>
+              <div>
+                <dt>Trade-offs</dt>
+                <dd>
+                  <span class="pros">Pro:</span> Zero daemon restart when editing provider binaries
+                  or capabilities.<br />
+                  <span class="cons">Con:</span> Mixes trusted registration with mid-flight session
+                  invalidation, lock contention, stale <code>ProfileId</code>/<code>SessionScope</code>
+                  edges, and expanded dynamic-loading attack surface.
+                </dd>
+              </div>
+              <div>
+                <dt>Cost of reversal</dt>
+                <dd>
+                  Very high. Requires pervasive versioned registry snapshots, mid-turn migration
+                  rules, and cross-host reconciliation across WIN, WSL, MAC, and LNX.
+                </dd>
+              </div>
+              <div>
+                <dt>Change amplification &amp; risk</dt>
+                <dd>
+                  Spreads concurrency and revocation logic across catalog, supervisor, journal, and
+                  desktop reconnect recovery without solving any M1 requirement.
+                </dd>
+              </div>
+              <div>
+                <dt>Initial scope &amp; expected next change</dt>
+                <dd>
+                  <strong>Initial:</strong> Deferred explicitly.
+                  <strong>Next:</strong> Re-evaluate only if real post-M1 usage proves explicit
+                  reload is insufficient.
+                </dd>
+              </div>
+            </dl>
+          </article>
+        </div>
+      </section>
+
+      <section aria-label="Boundaries and non-goals">
+        <h2>Stable boundaries and non-goals</h2>
+        <div class="two-col">
+          <div class="panel">
+            <h3>Stable boundaries</h3>
+            <ul>
+              <li>
+                <strong>Execution host owns trust:</strong> executable paths (<code>Tools</code>),
+                account directories, and credentials remain host-local and never come from a
+                repository checkout.
+              </li>
+              <li>
+                <strong>Wire &amp; UI stay provider-agnostic:</strong>
+                <code>machina-ipc-protocol</code> and desktop chat keep opaque
+                <code>ProviderId</code>, stable <code>ProfileId</code> handles, and intersected
+                capability flags.
+              </li>
+              <li>
+                <strong>Registration != hot swapping:</strong> trusted startup/reload registration
+                is decoupled from mutating live sessions.
+              </li>
+            </ul>
+          </div>
+          <div class="panel">
+            <h3>Non-goals</h3>
+            <ul>
+              <li>No live mid-session hot swapping or dynamic third-party plugin marketplace.</li>
+              <li>No repository-supplied provider executables or implicit PATH discovery from worktrees.</li>
+              <li>
+                No product code changes in this example — this document demonstrates the decision
+                format and does not presume approval.
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Falsifiable verification plan">
+        <h2>Falsifiable verification plan</h2>
+        <div class="verify-list">
+          <div class="verify-item">
+            <div>
+              <span class="cell-label">Criterion / claim</span>
+              Fifth trusted ACP provider runs discovery and a session turn on the production
+              execution-host path (<code>#18 AC2</code>, <code>#27 AC4</code>).
+            </div>
+            <div>
+              <span class="cell-label">Where architectural tests belong</span>
+              <code>apps/daemon/tests/</code> integration suite exercising the real composition root
+              (<code>HostAgentCatalog</code>, <code>ProfileRegistry</code>, <code>SessionDriver</code>)
+              with an offline ACP peer binary.
+            </div>
+            <div>
+              <span class="cell-label">Negative case (shortcut that fails)</span>
+              A four-name switch (<code>opencode|agy|claude|codex</code>) rejects the fifth ID; a
+              mock-only fifth provider or reduced-capability built-in test bypasses real host
+              registration and cannot satisfy this check.
+            </div>
+            <div>
+              <span class="cell-label">Owner of independent proof</span>
+              <code>#27</code> production integration owner (verified independently by Manager at
+              candidate SHA across WIN, MAC, LNX + WSL relay).
+            </div>
+          </div>
+
+          <div class="verify-item">
+            <div>
+              <span class="cell-label">Criterion / claim</span>
+              Untrusted repository files cannot register or override host executables.
+            </div>
+            <div>
+              <span class="cell-label">Where architectural tests belong</span>
+              <code>crates/machina-acp-runtime</code> + <code>apps/daemon</code> trust-boundary
+              denial tests.
+            </div>
+            <div>
+              <span class="cell-label">Negative case (shortcut that fails)</span>
+              Relative binary path, symlinked executable, or worktree-local config is rejected with
+              <code>Failure::UnsafePath</code> / <code>SessionError::Invalid</code> and zero process
+              spawns.
+            </div>
+            <div>
+              <span class="cell-label">Owner of independent proof</span>
+              Runtime &amp; catalog owner (<code>#20</code> / <code>#21</code>), rechecked during
+              <code>#27</code> integration.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="record-note">
+        <strong>After a real decision:</strong> This worked example demonstrates the AC4 decision
+        page format without presuming human approval or modifying product code. After a real human
+        decision is made for <code>#18</code>/<code>#27</code>, record the chosen option and
+        rationale in <code>docs/decisions/0001-acp-provider-registration.md</code> and reference it
+        in <code>.local/manger/&lt;run-id&gt;.md</code> so future resumes reuse the accepted choice.
+        No automatic browser launch, network request, or publication of private artifacts occurs.
+      </footer>
+    </main>
+  </body>
+</html>

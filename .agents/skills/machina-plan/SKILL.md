@@ -23,16 +23,16 @@ Give each unresolved rule one owner. Require a concrete failure trace before com
 
 ## Implementation brief structure
 
-Use the [implementation brief](../../../docs/github-issues-pilot.md#3-the-implementation-brief) for local drafts and the [issue form](../../../.github/ISSUE_TEMPLATE/brief.yml) for authorized publication. Keep the issue body authoritative. Include starting paths at the base commit and at least two unique AC IDs with independent evidence. Cover success, failure or denial, interruption where relevant, and existing behavior that must survive.
+Use the [implementation brief](../../../docs/github-issues-pilot.md#3-the-implementation-brief) for local drafts and the [issue form](../../../.github/ISSUE_TEMPLATE/brief.yml) for authorized publication. Keep the issue body authoritative. Include starting paths at the base commit and at least two unique AC IDs with independent evidence. Cover success, failure or denial, interruption where relevant, and existing behavior that must survive. When slicing under a parent issue with architectural criteria, carry each applicable criterion into the child brief with a **named owner**, **negative case** and **independent system check**; write `N/A` for standalone routine work.
 
 ## Independent challenge pass
 
 Before marking a brief `state:ready`, challenge it in a fresh context or adversarial pass:
 
-- Try to satisfy every AC with a broken implementation (for example, mutating state before returning an error, or rejecting all inputs). Tighten any AC that lets a defect slip through.
+- Try to satisfy every AC with a broken implementation (for example, mutating state before returning an error, rejecting all inputs, or satisfying an N+1 provider extension requirement such as `#18 AC2` / `#27 AC4` with a hardcoded four-name switch or a mock-only fifth provider). Tighten any AC that lets a defect or shortcut slip through.
 - Verify referenced symbols, starting paths and commands against the checked commit, and run `just spec-check <file-or-vetted-issue> --strict-sha`. Follow the vetting and dispatch checks in the brief guide.
-- Verify dependencies are real blockers, not artificial serialization, and keep cross-slice integration tests on the parent issue.
+- Verify dependencies are real blockers, not artificial serialization, and keep cross-slice integration tests and named independent proof owners on the parent issue.
 
 ## Owner escalations
 
-Never silently drop a release target (`WIN`, `WSL`, `MAC`, `LNX`) or alter security/compatibility guarantees. When a genuine decision is needed, propose `state:decision` and present one concise decision request with options, recommendation, trade-off and blocked issues.
+Never silently drop a release target (`WIN`, `WSL`, `MAC`, `LNX`) or alter security/compatibility guarantees. When a genuine decision is needed, propose `state:decision` and present one concise decision request with options, recommendation, trade-off and blocked issues. For consequential architecture choices that are expensive to reverse, pair the escalation with a compact, self-contained local HTML decision brief from [decision-brief.template.html](../../../docs/decisions/decision-brief.template.html) (see [acp-provider-registration.html](../../../docs/decisions/examples/acp-provider-registration.html)) without auto-launching a browser, making network requests or presuming approval. Record the chosen direction in [`docs/decisions/`](../../../docs/decisions/README.md) after a real decision.
