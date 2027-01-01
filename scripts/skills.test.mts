@@ -76,6 +76,7 @@ test("HTML decision brief template and worked ACP example are self-contained and
       `${file} must not reference external URLs`,
     );
     assert.doesNotMatch(html, /@import\b|url\(\s*['"]?https?:/i, `${file} must stay offline`);
+    assert.match(html, /<details\b/i, `${file} should use native details disclosure for depth`);
     for (const phrase of [
       "One decision question",
       "Cost of reversal",

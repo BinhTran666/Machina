@@ -100,6 +100,40 @@ test("weakening ci-scope, job-level guards, leg outcome checks, or gate scope in
       "Expected failure when cargo-deny guard fails open",
     );
   }
+
+  // 6. Omitting pnpm-audit outcome or scoped outcome from leg verification env fails
+  {
+    const jobs = structuredClone(workflow.jobs);
+    const legStep = jobs.dependencies?.steps?.find((s) =>
+      s.run?.includes("verify-leg-outcome.mts"),
+    );
+    if (!legStep?.env) throw new Error("Missing dependencies leg verification env");
+    legStep.env.FULL_STEP_OUTCOMES = "cargo-deny=${{ steps.cargo-deny.outcome }}";
+    assert.ok(
+      missingChecks(jobs).some((issue) => issue.includes("pnpm-audit")),
+      "Expected failure when dependencies omits pnpm-audit from FULL_STEP_OUTCOMES",
+    );
+  }
+  {
+    const jobs = structuredClone(workflow.jobs);
+    const legStep = jobs.verify?.steps?.find((s) => s.run?.includes("verify-leg-outcome.mts"));
+    if (!legStep?.env) throw new Error("Missing verify leg verification env");
+    delete legStep.env.SCOPED_STEP_OUTCOME;
+    assert.ok(
+      missingChecks(jobs).some((issue) => issue.includes("SCOPED_STEP_OUTCOME")),
+      "Expected failure when verify omits SCOPED_STEP_OUTCOME",
+    );
+  }
+  {
+    const jobs = structuredClone(workflow.jobs);
+    const auditStep = jobs.dependencies?.steps?.find((s) => s.run?.includes("audit-policy.mts"));
+    if (!auditStep) throw new Error("Missing audit-policy step");
+    auditStep.id = "wrong-id";
+    assert.ok(
+      missingChecks(jobs).some((issue) => issue.includes("pnpm-audit")),
+      "Expected failure when audit-policy step id mismatches outcome wiring",
+    );
+  }
 });
 test("removing scanners, fast checks or the final decision breaks the contract", () => {
   for (const name of [

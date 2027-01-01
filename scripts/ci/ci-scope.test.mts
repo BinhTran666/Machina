@@ -271,3 +271,86 @@ test("PR merge commit with unrelated base Rust commit stays docs-skills while me
   assert.equal(evilMerge.mode, "full");
   assert.ok(evilMerge.fullTriggers.includes("crates/core/src/lib.rs"));
 });
+
+test("unrelated checkout HEAD, swapped merge parents, and shallow clones fail closed to full", (t) => {
+  const { dir, git } = initGitRepo(t);
+  writeRepoFile(dir, "README.md", "# Base\n");
+  git("add", "-A");
+  git("commit", "-m", "base");
+  const baseSha = git("rev-parse", "HEAD");
+
+  writeRepoFile(dir, "README.md", "# Docs only\n");
+  git("add", "-A");
+  git("commit", "-m", "docs change");
+  const docsHeadSha = git("rev-parse", "HEAD");
+
+  // Advance checkout HEAD to an unrelated commit
+  writeRepoFile(dir, "apps/daemon/src/lib.rs", "// unrelated\n");
+  git("add", "-A");
+  git("commit", "-m", "unrelated head");
+
+  const unrelated = classifyCiEvent({
+    eventName: "pull_request",
+    baseSha,
+    headSha: docsHeadSha,
+    repoDir: dir,
+  });
+  assert.equal(unrelated.mode, "full");
+  assert.equal(unrelated.reason, "checkout-head-mismatch");
+
+  // Swapped merge parents (headSha as first parent, baseSha as second) must fail closed
+  git("checkout", "-b", "branch-a", baseSha);
+  writeRepoFile(dir, "docs/a.md", "# A\n");
+  git("add", "-A");
+  git("commit", "-m", "a");
+  const aSha = git("rev-parse", "HEAD");
+
+  git("checkout", "-b", "branch-b", baseSha);
+  writeRepoFile(dir, "docs/b.md", "# B\n");
+  git("add", "-A");
+  git("commit", "-m", "b");
+  const bSha = git("rev-parse", "HEAD");
+
+  git("checkout", "--detach", bSha);
+  git("merge", "--no-ff", "-m", "swapped parents", aSha);
+  const swapped = classifyCiEvent({
+    eventName: "pull_request",
+    baseSha: aSha,
+    headSha: bSha,
+    repoDir: dir,
+  });
+  assert.equal(swapped.mode, "full");
+  assert.equal(swapped.reason, "checkout-head-mismatch");
+
+  // Shallow clone must fail closed to full
+  const shallowDir = mkdtempSync(path.join(tmpdir(), "machina-ci-shallow-"));
+  t.after(() => rmSync(shallowDir, { recursive: true, force: true }));
+  execFileSync(
+    "git",
+    ["clone", "--depth", "1", `file://${dir.replaceAll("\\", "/")}`, shallowDir],
+    {
+      stdio: "ignore",
+    },
+  );
+  const shallowHead = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: shallowDir,
+    encoding: "utf8",
+  }).trim();
+  const shallowDecision = classifyCiEvent({
+    eventName: "pull_request",
+    baseSha,
+    headSha: shallowHead,
+    repoDir: shallowDir,
+  });
+  assert.equal(shallowDecision.mode, "full");
+  assert.equal(shallowDecision.reason, "shallow-repository");
+});
+
+test("step summary never echoes raw untrusted file paths", () => {
+  const secretPath = "scripts/UNTRUSTED_INJECTION_MARKER_PATH.mts";
+  const decision = classifyGitRawDiff(`:100644 100644 aaaaaaa bbbbbbb M\0${secretPath}\0`);
+  assert.equal(decision.mode, "full");
+  const summary = formatScopeSummary(decision);
+  assert.doesNotMatch(summary, /UNTRUSTED_INJECTION_MARKER_PATH/);
+  assert.match(summary, /Full-CI trigger count: 1/);
+});

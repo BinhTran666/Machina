@@ -43,11 +43,9 @@ export function parseGitRawDiff(raw: string): { ok: boolean; entries: GitRawEntr
     const match = RAW_META_RE.exec(tokens[i]);
     if (!match) return { ok: false, entries: [] };
     const [, oldMode, newMode, status] = match;
-    const isPaired = status.startsWith("R") || status.startsWith("C");
-    const pathCount = isPaired ? 2 : 1;
+    const pathCount = status.startsWith("R") || status.startsWith("C") ? 2 : 1;
     if (i + pathCount >= tokens.length) return { ok: false, entries: [] };
-    const paths = tokens.slice(i + 1, i + 1 + pathCount);
-    entries.push({ oldMode, newMode, status, paths });
+    entries.push({ oldMode, newMode, status, paths: tokens.slice(i + 1, i + 1 + pathCount) });
     i += 1 + pathCount;
   }
   return { ok: true, entries };
@@ -137,32 +135,68 @@ function fullFallback(eventName: string, reason: string): CiScopeDecision {
   return { mode: "full", reason, eventName, changedCount: 0, fullTriggers: [] };
 }
 
+function verifyCheckoutHead(
+  repoDir: string,
+  baseSha: string,
+  headSha: string,
+): { ok: boolean; reason?: string } {
+  const shallow = runGit(repoDir, ["rev-parse", "--is-shallow-repository"]);
+  if (!shallow.ok || shallow.stdout.trim() !== "false") {
+    return { ok: false, reason: "shallow-repository" };
+  }
+  const headRes = runGit(repoDir, ["rev-parse", "--verify", "HEAD^{commit}"]);
+  const checkoutHead = headRes.stdout.trim().toLowerCase();
+  if (!headRes.ok || !isValidCommitSha(checkoutHead)) {
+    return { ok: false, reason: "invalid-checkout-head" };
+  }
+  const normBase = baseSha.toLowerCase();
+  const normHead = headSha.toLowerCase();
+  if (checkoutHead === normHead) return { ok: true };
+
+  const parentsRes = runGit(repoDir, ["rev-list", "--parents", "-n", "1", "HEAD"]);
+  const parents = parentsRes.ok ? parentsRes.stdout.trim().toLowerCase().split(/\s+/).slice(1) : [];
+  if (parents.length === 2 && parents[0] === normBase && parents[1] === normHead) {
+    return { ok: true };
+  }
+  return { ok: false, reason: "checkout-head-mismatch" };
+}
+
+function diffEntriesBetween(
+  repoDir: string,
+  fromRef: string,
+  toRef: string,
+): { ok: boolean; reason?: string; entries: GitRawEntry[] } {
+  const diff = runGit(repoDir, ["diff", "--raw", "--no-renames", "-z", fromRef, toRef]);
+  if (!diff.ok) return { ok: false, reason: "git-diff-failed", entries: [] };
+  const parsed = parseGitRawDiff(diff.stdout);
+  if (!parsed.ok) return { ok: false, reason: "invalid-diff", entries: [] };
+  if (parsed.entries.length === 0) return { ok: false, reason: "empty-diff", entries: [] };
+  return { ok: true, entries: parsed.entries };
+}
+
 function collectEventEntries(
   repoDir: string,
   baseSha: string,
   headSha: string,
 ): { ok: boolean; reason?: string; entries: GitRawEntry[] } {
-  const mergeBaseRes = runGit(repoDir, ["merge-base", baseSha, headSha]);
-  const mergeBase = mergeBaseRes.stdout.trim();
-  if (!mergeBaseRes.ok || !isValidCommitSha(mergeBase)) {
-    return { ok: false, reason: "missing-merge-base", entries: [] };
+  const mergeBaseRes = runGit(repoDir, ["merge-base", "--all", baseSha, headSha]);
+  const mergeBases = mergeBaseRes.ok
+    ? mergeBaseRes.stdout
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+    : [];
+  if (mergeBases.length !== 1 || !isValidCommitSha(mergeBases[0])) {
+    return { ok: false, reason: "ambiguous-merge-base", entries: [] };
   }
-  const prDiff = runGit(repoDir, ["diff", "--raw", "--no-renames", "-z", mergeBase, headSha]);
-  if (!prDiff.ok) return { ok: false, reason: "git-diff-failed", entries: [] };
-  const parsedPr = parseGitRawDiff(prDiff.stdout);
-  if (!parsedPr.ok) return { ok: false, reason: "invalid-diff", entries: [] };
+  const prDiff = diffEntriesBetween(repoDir, mergeBases[0], headSha);
+  if (!prDiff.ok) return prDiff;
 
-  const entries = [...parsedPr.entries];
-  const parentsRes = runGit(repoDir, ["rev-list", "--parents", "-n", "1", "HEAD"]);
-  const parents = parentsRes.ok ? parentsRes.stdout.trim().split(/\s+/).slice(1) : [];
-  if (parents.length === 2 && parents[0] === baseSha && parents[1] === headSha) {
-    const mergeDiff = runGit(repoDir, ["diff", "--raw", "--no-renames", "-z", baseSha, "HEAD"]);
-    if (!mergeDiff.ok) return { ok: false, reason: "git-merge-diff-failed", entries: [] };
-    const parsedMerge = parseGitRawDiff(mergeDiff.stdout);
-    if (!parsedMerge.ok) return { ok: false, reason: "invalid-diff", entries: [] };
-    entries.push(...parsedMerge.entries);
-  }
-  return { ok: true, entries };
+  const checkoutDiff = diffEntriesBetween(repoDir, baseSha, "HEAD");
+  if (!checkoutDiff.ok) return checkoutDiff;
+
+  return { ok: true, entries: [...prDiff.entries, ...checkoutDiff.entries] };
 }
 
 export function classifyCiEvent(options: {
@@ -178,6 +212,8 @@ export function classifyCiEvent(options: {
   if (baseSha.toLowerCase() === headSha.toLowerCase()) {
     return fullFallback(eventName, "empty-diff");
   }
+  const headCheck = verifyCheckoutHead(repoDir, baseSha, headSha);
+  if (!headCheck.ok) return fullFallback(eventName, headCheck.reason ?? "checkout-head-mismatch");
   if (!runGit(repoDir, ["cat-file", "-e", `${baseSha}^{commit}`]).ok) {
     return fullFallback(eventName, "missing-base-ref");
   }
@@ -190,11 +226,12 @@ export function classifyCiEvent(options: {
 }
 
 export function formatScopeSummary(decision: CiScopeDecision): string {
+  const safeEvent = /^[a-z_]+$/.test(decision.eventName) ? decision.eventName : "unknown";
   const lines = [
     "## CI Scope Decision",
     "",
     `- Mode: **${decision.mode}**`,
-    `- Event: \`${decision.eventName || "unknown"}\``,
+    `- Event: \`${safeEvent}\``,
     `- Reason: \`${decision.reason}\``,
     `- Changed paths inspected: ${decision.changedCount}`,
   ];
@@ -208,10 +245,7 @@ export function formatScopeSummary(decision: CiScopeDecision): string {
       "- Executed checks: full CI across `Fast Checks (Linux)`, 3-OS `verify` matrix, `dependencies`, `Security Scanning (Linux)`, and `CI required`.",
     );
     if (decision.fullTriggers.length > 0) {
-      const sample = decision.fullTriggers.slice(0, 10).map((f) => `\`${f}\``);
-      const suffix =
-        decision.fullTriggers.length > 10 ? ` (+${decision.fullTriggers.length - 10} more)` : "";
-      lines.push(`- Full-CI trigger paths: ${sample.join(", ")}${suffix}`);
+      lines.push(`- Full-CI trigger count: ${decision.fullTriggers.length}`);
     }
   }
   lines.push("");

@@ -10,7 +10,9 @@ export function formatScopedJobSummary(options: {
   changedCount: string;
 }) {
   const { jobName, matrixOs, reason, changedCount } = options;
-  const label = matrixOs ? `${jobName} (${matrixOs})` : jobName;
+  const label = matrixOs && /^[a-z0-9.-]+$/i.test(matrixOs) ? `${jobName} (${matrixOs})` : jobName;
+  const safeReason = /^[a-z0-9-]+$/.test(reason) ? reason : "docs-and-inert-skills-only";
+  const safeCount = /^\d+$/.test(changedCount) ? changedCount : "0";
   const omitted =
     jobName === "verify"
       ? "Native Rust/Tauri builds, Clippy unwrap probe, cargo tests, and Playwright headless browser matrix"
@@ -19,7 +21,7 @@ export function formatScopedJobSummary(options: {
     `## Scoped PR Check Summary (${label})`,
     "",
     "- Mode: **docs-skills** (`pull_request` only)",
-    `- Reason: \`${reason || "docs-and-inert-skills-only"}\` (${changedCount || "0"} changed path(s))`,
+    `- Reason: \`${safeReason}\` (${safeCount} changed path(s))`,
     "- Retained checks in this workflow: `Fast Checks (Linux)` (workflow policy, infrastructure guardrail tests, skills integrity, navigation links, quality guard, formatting, lint, TypeScript, Vitest), `Security Scanning (Linux)` (`actionlint`, `zizmor`, redacted `gitleaks`, local Semgrep), and `CI required`.",
     `- Omitted in this leg: ${omitted}.`,
     "- Required check name remains visible and verified by `verify-leg-outcome.mts`.",

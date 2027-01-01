@@ -138,6 +138,45 @@ function checkCiScopeContract(job: WorkflowJob | undefined, missing: string[]) {
   }
 }
 
+function checkLegOutcomeWiring(
+  name: "verify" | "dependencies",
+  steps: WorkflowStep[],
+  expectedFullIds: readonly string[],
+  expectedScopedId: string,
+  missing: string[],
+) {
+  const legStep = steps.find(
+    (step) => mandatory(step) && step.run?.trim() === "node scripts/ci/verify-leg-outcome.mts",
+  );
+  const env = legStep?.env ?? {};
+  if (env.JOB_NAME !== name) {
+    missing.push(`${name} leg verification requires env.JOB_NAME=${name}`);
+  }
+  for (const key of ["GITHUB_EVENT_NAME", "CI_MODE", "SCOPED_STEP_OUTCOME"]) {
+    if (typeof env[key] !== "string" || !env[key].trim()) {
+      missing.push(`${name} leg verification requires env.${key}`);
+    }
+  }
+  if (normalizeExpr(env.SCOPED_STEP_OUTCOME) !== `steps.${expectedScopedId}.outcome`) {
+    missing.push(
+      `${name} leg verification SCOPED_STEP_OUTCOME must reference steps.${expectedScopedId}.outcome`,
+    );
+  }
+  const fullPairs =
+    typeof env.FULL_STEP_OUTCOMES === "string"
+      ? env.FULL_STEP_OUTCOMES.split(",").map((pair) => pair.trim())
+      : [];
+  const expectedPairs = expectedFullIds.map((id) => `${id}=\${{ steps.${id}.outcome }}`);
+  for (const expected of expectedPairs) {
+    if (!fullPairs.includes(expected)) {
+      missing.push(`${name} leg verification FULL_STEP_OUTCOMES must include ${expected}`);
+    }
+  }
+  if (fullPairs.length !== expectedPairs.length) {
+    missing.push(`${name} leg verification FULL_STEP_OUTCOMES must match expected steps exactly`);
+  }
+}
+
 function checkScopedJob(
   name: "verify" | "dependencies",
   job: WorkflowJob | undefined,
@@ -153,51 +192,59 @@ function checkScopedJob(
   }
   const steps = job?.steps ?? [];
   const shell = job?.defaults?.run?.shell ?? defaults?.run?.shell;
+  const scopedId = name === "verify" ? "scoped-verify" : "scoped-dependencies";
+  const fullIds = name === "verify" ? ["full-verify"] : ["cargo-deny", "pnpm-audit"];
+
   if (name === "verify") {
     const hasRunVerify = steps.some(
       (step) =>
+        step.id === "full-verify" &&
         fullModeAllowed(step) &&
         requiredCommands(step, ["node scripts/ci/run-verify-ci.mts"], false, shell).includes(
           "node scripts/ci/run-verify-ci.mts",
         ),
     );
     if (!hasRunVerify) {
-      missing.push("verify requires node scripts/ci/run-verify-ci.mts on the full-mode path");
+      missing.push("verify requires id=full-verify running run-verify-ci.mts on the full path");
     }
   } else {
     const hasCargoDeny = steps.some(
       (step) =>
+        step.id === "cargo-deny" &&
         fullModeAllowed(step) &&
         step.uses?.startsWith("EmbarkStudios/cargo-deny-action@") &&
         step.with?.command === "check",
     );
     if (!hasCargoDeny) {
-      missing.push("dependencies requires cargo-deny check on the full-mode path");
+      missing.push("dependencies requires id=cargo-deny running cargo-deny check on the full path");
     }
     const hasAudit = steps.some(
       (step) =>
+        step.id === "pnpm-audit" &&
         fullModeAllowed(step) &&
         requiredCommands(step, ["node scripts/ci/audit-policy.mts --run"], false, shell).includes(
           "node scripts/ci/audit-policy.mts --run",
         ),
     );
     if (!hasAudit) {
-      missing.push(
-        "dependencies requires node scripts/ci/audit-policy.mts --run on the full-mode path",
-      );
+      missing.push("dependencies requires id=pnpm-audit running audit-policy.mts on the full path");
     }
   }
 
   const hasScopedSummary = steps.some(
     (step) =>
+      step.id === scopedId &&
       scopedPrAllowed(step) &&
       requiredCommands(step, ["node scripts/ci/ci-scope-summary.mts"], false, shell).includes(
         "node scripts/ci/ci-scope-summary.mts",
       ),
   );
   if (!hasScopedSummary) {
-    missing.push(`${name} requires ci-scope-summary.mts on the explicit scoped PR path`);
+    missing.push(
+      `${name} requires id=${scopedId} running ci-scope-summary.mts on the scoped PR path`,
+    );
   }
+  checkLegOutcomeWiring(name, steps, fullIds, scopedId, missing);
 }
 
 function checkGateContract(job: WorkflowJob | undefined, missing: string[]) {
