@@ -1270,6 +1270,9 @@ async fn sqlite_short_page_recovery_and_reattach_match_independent_timeline_incl
         .map(|f| f.sequence.0.get())
         .collect();
     assert_eq!(reattach_seqs, vec![1, 2, 3, 4, 5, 6, 7]);
+    assert!(reattached.history.iter().all(|frame| frame.scope == a1));
+    let text = turn_event("t1", "s1", json!({"kind":"text","delta":"Done."}))?;
+    assert!(reattached.history.iter().any(|frame| frame.event == text));
     assert_eq!(driver1.calls()?.len(), calls_before_reattach);
 
     // Append draft #15 (non-multiple), disconnect, and restart on a3 (9 reads ending 1, 0).

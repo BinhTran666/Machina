@@ -181,6 +181,29 @@ where
         self.service.submit(command).await
     }
 
+    pub(super) fn owns_attachments(&self) -> bool {
+        self.service.owns_attachments()
+    }
+
+    pub(super) async fn detach_all(&self, attached: &Mutex<Vec<SessionScope>>) {
+        let scopes = attached
+            .lock()
+            .map(|mut a| std::mem::take(&mut *a))
+            .unwrap_or_default();
+        for scope in scopes {
+            self.detach(&scope).await;
+        }
+    }
+
+    async fn detach(&self, scope: &SessionScope) {
+        self.service.detach(scope).await;
+        if let Ok(mut sessions) = self.sessions.lock()
+            && let Some(slot) = sessions.slots.remove(&ScopeKey::from(scope))
+        {
+            slot.shutdown_and_notify(self.next_terminal_order.fetch_add(1, Ordering::Relaxed));
+        }
+    }
+
     pub async fn next(
         &self,
         scope: &SessionScope,

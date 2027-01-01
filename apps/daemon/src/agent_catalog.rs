@@ -29,3 +29,9 @@ pub trait AgentCatalog: Send + Sync {
         query: CatalogQuery,
     ) -> impl Future<Output = Result<CatalogReply, SessionError>> + Send;
 }
+
+impl<P: CatalogProbe> AgentCatalog for std::sync::Arc<HostAgentCatalog<P>> {
+    async fn discover(&self, query: CatalogQuery) -> Result<CatalogReply, SessionError> {
+        self.as_ref().discover(query).await
+    }
+}

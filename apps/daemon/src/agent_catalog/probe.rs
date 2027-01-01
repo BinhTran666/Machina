@@ -96,11 +96,18 @@ impl CatalogProbe for RuntimeProbe {
             .begin(target, agent, request.tools)
             .run(request.budget)
             .await?;
+        // Only the client operations implemented for ACP v1 are available after
+        // negotiation. Profile policy further restricts them in build_catalog_entry.
+        let supported = if report.findings.handshake.is_ok() {
+            crate::acp_driver::capabilities()
+        } else {
+            Capabilities::default()
+        };
         // ACP initialize alone never verifies adapter auth or live model availability.
         Ok(ProbeObservation {
             findings: report.findings,
             adapter_auth: AdapterAuthState::Unverified,
-            supported: Capabilities::default(),
+            supported,
             catalog: Err(Failure::Unsupported),
         })
     }

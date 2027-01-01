@@ -4,7 +4,7 @@ use super::{
     handle_hash::ProfileOwnerDigest,
     login::{LoginHandoff, LoginTracker, login_command_for},
     probe::{CatalogProbe, ProbeRequest, build_catalog_entry, build_failed_entry},
-    profiles::{ProfileRegistry, ProfileSpec, SavedProfileOwner},
+    profiles::{ProfileRegistry, ProfileSpec, RegisteredProfile, SavedProfileOwner},
     selection::{LaunchSelection, SessionAuthority, ValidatedLaunch, validate_launch_selection},
 };
 use machina_acp_runtime::Failure;
@@ -46,6 +46,48 @@ struct CatalogState {
 }
 
 impl CatalogState {
+    fn validate(
+        &self,
+        selection: &LaunchSelection,
+        authority: SessionAuthority<'_>,
+    ) -> Result<(&RegisteredProfile, ValidatedLaunch), SessionError> {
+        let scope_key: ScopeKey = (
+            (&selection.query.host).into(),
+            selection.query.worktree_id.0.clone(),
+        );
+        let reply = self
+            .latest_replies
+            .get(&scope_key)
+            .ok_or(SessionError::Stale)?;
+        let active_attempt = self
+            .discoveries
+            .get(&scope_key)
+            .map(|entry| &entry.attempt_id);
+        let profile = self
+            .registry
+            .get(
+                &selection.query.host,
+                &selection.provider_id,
+                selection.profile_id,
+            )
+            .ok_or(SessionError::Stale)?;
+        if self
+            .logins
+            .is_profile_pending(&profile.host, &profile.provider_id, profile.id)
+        {
+            return Err(SessionError::Conflict);
+        }
+        let launch = validate_launch_selection(
+            reply,
+            selection,
+            active_attempt,
+            profile.kind,
+            profile.owner_digest,
+            authority,
+        )?;
+        Ok((profile, launch))
+    }
+
     fn invalidate_host(&mut self, host: &ExecutionHost, status: AttemptStatus) {
         let target: domain::ExecutionHost = host.into();
         self.discoveries.retain(|(entry_host, _), discovery| {
@@ -69,6 +111,27 @@ pub struct HostAgentCatalog<P: CatalogProbe> {
 }
 
 impl<P: CatalogProbe> HostAgentCatalog<P> {
+    /// Resolve the exact local tools and current catalog evidence under one lock.
+    /// The discovery attempt and the new session attempt are independent IDs.
+    pub(crate) fn launch_profile(
+        &self,
+        scope: &machina_ipc_protocol::SessionScope,
+    ) -> Result<(RegisteredProfile, ValidatedLaunch), SessionError> {
+        let state = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+        let key = ((&scope.host).into(), scope.worktree_id.0.clone());
+        let reply = state.latest_replies.get(&key).ok_or(SessionError::Stale)?;
+        let (profile, launch) = state.validate(
+            &LaunchSelection {
+                query: reply.query.clone(),
+                provider_id: scope.provider_id.clone(),
+                profile_id: scope.profile_id,
+                model: None,
+            },
+            SessionAuthority::NewSession,
+        )?;
+        Ok((profile.clone(), launch))
+    }
+
     #[must_use]
     pub fn new(probe: P, probe_budget: Duration) -> Self {
         Self {
@@ -230,40 +293,9 @@ impl<P: CatalogProbe> HostAgentCatalog<P> {
         authority: SessionAuthority<'_>,
     ) -> Result<ValidatedLaunch, SessionError> {
         let state = self.state.lock().map_err(|_| SessionError::Unavailable)?;
-        let scope_key: ScopeKey = (
-            (&selection.query.host).into(),
-            selection.query.worktree_id.0.clone(),
-        );
-        let reply = state
-            .latest_replies
-            .get(&scope_key)
-            .ok_or(SessionError::Stale)?;
-        let active_attempt = state
-            .discoveries
-            .get(&scope_key)
-            .map(|entry| &entry.attempt_id);
-        let profile = state
-            .registry
-            .get(
-                &selection.query.host,
-                &selection.provider_id,
-                selection.profile_id,
-            )
-            .ok_or(SessionError::Stale)?;
-        if state
-            .logins
-            .is_profile_pending(&profile.host, &profile.provider_id, profile.id)
-        {
-            return Err(SessionError::Conflict);
-        }
-        validate_launch_selection(
-            reply,
-            selection,
-            active_attempt,
-            profile.kind,
-            profile.owner_digest,
-            authority,
-        )
+        state
+            .validate(selection, authority)
+            .map(|(_, launch)| launch)
     }
 }
 
