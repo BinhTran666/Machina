@@ -185,6 +185,24 @@ where
         self.service.owns_attachments()
     }
 
+    pub(super) async fn resume_attached(
+        &self,
+        previous: &SessionScope,
+        command: CommandFrame,
+    ) -> Result<(), SessionError> {
+        self.service.resume_attached(previous, command).await?;
+        if let Ok(mut sessions) = self.sessions.lock()
+            && let Some(slot) = sessions.slots.remove(&ScopeKey::from(previous))
+        {
+            slot.abort_pump();
+            slot.fail_and_notify(
+                SessionError::Stale,
+                self.next_terminal_order.fetch_add(1, Ordering::Relaxed),
+            );
+        }
+        Ok(())
+    }
+
     pub(super) async fn detach_all(&self, attached: &Mutex<Vec<SessionScope>>) {
         let scopes = attached
             .lock()

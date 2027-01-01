@@ -25,6 +25,15 @@ pub trait HostChannel: AgentCatalog {
         std::future::ready(())
     }
 
+    /// Only the authenticated connection supplies the previous attachment.
+    fn resume_attached(
+        &self,
+        _previous: &SessionScope,
+        _command: CommandFrame,
+    ) -> impl Future<Output = Result<(), SessionError>> + Send {
+        std::future::ready(Err(SessionError::Conflict))
+    }
+
     fn submit(
         &self,
         command: CommandFrame,

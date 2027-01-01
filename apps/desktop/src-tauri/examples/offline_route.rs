@@ -139,10 +139,48 @@ impl Drop for Client {
     }
 }
 
+fn reload(
+    client: &mut Client,
+    rival: &mut Client,
+    scope: &mut Value,
+    after: u32,
+    attempt: &str,
+) -> Result<()> {
+    let old = scope.clone();
+    scope["attemptId"] = json!(attempt);
+    let resume = json!({"kind":"resume","after":after});
+    let body = json!({"frame":{"protocolVersion":1,"scope":scope,"command":resume}});
+    client.send(
+        1,
+        "agent_host_next",
+        json!({"scope":old,"after":after,"requestId":format!("waiting-{attempt}")}),
+    )?;
+    std::thread::sleep(Duration::from_millis(100));
+    rival.send(4, "agent_host_submit", body.clone())?;
+    client.send(2, "agent_host_submit", body)?;
+    assert_eq!(rival.read()?, json!({"id":4,"error":"conflict"}));
+    let first = client.read()?;
+    if first["id"] == 2 {
+        assert_eq!(first, json!({"id":2,"ok":null}));
+    }
+    let mut results = [first, client.read()?];
+    results.sort_by_key(|v| v["id"].as_u64());
+    assert_eq!(results[0], json!({"id":1,"error":"stale"}));
+    assert_eq!(results[1], json!({"id":2,"ok":null}));
+    assert!(client.next(&old, 0).is_err());
+    assert!(client.submit(&old, resume).is_err());
+    assert!(
+        client
+            .submit(&old, json!({"kind":"saveDraft","text":"obsolete"}))
+            .is_err()
+    );
+    Ok(())
+}
+
 fn trace(
     mut launch: impl FnMut() -> Result<Client>,
     gate: Option<&Path>,
-    providers: bool,
+    mode: Option<&str>,
 ) -> Result<Vec<String>> {
     let mut client = launch()?;
     let host = json!({"kind":env::consts::OS});
@@ -150,20 +188,26 @@ fn trace(
         "agent_host_discover",
         json!({"query":{"protocolVersion":1,"host":host,"worktreeId":"test","attemptId":"probe"}}),
     )?;
-    if providers {
+    if mode == Some("--providers") {
         return providers::trace(&mut client, &catalog);
     }
     let entry = &catalog["entries"][0];
     assert_eq!(entry["adapter"], "ready", "{entry}");
     let mut scope = json!({"host":host,"worktreeId":"test","providerId":entry["providerId"],"profileId":entry["profileId"],"sessionId":"chat","attemptId":"a1"});
     if let Some(gate) = gate {
-        return interruption::trace(&mut client, &mut scope, gate);
+        return interruption::trace(
+            &mut client,
+            &mut scope,
+            gate,
+            mode == Some("--reload-decision"),
+        );
     }
     let start = json!({"kind":"start","model":null,"mcpServers":[]});
     client.submit(&scope, start.clone())?;
     assert_eq!(client.next(&scope, 0)?["kind"], "ready");
     assert!(client.submit(&scope, start).is_err());
     let mut desktop = Vec::new();
+    let mut rival = launch()?;
     let mut cursor = 1;
     for text in ["first", "second"] {
         let turn = json!({"turnId":text,"submissionId":text});
@@ -183,8 +227,33 @@ fn trace(
                 _ => return Err("unexpected update".into()),
             });
         }
+        reload(
+            &mut client,
+            &mut rival,
+            &mut scope,
+            cursor,
+            if text == "first" { "a2" } else { "a3" },
+        )?;
+        cursor = 0;
+        assert!(
+            client
+                .submit(
+                    &scope,
+                    json!({"kind":"submit","mode":"send","turn":turn,"text":text,"attachments":[]})
+                )
+                .is_err()
+        );
     }
-    for attempt in ["a2", "a3"] {
+    let mut oldest = scope.clone();
+    oldest["attemptId"] = json!("a1");
+    assert!(
+        client
+            .submit(&oldest, json!({"kind":"resume","after":0}))
+            .is_err()
+    );
+    assert!(client.next(&oldest, 0).is_err());
+    drop(rival);
+    for attempt in ["a4", "a5"] {
         drop(client);
         client = launch()?;
         let old = scope.clone();
@@ -227,7 +296,7 @@ fn run(daemon: &Path, mode: Option<&str>) -> Result<()> {
     let mut host = hidden(daemon);
     let providers = mode == Some("--providers");
     providers::configure(&mut host, dir, &exe, providers)?;
-    let gate = (mode == Some("--interrupt")).then(|| dir.join("exit"));
+    let gate = matches!(mode, Some("--interrupt" | "--reload-decision")).then(|| dir.join("exit"));
     host.env_remove("OFFLINE_INTERRUPT");
     if let Some(path) = &gate {
         host.env("OFFLINE_INTERRUPT", path);
@@ -267,7 +336,7 @@ fn run(daemon: &Path, mode: Option<&str>) -> Result<()> {
                 Ok(Client { child, output })
             },
             gate.as_deref(),
-            providers,
+            mode,
         )?
     };
     drop(host.stdin.take());
@@ -299,7 +368,7 @@ fn verify(mode: Option<&str>, delivered: &[&str], desktop: &[String]) -> Result<
             return providers::verify(delivered, desktop);
         }
         assert_eq!(delivered, ["first", "second"]);
-        if mode == Some("--interrupt") {
+        if matches!(mode, Some("--interrupt" | "--reload-decision")) {
             assert_eq!(
                 desktop,
                 [
