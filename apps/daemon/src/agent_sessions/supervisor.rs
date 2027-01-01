@@ -255,6 +255,7 @@ struct EventBatch {
 enum ResumePlan {
     Reattach {
         effective: Capabilities,
+        previous: SessionScope,
         command: CommandFrame,
     },
     Recover {
@@ -384,6 +385,20 @@ where
         &self,
         new_scope: SessionScope,
     ) -> Result<DesktopReattachReport, SessionError> {
+        let mut report = self.rotate_desktop(new_scope, None).await?;
+        let conv = Owner::from(&report.scope).conversation;
+        let records = self.read_all_records(&conv).await?;
+        report.history = recover_conversation(&conv, &records).history;
+        Ok(report)
+    }
+
+    // A transport Resume returns unit. Do not let a subsequent history read
+    // fail after committing the lease but before publishing its new attachment.
+    async fn rotate_desktop(
+        &self,
+        new_scope: SessionScope,
+        expected: Option<&SessionScope>,
+    ) -> Result<DesktopReattachReport, SessionError> {
         self.check_host(&new_scope)?;
         self.check_worktree(&new_scope.worktree_id.0)?;
         let conv = Owner::from(&new_scope).conversation;
@@ -391,7 +406,7 @@ where
         let (old_owner, instance_id) = {
             let guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
             let session = guard.conversations.get(&conv).ok_or(SessionError::Stale)?;
-            if !session.is_live_writer() {
+            if !session.is_live_writer() || expected.is_some_and(|old| old != &session.scope) {
                 return Err(SessionError::Stale);
             }
             if session.scope.attempt_id == new_scope.attempt_id {
@@ -465,15 +480,13 @@ where
             }
             return Err(SessionError::Stale);
         };
-        let records = self.read_all_records(&conv).await?;
-        let recovered = recover_conversation(&conv, &records);
         self.notify.notify_all();
         Ok(DesktopReattachReport {
             scope: new_scope,
             draft,
             active_turn,
             expired_requests,
-            history: recovered.history,
+            history: Vec::new(),
         })
     }
 
@@ -1214,13 +1227,38 @@ where
         Ok(())
     }
 
-    async fn submit_resume(&self, command: CommandFrame) -> Result<(), SessionError> {
+    async fn prepare_command(&self, command: &CommandFrame) -> Result<(), SessionError> {
+        let _timed_out = self.check_timeouts().await?;
+        self.check_host(&command.scope)?;
+        let conv = Owner::from(&command.scope).conversation;
+        let has_uncommitted = self
+            .state
+            .lock()
+            .map_err(|_| SessionError::Unavailable)?
+            .conversations
+            .get(&conv)
+            .is_some_and(|session| !session.uncommitted_driver_events.is_empty());
+        if has_uncommitted {
+            self.flush_uncommitted_driver_events(&conv, true).await?;
+        }
+        Ok(())
+    }
+
+    async fn submit_resume(
+        &self,
+        command: CommandFrame,
+        attached: Option<&SessionScope>,
+    ) -> Result<(), SessionError> {
         self.check_worktree(&command.scope.worktree_id.0)?;
         let scope = command.scope.clone();
         let conv = Owner::from(&scope).conversation;
-        let plan = self.plan_resume(&conv, &scope, command)?;
+        let plan = self.plan_resume(&conv, &scope, command, attached)?;
         let (owner, instance_id, admitted, claimed_here) = match plan {
-            ResumePlan::Reattach { effective, command } => {
+            ResumePlan::Reattach {
+                effective,
+                previous,
+                command,
+            } => {
                 let admission = super::Admission {
                     scope: &scope,
                     effective,
@@ -1228,7 +1266,7 @@ where
                     pending: None,
                 };
                 let _checked = admission.admit(command)?;
-                let _report = self.reattach_desktop(scope).await?;
+                self.rotate_desktop(scope, Some(&previous)).await?;
                 return Ok(());
             }
             ResumePlan::Reserved {
@@ -1292,14 +1330,22 @@ where
         conv: &Conversation,
         scope: &SessionScope,
         command: CommandFrame,
+        attached: Option<&SessionScope>,
     ) -> Result<ResumePlan, SessionError> {
         let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
         match guard.conversations.get_mut(conv) {
             Some(session)
                 if session.is_live_writer()
-                    && session.client_attachment == ClientAttachment::Detached =>
+                    && match attached {
+                        Some(previous) => {
+                            session.client_attachment == ClientAttachment::Attached
+                                && previous == &session.scope
+                        }
+                        None => session.client_attachment == ClientAttachment::Detached,
+                    } =>
             {
                 Ok(ResumePlan::Reattach {
+                    previous: session.scope.clone(),
                     effective: session.effective_capabilities,
                     command,
                 })
@@ -2637,6 +2683,21 @@ where
         self.managed_host
     }
 
+    async fn resume_attached(
+        &self,
+        previous: &SessionScope,
+        command: CommandFrame,
+    ) -> Result<(), SessionError> {
+        if !self.managed_host
+            || !matches!(command.command, SessionCommand::Resume { .. })
+            || Owner::from(previous).conversation != Owner::from(&command.scope).conversation
+        {
+            return Err(SessionError::Stale);
+        }
+        self.prepare_command(&command).await?;
+        self.submit_resume(command, Some(previous)).await
+    }
+
     async fn detach(&self, scope: &SessionScope) {
         let conversation = Owner::from(scope).conversation;
         if self
@@ -2648,22 +2709,10 @@ where
     }
 
     async fn submit(&self, command: CommandFrame) -> Result<(), SessionError> {
-        let _timed_out = self.check_timeouts().await?;
-        self.check_host(&command.scope)?;
-        let conv = Owner::from(&command.scope).conversation;
-        let has_uncommitted = self
-            .state
-            .lock()
-            .map_err(|_| SessionError::Unavailable)?
-            .conversations
-            .get(&conv)
-            .is_some_and(|session| !session.uncommitted_driver_events.is_empty());
-        if has_uncommitted {
-            self.flush_uncommitted_driver_events(&conv, true).await?;
-        }
+        self.prepare_command(&command).await?;
         match command.command.clone() {
             SessionCommand::Start { model, .. } => self.submit_start(command, model).await,
-            SessionCommand::Resume { .. } => self.submit_resume(command).await,
+            SessionCommand::Resume { .. } => self.submit_resume(command, None).await,
             SessionCommand::SelectModel { model } => self.submit_select_model(command, model).await,
             SessionCommand::SaveDraft { text } => self.submit_save_draft(command, text).await,
             SessionCommand::Submit {

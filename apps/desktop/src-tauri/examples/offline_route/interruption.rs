@@ -44,7 +44,12 @@ pub(super) fn peer(gate: &Path, mut log: fs::File) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn trace(client: &mut Client, scope: &mut Value, gate: &Path) -> Result<Vec<String>> {
+pub(super) fn trace(
+    client: &mut Client,
+    scope: &mut Value,
+    gate: &Path,
+    reload: bool,
+) -> Result<Vec<String>> {
     let mut observed = Vec::new();
     for text in ["first", "second"] {
         scope["sessionId"] = json!(text);
@@ -73,6 +78,23 @@ pub(super) fn trace(client: &mut Client, scope: &mut Value, gate: &Path) -> Resu
                     .to_owned(),
             );
             cursor = 3;
+            if reload {
+                let previous = scope.clone();
+                scope["attemptId"] = json!("a2");
+                assert_eq!(
+                    client.submit(scope, json!({"kind":"resume","after":cursor}))?,
+                    Value::Null
+                );
+                for target in [&previous, &*scope] {
+                    client.send(
+                        8,
+                        "agent_host_submit",
+                        json!({"frame":{"protocolVersion":1,"scope":target,"command":decision}}),
+                    )?;
+                    assert_eq!(client.read()?, json!({"id":8,"error":"stale"}));
+                }
+                cursor = 0;
+            }
             fs::write(gate, [])?;
         }
         client.send(
