@@ -8,6 +8,7 @@ import type { ResolvedSelection, SessionActivity, SessionKey } from "../features
 export type SessionTabStripProps = {
   resolved: ResolvedSelection;
   onSelectSession: (key: SessionKey) => void;
+  onNewSession?: (() => void) | undefined;
   showNavigatorToggle: boolean;
   navigatorExpanded: boolean;
   onToggleNavigator: () => void;
@@ -48,6 +49,7 @@ function nextTabIndex(key: string, current: number, count: number): number {
 export function SessionTabStrip({
   resolved,
   onSelectSession,
+  onNewSession,
   showNavigatorToggle,
   navigatorExpanded,
   onToggleNavigator,
@@ -157,18 +159,32 @@ export function SessionTabStrip({
       )}
 
       <div className="flex shrink-0 items-center gap-0.5">
-        {STRIP_ACTIONS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            disabled
-            aria-label={label}
-            title={`${label} (unavailable in preview)`}
-            className="flex size-7 cursor-not-allowed items-center justify-center rounded-md text-fg-muted opacity-70"
-          >
-            <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-          </button>
-        ))}
+        {STRIP_ACTIONS.map(({ id, label, icon: Icon }) =>
+          id === "new" && onNewSession && hasWorktree ? (
+            <Button
+              key={id}
+              variant="ghost"
+              size="icon-sm"
+              data-slot="new-session-button"
+              aria-label={label}
+              title={label}
+              onClick={onNewSession}
+            >
+              <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+            </Button>
+          ) : (
+            <button
+              key={id}
+              type="button"
+              disabled
+              aria-label={label}
+              title={`${label} (unavailable in preview)`}
+              className="flex size-7 cursor-not-allowed items-center justify-center rounded-md text-fg-muted opacity-70"
+            >
+              <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+            </button>
+          ),
+        )}
         {showInspectorToggle ? (
           <Button
             variant="ghost"

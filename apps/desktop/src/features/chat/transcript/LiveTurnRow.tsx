@@ -224,6 +224,7 @@ export function LiveTurnRow({
       <article
         data-transcript-entry-kind="assistant_turn"
         data-turn-status={turn.status}
+        data-turn-stop-reason={turn.stopReason ?? undefined}
         className={cn("flex min-w-0 flex-col", assistantGap)}
       >
         {isQuietCompleted ? (

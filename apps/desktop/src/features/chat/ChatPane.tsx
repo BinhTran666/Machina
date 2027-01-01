@@ -11,12 +11,16 @@ import type {
   SessionPhase,
   SimulatedModelOption,
 } from "./conversation-types";
+import { LiveChatPane, type LiveChatPaneProps } from "./LiveChatPane";
 import { MessageComposer } from "./MessageComposer";
 import { MessageTranscript } from "./MessageTranscript";
 import { PermissionPromptCard } from "./PermissionPromptCard";
 import { type ChatSessionRef, formatSessionBadge, toSessionKey } from "./session-identity";
 
-export type ChatPaneProps = {
+export type { LiveChatPaneProps };
+
+export type SimulatedChatPaneProps = {
+  readonly mode?: "simulated" | undefined;
   readonly session: ChatSessionRef;
   readonly state: ConversationSessionState;
   readonly density?: ChatDensity | undefined;
@@ -39,6 +43,8 @@ export type ChatPaneProps = {
   readonly onRestoreUncertainDraft: () => void;
   readonly onDecidePermission: (requestId: string, decision: PermissionDecision) => void;
 };
+
+export type ChatPaneProps = SimulatedChatPaneProps | LiveChatPaneProps;
 
 type PhaseBadgeStyle = {
   readonly label: string;
@@ -91,29 +97,33 @@ const PROMPT_DOCK_PADDING: Record<ChatDensity, string> = {
 };
 
 /** Controlled conversation pane composing transcript, permission dock, and message composer. */
-export function ChatPane({
-  session,
-  state,
-  density = "comfortable",
-  chrome = "standalone",
-  demoLabel,
-  models,
-  selectedModelId,
-  onSelectModel,
-  projectName,
-  branchName,
-  headerExtra,
-  subHeader,
-  className,
-  onDraftChange,
-  onQuoteText,
-  onSubmit,
-  onStop,
-  onRetryKnownFailure,
-  onDismissNotice,
-  onRestoreUncertainDraft,
-  onDecidePermission,
-}: ChatPaneProps) {
+export function ChatPane(props: ChatPaneProps) {
+  if (props.mode === "live") {
+    return <LiveChatPane {...props} />;
+  }
+  const {
+    session,
+    state,
+    density = "comfortable",
+    chrome = "standalone",
+    demoLabel,
+    models,
+    selectedModelId,
+    onSelectModel,
+    projectName,
+    branchName,
+    headerExtra,
+    subHeader,
+    className,
+    onDraftChange,
+    onQuoteText,
+    onSubmit,
+    onStop,
+    onRetryKnownFailure,
+    onDismissNotice,
+    onRestoreUncertainDraft,
+    onDecidePermission,
+  } = props;
   const sessionKey = toSessionKey(session);
   const badge = PHASE_BADGES[state.phase.kind];
   const isEmbedded = chrome === "embedded";

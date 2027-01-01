@@ -5,7 +5,7 @@ import { changeCountLabel, type ResolvedSelection } from "../features/worktrees"
 
 export type WorkbenchStatusBarProps = {
   resolved: ResolvedSelection;
-  demoLabel?: string;
+  demoLabel?: string | null;
   className?: string;
 };
 
@@ -50,13 +50,15 @@ export function WorkbenchStatusBar({
       )}
     >
       <div className="flex min-w-0 items-center gap-2.5 overflow-hidden">
-        <span
-          data-slot="status-bar-demo-label"
-          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap"
-        >
-          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-fg-muted" />
-          <span>{demoLabel}</span>
-        </span>
+        {demoLabel ? (
+          <span
+            data-slot="status-bar-demo-label"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap"
+          >
+            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-fg-muted" />
+            <span>{demoLabel}</span>
+          </span>
+        ) : null}
         {hostMeta ? (
           <span
             data-slot="status-bar-host"

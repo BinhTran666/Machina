@@ -19,6 +19,18 @@ Focused commands:
 | Browser specs (Playwright) | `just test-desktop-e2e` | Runs `tests/e2e/**/*.spec.{ts,tsx}` headless. Filter with `corepack pnpm --filter @machina/desktop run test:e2e <path>`. |
 | Local Chromium install | `just test-desktop-browsers` | Downloads the pinned Playwright Chromium binary on demand. |
 
+### Offline desktop and daemon integration
+
+Run this additional headless test from the repository root after setup. It requires native builds, so it has a separate Playwright configuration. Use the default Cargo target directory or set `CARGO_TARGET_DIR` to an absolute path.
+
+```sh
+cargo build --locked -p machina-daemon
+cargo build --locked -p machina-desktop-tauri --example offline_route
+corepack pnpm --filter @machina/desktop exec playwright test -c tests/native/playwright.config.ts
+```
+
+Chromium mounts the production entry. A test bridge forwards agent commands through Tauri's mock runtime to the authenticated daemon and an offline ACP peer. Check that the desktop renders both replies and reconnects after reloads, and that the peer receives each prompt exactly once. This test does not exercise a native WebView, a live account or recovery after the daemon exits.
+
 ### Browser setup and resolution
 
 - `just setup` and `package.json` scripts never download browsers automatically. Run `just test-desktop-browsers` explicitly when setting up a machine for Playwright E2E runs.
