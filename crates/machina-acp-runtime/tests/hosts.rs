@@ -96,3 +96,35 @@ async fn never_resolves_relative_paths_or_shell_shims() -> Result<(), machina_ac
     assert_eq!(report.findings.handshake, Err(Failure::UnsafePath));
     Ok(())
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn losing_wsl_host_leaves_local_attempt_usable_and_revokes_wsl_login()
+-> Result<(), machina_acp_runtime::Failure> {
+    use machina_acp_runtime::Failure;
+    let mut checks = Diagnostics::default();
+    let local = Host::local();
+    let wsl = if local == Host::Wsl("Ubuntu".into()) {
+        Host::Wsl("Debian".into())
+    } else {
+        Host::Wsl("Ubuntu".into())
+    };
+    let wsl_login = checks
+        .begin(wsl.clone(), CODEX, Tools::default())
+        .login(Duration::from_secs(30));
+    let local_attempt = checks.begin(local, CODEX, Tools::default());
+
+    checks.disconnect(&wsl);
+    assert!(!wsl_login.is_pending());
+    assert!(matches!(
+        wsl_login.recheck(Duration::from_secs(1)).await,
+        Err(Failure::Cancelled)
+    ));
+    let report = local_attempt.run(Duration::from_secs(1)).await?;
+    assert!(report.identity.is_current());
+    assert_eq!(
+        report.findings.installation,
+        Err(Failure::MissingExecutable)
+    );
+    assert_eq!(report.findings.handshake, Err(Failure::MissingAdapter));
+    Ok(())
+}
