@@ -4,6 +4,7 @@ import type {
   CatalogReply,
   CommandFrame,
   EventFrame,
+  HostSessionSnapshot,
   RequestId,
   SessionScope,
 } from "../../../bindings/bindings";
@@ -15,14 +16,21 @@ import {
   uint,
 } from "../session-codec";
 import type { AgentHostClient, HostResult } from "../session-contract";
-import { decodeCommandFrame, decodeEventFrame, isNextLiveEvent } from "../session-frames";
+import {
+  decodeCommandFrame,
+  decodeEventFrame,
+  decodeHostSessionSnapshot,
+  isNextLiveEvent,
+} from "../session-frames";
+import { isSameSession } from "../session-identity";
 import { isCatalogQueryEqual, mapInvokeError } from "./error-mapping";
 
 export type HostCommandName =
   | "agent_host_discover"
   | "agent_host_submit"
   | "agent_host_next"
-  | "agent_host_cancel_next";
+  | "agent_host_cancel_next"
+  | "agent_host_snapshot";
 
 export type HostInvokeFn = (
   command: HostCommandName,
@@ -179,6 +187,27 @@ export function createTauriHostClient(options: TauriHostClientOptions = {}): Age
           signal.removeEventListener("abort", onAbort);
         }
       }
+    },
+
+    async snapshot(scope: SessionScope): Promise<HostResult<HostSessionSnapshot>> {
+      if (!isAvailable()) return { ok: false, error: "unavailable" };
+
+      const validated = decodeOutbound(() => decodeSessionScope(scope));
+      if (!validated.ok) return validated;
+
+      let raw: unknown;
+      try {
+        raw = await invoke("agent_host_snapshot", { scope: validated.value });
+      } catch (err) {
+        return { ok: false, error: mapInvokeError(err) };
+      }
+
+      const decoded = decodeInbound(() => decodeHostSessionSnapshot(raw));
+      if (!decoded.ok) return decoded;
+      if (!isSameSession(decoded.value.scope, validated.value)) {
+        return { ok: false, error: "stale" };
+      }
+      return decoded;
     },
   };
 }

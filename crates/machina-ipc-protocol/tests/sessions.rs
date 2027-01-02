@@ -152,3 +152,46 @@ fn narrowing_can_only_remove_authority() {
         Capabilities::default()
     );
 }
+
+#[test]
+fn host_session_snapshots_round_trip_strip_descriptive_fields_and_reject_invalid()
+-> Result<(), serde_json::Error> {
+    let traces: Value = serde_json::from_str(TRACE)?;
+    for key in ["running", "awaitingAck", "cancelling"] {
+        let raw = &traces["snapshots"][key];
+        let snap: HostSessionSnapshot = from_value(raw.clone())?;
+        assert_eq!(to_value(snap)?, *raw);
+    }
+    let idle_raw = &traces["snapshots"]["idle"];
+    let idle: HostSessionSnapshot = from_value(idle_raw.clone())?;
+    assert_eq!(idle.capabilities, Capabilities::default());
+    assert!(idle.active_turn.is_none());
+    let serialized = to_value(idle)?;
+    assert!(serialized.get("extra").is_none());
+    assert!(serialized["capabilities"].get("futureGrant").is_none());
+    assert!(serialized["model"].get("displayName").is_none());
+
+    let valid = traces["snapshots"]["running"].clone();
+    for (pointer, invalid) in [
+        ("/protocolVersion", json!(2)),
+        ("/scope/worktreeId", json!("")),
+        ("/activeTurn/state", json!("pendingApproval")),
+        ("/activeTurn/turn/turnId", json!("")),
+        ("/capabilities/steer", json!("yes")),
+    ] {
+        let mut bad = valid.clone();
+        if let Some(slot) = bad.pointer_mut(pointer) {
+            *slot = invalid;
+        }
+        assert!(from_value::<HostSessionSnapshot>(bad).is_err(), "{pointer}");
+    }
+    let mut missing_turn = valid;
+    if let Some(obj) = missing_turn
+        .pointer_mut("/activeTurn/turn")
+        .and_then(Value::as_object_mut)
+    {
+        obj.remove("turnId");
+    }
+    assert!(from_value::<HostSessionSnapshot>(missing_turn).is_err());
+    Ok(())
+}

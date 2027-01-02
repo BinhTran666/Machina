@@ -6,7 +6,8 @@ use crate::{
 };
 use machina_domain::session::{AttemptId, Conversation, SessionScope as DomainScope};
 use machina_ipc_protocol::{
-    CatalogQuery, CatalogReply, CommandFrame, EventFrame, SessionError, SessionScope,
+    CatalogQuery, CatalogReply, CommandFrame, EventFrame, HostSessionSnapshot, SessionError,
+    SessionScope,
 };
 use machina_platform::ExecutionHost;
 use std::{
@@ -101,5 +102,11 @@ impl HostChannel for HostRouter {
         self.check_attempt(scope)?;
         let client = self.client_for(&to_platform_host(&scope.host))?;
         client.next(scope, after).await
+    }
+
+    async fn snapshot(&self, scope: &SessionScope) -> Result<HostSessionSnapshot, SessionError> {
+        self.check_attempt(scope)?;
+        let client = self.client_for(&to_platform_host(&scope.host))?;
+        client.snapshot(scope).await
     }
 }

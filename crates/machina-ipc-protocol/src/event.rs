@@ -163,3 +163,32 @@ impl EventFrame {
         self.scope == *current && after.checked_add(1) == Some(self.sequence.0.get())
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ActiveTurnState {
+    AwaitingAck,
+    Running,
+    Cancelling,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveTurnSnapshot {
+    pub turn: TurnRef,
+    pub state: ActiveTurnState,
+}
+
+/// Read-only point-in-time host session state for quiet live reattachment.
+/// Never carries pending approvals, history, or replay payloads.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HostSessionSnapshot {
+    pub protocol_version: ProtocolVersion,
+    pub scope: SessionScope,
+    pub sequence: u32,
+    pub capabilities: Capabilities,
+    #[serde(default, deserialize_with = "deserialize_ready_model")]
+    pub model: Option<ModelSelection>,
+    pub active_turn: Option<ActiveTurnSnapshot>,
+}

@@ -3,9 +3,11 @@
 use crate::transport::{
     HostChannel,
     buffer::EventHub,
-    wire::{NextRequestPayload, execution_host_matches},
+    wire::{NextRequestPayload, SnapshotRequestPayload, execution_host_matches},
 };
-use machina_ipc_protocol::{CatalogQuery, CommandFrame, PROTOCOL_VERSION, SessionError};
+use machina_ipc_protocol::{
+    CatalogQuery, CommandFrame, PROTOCOL_VERSION, SessionCommand, SessionError, SessionScope,
+};
 use machina_platform::{
     AuthSecret, CancelNextPayload, ClientRole, ExecutionHost, LocalEndpoint, LocalListener,
     PacketStatus, RequestPacket, ResponsePacket, RpcOperation, ServerHandshakeConfig,
@@ -231,6 +233,7 @@ impl TransportServer {
         let in_flight = Arc::new(Semaphore::new(config.max_in_flight_per_connection.max(1)));
 
         let mut handlers = JoinSet::new();
+        let attached = Arc::new(Mutex::new(Vec::new()));
         loop {
             // Reap between packets. Cancelling a partial frame read loses bytes.
             while handlers.try_join_next().is_some() {}
@@ -275,6 +278,7 @@ impl TransportServer {
             let task_abort_tx = abort_tx.clone();
             let task_stop = server_stop.clone();
             let request_id = packet.request_id;
+            let attached = attached.clone();
             handlers.spawn(async move {
                 let _permit = permit;
                 let _cancel_guard = CancelCleanupGuard {
@@ -285,7 +289,7 @@ impl TransportServer {
                 if *task_stop.borrow() {
                     return;
                 }
-                let resp = dispatch_packet(packet, &cfg, &hub, cancel_rx).await;
+                let resp = dispatch_packet(packet, &cfg, &hub, cancel_rx, &attached).await;
                 if send_with_timeout(&out, resp, max_frame, cfg.write_timeout)
                     .await
                     .is_err()
@@ -303,6 +307,7 @@ impl TransportServer {
         }
         drop(reader);
         drain_handlers(handlers, server_stop).await;
+        hub.detach_all(&attached).await;
     }
 }
 
@@ -444,6 +449,7 @@ async fn dispatch_packet<S>(
     config: &TransportServerConfig,
     hub: &Arc<EventHub<S>>,
     cancel_rx: Option<oneshot::Receiver<()>>,
+    attached: &Mutex<Vec<SessionScope>>,
 ) -> ResponsePacket
 where
     S: HostChannel + Send + Sync + 'static,
@@ -487,7 +493,7 @@ where
             if !execution_host_matches(&command.scope.host, &config.bound_host) {
                 return error_response(packet.request_id, &config.bound_host, SessionError::Stale);
             }
-            match hub_submit(hub, command).await {
+            match hub_submit(hub, command, attached).await {
                 Ok(()) => ok_response(packet.request_id, &config.bound_host, &()),
                 Err(err) => error_response(packet.request_id, &config.bound_host, err),
             }
@@ -503,9 +509,18 @@ where
             if !execution_host_matches(&req.scope.host, &config.bound_host) {
                 return error_response(packet.request_id, &config.bound_host, SessionError::Stale);
             }
+            if hub.owns_attachments() && !attached.lock().is_ok_and(|a| a.contains(&req.scope)) {
+                return error_response(packet.request_id, &config.bound_host, SessionError::Stale);
+            }
             let (_fallback_tx, fallback_rx) = oneshot::channel();
             let rx = cancel_rx.unwrap_or(fallback_rx);
             match hub.next(&req.scope, req.after, rx).await {
+                Ok(_)
+                    if hub.owns_attachments()
+                        && !attached.lock().is_ok_and(|a| a.contains(&req.scope)) =>
+                {
+                    error_response(packet.request_id, &config.bound_host, SessionError::Stale)
+                }
                 Ok(frame) => ok_response(packet.request_id, &config.bound_host, &frame),
                 Err(err) => error_response(packet.request_id, &config.bound_host, err),
             }
@@ -513,6 +528,41 @@ where
         RpcOperation::CancelNext => {
             error_response(packet.request_id, &config.bound_host, SessionError::Invalid)
         }
+        RpcOperation::Snapshot => {
+            dispatch_snapshot(packet.request_id, &packet.payload, config, hub, attached).await
+        }
+    }
+}
+
+async fn dispatch_snapshot<S>(
+    request_id: u64,
+    payload: &[u8],
+    config: &TransportServerConfig,
+    hub: &EventHub<S>,
+    attached: &Mutex<Vec<SessionScope>>,
+) -> ResponsePacket
+where
+    S: HostChannel + Send + Sync + 'static,
+{
+    let Ok(req) = serde_json::from_slice::<SnapshotRequestPayload>(payload) else {
+        return error_response(request_id, &config.bound_host, SessionError::Invalid);
+    };
+    if !execution_host_matches(&req.scope.host, &config.bound_host) {
+        return error_response(request_id, &config.bound_host, SessionError::Stale);
+    }
+    if hub.owns_attachments() && !attached.lock().is_ok_and(|a| a.contains(&req.scope)) {
+        return error_response(request_id, &config.bound_host, SessionError::Stale);
+    }
+    match hub.snapshot(&req.scope).await {
+        Ok(snapshot)
+            if snapshot.scope != req.scope
+                || (hub.owns_attachments()
+                    && !attached.lock().is_ok_and(|a| a.contains(&req.scope))) =>
+        {
+            error_response(request_id, &config.bound_host, SessionError::Stale)
+        }
+        Ok(snapshot) => ok_response(request_id, &config.bound_host, &snapshot),
+        Err(err) => error_response(request_id, &config.bound_host, err),
     }
 }
 
@@ -526,11 +576,48 @@ where
     hub.discover(query).await
 }
 
-async fn hub_submit<S>(hub: &EventHub<S>, command: CommandFrame) -> Result<(), SessionError>
+async fn hub_submit<S>(
+    hub: &EventHub<S>,
+    command: CommandFrame,
+    attached: &Mutex<Vec<SessionScope>>,
+) -> Result<(), SessionError>
 where
     S: HostChannel + Send + Sync + 'static,
 {
-    hub.submit(command).await
+    if !hub.owns_attachments() {
+        return hub.submit(command).await;
+    }
+    let scope = command.scope.clone();
+    let conversation = machina_domain::session::SessionScope::from(&scope).conversation;
+    let previous = attached
+        .lock()
+        .map_err(|_| SessionError::Unavailable)?
+        .iter()
+        .find(|old| machina_domain::session::SessionScope::from(*old).conversation == conversation)
+        .cloned();
+    match (&command.command, previous) {
+        (SessionCommand::Resume { .. }, Some(old)) => {
+            // Never detach to make room for a reload. That would let another
+            // authenticated client claim the writer between the two operations.
+            hub.resume_attached(&old, command).await?;
+            let mut scopes = attached.lock().map_err(|_| SessionError::Unavailable)?;
+            *scopes
+                .iter_mut()
+                .find(|s| **s == old)
+                .ok_or(SessionError::Stale)? = scope;
+        }
+        (SessionCommand::Start { .. } | SessionCommand::Resume { .. }, None) => {
+            hub.submit(command).await?;
+            attached
+                .lock()
+                .map_err(|_| SessionError::Unavailable)?
+                .push(scope);
+        }
+        (SessionCommand::Start { .. }, Some(_)) => return Err(SessionError::Conflict),
+        (_, Some(old)) if old == scope => return hub.submit(command).await,
+        _ => return Err(SessionError::Stale),
+    }
+    Ok(())
 }
 
 async fn send_with_timeout(

@@ -331,7 +331,7 @@ export function LiveActiveTurnActions({
           variant="secondary"
           size="sm"
           data-chat-steer
-          disabled={followUpDisabled}
+          disabled={followUpDisabled || liveControls.canSteerActiveTurn === false}
           onClick={liveControls.onSteerTurn}
         >
           <CornerDownLeft aria-hidden />

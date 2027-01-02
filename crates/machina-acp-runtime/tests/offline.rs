@@ -98,6 +98,7 @@ async fn walkthrough(
     let mut checks = Diagnostics::default();
     let fixture = Fixture::new(agent, "ready")?;
     let first = fixture.start(&mut checks).run(BUDGET).await?;
+    clean(&first.findings);
     assert_eq!(first.findings.installation?.release, version);
     let provider_only = agent.id == "opencode";
     if provider_only {
@@ -190,8 +191,24 @@ async fn protocol() -> Result<(), Failure> {
         .run(Duration::from_millis(500))
         .await?;
     assert_eq!(timeout.findings.handshake, Err(Failure::Timeout));
-    let fresh = Fixture::new(CODEX, "ready")?.inspect(&mut checks).await?;
-    assert_eq!(fresh.handshake?.denied_permissions, 1);
+
+    let superseded = stalled.start(&mut checks);
+    let old_id = superseded.identity().clone();
+    let replacement = Fixture::new(CODEX, "ready")?;
+    let (old_result, new_result) = tokio::join!(
+        biased;
+        superseded.run(BUDGET),
+        async {
+            let next = replacement.start(&mut checks);
+            next.run(BUDGET).await
+        }
+    );
+    assert!(matches!(old_result, Err(Failure::Cancelled)));
+    assert!(!old_id.is_current());
+    let fresh = new_result?;
+    clean(&fresh.findings);
+    assert!(fresh.identity.is_current());
+    assert_eq!(fresh.findings.handshake?.denied_permissions, 1);
     println!("offline strict framing, rejection, exit, timeout, cancellation and reconnect passed");
     Ok(())
 }
@@ -231,6 +248,31 @@ async fn independent_checks() -> Result<(), Failure> {
         second.findings.handshake?.reported_name,
         Some("claude-agent-acp")
     );
+
+    let bad_version = Fixture::new(CODEX, "badver")?.inspect(&mut checks).await?;
+    assert_eq!(bad_version.installation, Err(Failure::UnknownVersion));
+
+    let mut shared = Diagnostics::default();
+    let broken_codex = Fixture::new(CODEX, "broken")?;
+    let broken_report = broken_codex.start(&mut shared).run(BUDGET).await?;
+    clean(&broken_report.findings);
+    assert_eq!(broken_report.findings.account, Ok(Account::Unknown));
+    assert_eq!(
+        broken_report.findings.handshake,
+        Err(Failure::IncompatibleProtocol)
+    );
+    for (agent, expected_account) in [
+        (OPENCODE, Err(Failure::Unsupported)),
+        (CLAUDE, Ok(Account::SignedOut)),
+        (AGY, Ok(Account::SignedOut)),
+    ] {
+        let healthy = Fixture::new(agent, "ready")?;
+        let report = healthy.start(&mut shared).run(BUDGET).await?;
+        clean(&report.findings);
+        assert!(report.identity.is_current());
+        assert_eq!(report.findings.account, expected_account);
+        assert_eq!(report.findings.handshake?.denied_permissions, 1);
+    }
     println!("offline version-only discovery and independent CLI/adapter availability passed");
     Ok(())
 }

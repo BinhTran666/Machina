@@ -6,10 +6,14 @@ import type {
   RequestId,
   SessionScope,
 } from "../../../bindings/bindings";
-import type { SessionPhase, SubmissionNotice } from "../conversation-types";
 import { decodeSessionScope } from "../session-codec";
 import { decodeEventFrame } from "../session-frames";
-import type { ComposerAttachmentOption, LiveSessionState } from "./live-session-types";
+import type { ComposerAttachmentOption } from "./live-session-types";
+
+export {
+  mapLiveComposerNotice as mapComposerNotice,
+  mapLiveComposerPhase as mapComposerPhase,
+} from "./live-composer-mapping";
 
 export const FULL_LIVE_CAPS: Capabilities = {
   resume: true,
@@ -85,56 +89,4 @@ export function makeHarnessEvent(
   event: unknown,
 ): EventFrame {
   return decodeEventFrame({ protocolVersion: 1, scope, sequence, event });
-}
-
-export function mapComposerPhase(state: LiveSessionState): SessionPhase {
-  if (state.activeTurn) {
-    const turn = state.turns.find((t) => t.turn.turnId === state.activeTurn?.turnId);
-    if (state.pending) {
-      return {
-        kind: "waiting_for_permission",
-        turnId: state.activeTurn.turnId,
-        requestId: state.pending.request.requestId,
-      };
-    }
-    if (turn?.status === "submitting") {
-      return { kind: "sending", turnId: state.activeTurn.turnId, pendingText: turn.prompt };
-    }
-    return { kind: "streaming", turnId: state.activeTurn.turnId };
-  }
-  if (state.notice.kind === "known_failure") {
-    return { kind: "failed", turnId: state.notice.failedTurnId, reason: state.notice.reason };
-  }
-  if (state.notice.kind === "uncertain_delivery") {
-    return {
-      kind: "uncertain_delivery",
-      turnId: state.notice.uncertainTurnId,
-      reason: state.notice.reason,
-    };
-  }
-  if (state.notice.kind === "cancelled") {
-    return { kind: "cancelled", turnId: state.notice.turnId };
-  }
-  return { kind: "idle" };
-}
-
-export function mapComposerNotice(state: LiveSessionState): SubmissionNotice {
-  if (state.notice.kind === "known_failure") {
-    return {
-      kind: "known_failure",
-      failedTurnId: state.notice.failedTurnId,
-      messageText: state.notice.messageText,
-      reason: state.notice.reason,
-      retryCount: state.notice.retryCount,
-    };
-  }
-  if (state.notice.kind === "uncertain_delivery") {
-    return {
-      kind: "uncertain_delivery",
-      uncertainTurnId: state.notice.uncertainTurnId,
-      messageText: state.notice.messageText,
-      reason: state.notice.reason,
-    };
-  }
-  return { kind: "none" };
 }

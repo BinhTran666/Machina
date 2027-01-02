@@ -1,6 +1,7 @@
 use machina_desktop_tauri::{HostBridgeState, RemoteHostBridge, build_app};
 use machina_ipc_protocol::{
-    CatalogQuery, CatalogReply, CommandFrame, EventFrame, PROTOCOL_VERSION, SessionError, ShellInfo,
+    CatalogQuery, CatalogReply, CommandFrame, EventFrame, HostSessionSnapshot, PROTOCOL_VERSION,
+    ProtocolVersion, SessionError, SessionScope, ShellInfo,
 };
 use machina_platform::{
     AuthSecret, CancelNextPayload, ClientRole, DEFAULT_MAX_FRAME_BYTES, DistroId, ExecutionHost,
@@ -38,6 +39,8 @@ struct RecordedHost {
     discover_calls: AtomicUsize,
     submit_calls: AtomicUsize,
     next_calls: AtomicUsize,
+    snapshot_calls: AtomicUsize,
+    snapshot_scope_override: Mutex<Option<SessionScope>>,
     events: Mutex<HashMap<String, VecDeque<EventFrame>>>,
     notify: Notify,
 }
@@ -48,6 +51,8 @@ impl RecordedHost {
             discover_calls: AtomicUsize::new(0),
             submit_calls: AtomicUsize::new(0),
             next_calls: AtomicUsize::new(0),
+            snapshot_calls: AtomicUsize::new(0),
+            snapshot_scope_override: Mutex::new(None),
             events: Mutex::new(HashMap::new()),
             notify: Notify::new(),
         }
@@ -255,6 +260,30 @@ async fn handle_rpc(
             }
         }
         RpcOperation::CancelNext => err_resp(pkt.request_id, host, SessionError::Invalid),
+        RpcOperation::Snapshot => {
+            rec.snapshot_calls.fetch_add(1, Ordering::SeqCst);
+            let Ok(req) = serde_json::from_slice::<Value>(&pkt.payload) else {
+                return err_resp(pkt.request_id, host, SessionError::Invalid);
+            };
+            let Ok(req_scope) = serde_json::from_value::<SessionScope>(req["scope"].clone()) else {
+                return err_resp(pkt.request_id, host, SessionError::Invalid);
+            };
+            let scope = rec
+                .snapshot_scope_override
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .unwrap_or(req_scope);
+            let snap = HostSessionSnapshot {
+                protocol_version: ProtocolVersion,
+                scope,
+                sequence: 0,
+                capabilities: Default::default(),
+                model: None,
+                active_turn: None,
+            };
+            ok_resp(pkt.request_id, host, &snap)
+        }
     }
 }
 
@@ -329,14 +358,19 @@ fn sample_scope(host: Value, session: &str) -> Value {
     })
 }
 
+struct DeniedBodies<'a> {
+    query: &'a Value,
+    submit: &'a Value,
+    next: &'a Value,
+    cancel: &'a Value,
+    snapshot: &'a Value,
+}
+
 fn assert_denied_calls(
     shell: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     preview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
     local_url: &tauri::Url,
-    query_body: &Value,
-    submit_body: &Value,
-    next_body: &Value,
-    cancel_body: &Value,
+    bodies: &DeniedBodies<'_>,
 ) -> Result<()> {
     // Reach the registered link handler without launching an external application.
     let blocked = tauri::test::get_ipc_response(
@@ -354,10 +388,11 @@ fn assert_denied_calls(
     for (cmd, body) in [
         ("shell_info", json!({})),
         ("open_system_link", json!({"href":"https://example.org/"})),
-        ("agent_host_discover", query_body.clone()),
-        ("agent_host_submit", submit_body.clone()),
-        ("agent_host_next", next_body.clone()),
-        ("agent_host_cancel_next", cancel_body.clone()),
+        ("agent_host_discover", bodies.query.clone()),
+        ("agent_host_submit", bodies.submit.clone()),
+        ("agent_host_next", bodies.next.clone()),
+        ("agent_host_cancel_next", bodies.cancel.clone()),
+        ("agent_host_snapshot", bodies.snapshot.clone()),
     ] {
         assert!(
             tauri::test::get_ipc_response(
@@ -367,33 +402,33 @@ fn assert_denied_calls(
             .is_err()
         );
     }
-    assert!(
-        tauri::test::get_ipc_response(
-            shell,
-            invoke_req(
-                "agent_host_submit",
-                remote_url,
-                tauri::test::INVOKE_KEY,
-                submit_body.clone()
+    for (cmd, body) in [
+        ("agent_host_submit", bodies.submit.clone()),
+        ("agent_host_snapshot", bodies.snapshot.clone()),
+    ] {
+        assert!(
+            tauri::test::get_ipc_response(
+                shell,
+                invoke_req(cmd, remote_url.clone(), tauri::test::INVOKE_KEY, body)
             )
-        )
-        .is_err()
-    );
-    let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
-    shell.as_ref().clone().on_message(
-        invoke_req(
-            "agent_host_submit",
-            local_url.clone(),
-            "wrong-invoke-key",
-            submit_body.clone(),
-        ),
-        Box::new(move |_window, _cmd, _response, _callback, _error| {
-            if tx.send(()).is_err() {
-                // Receiver dropped.
-            }
-        }),
-    );
-    assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+            .is_err()
+        );
+    }
+    for (cmd, body) in [
+        ("agent_host_submit", bodies.submit.clone()),
+        ("agent_host_snapshot", bodies.snapshot.clone()),
+    ] {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+        shell.as_ref().clone().on_message(
+            invoke_req(cmd, local_url.clone(), "wrong-invoke-key", body),
+            Box::new(move |_window, _cmd, _response, _callback, _error| {
+                if tx.send(()).is_err() {
+                    // Receiver dropped.
+                }
+            }),
+        );
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+    }
     Ok(())
 }
 
@@ -629,6 +664,56 @@ async fn assert_bad_version_and_no_windows_fallback(
     Ok(())
 }
 
+fn assert_snapshot_acl_and_mismatch(
+    shell: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    local_url: &tauri::Url,
+    ubu_srv: &TestHostServer,
+    ubu_scope: &Value,
+    snapshot_body: &Value,
+) -> Result<()> {
+    let snap: HostSessionSnapshot = tauri::test::get_ipc_response(
+        shell,
+        invoke_req(
+            "agent_host_snapshot",
+            local_url.clone(),
+            tauri::test::INVOKE_KEY,
+            snapshot_body.clone(),
+        ),
+    )
+    .map_err(|e| format!("{e}"))?
+    .deserialize()?;
+    assert_eq!(snap.scope, serde_json::from_value(ubu_scope.clone())?);
+    assert_eq!(ubu_srv.recorder.snapshot_calls.load(Ordering::SeqCst), 1);
+
+    let wrong_scope: SessionScope = serde_json::from_value(sample_scope(
+        json!({ "kind": "wsl", "distro": "Ubuntu" }),
+        "other",
+    ))?;
+    if let Ok(mut guard) = ubu_srv.recorder.snapshot_scope_override.lock() {
+        *guard = Some(wrong_scope);
+    }
+    let mismatch_err = match tauri::test::get_ipc_response(
+        shell,
+        invoke_req(
+            "agent_host_snapshot",
+            local_url.clone(),
+            tauri::test::INVOKE_KEY,
+            snapshot_body.clone(),
+        ),
+    ) {
+        Ok(_) => return Err("expected stale error on mismatched snapshot scope".into()),
+        Err(err) => err,
+    };
+    assert_eq!(
+        serde_json::from_value::<SessionError>(mismatch_err)?,
+        SessionError::Stale
+    );
+    if let Ok(mut guard) = ubu_srv.recorder.snapshot_scope_override.lock() {
+        *guard = None;
+    }
+    Ok(())
+}
+
 #[test]
 fn tauri_acl_denies_preview_remote_and_bad_key_and_allows_shell_once() -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -681,19 +766,26 @@ fn tauri_acl_denies_preview_remote_and_bad_key_and_allows_shell_once() -> Result
     });
     let next_body = json!({ "scope": ubu_scope, "after": 0, "requestId": "n1" });
     let cancel_body = json!({ "requestId": "n1" });
+    let snapshot_body = json!({ "scope": ubu_scope });
 
     assert_denied_calls(
         &shell,
         &preview,
         &local_url,
-        &query_body,
-        &submit_body,
-        &next_body,
-        &cancel_body,
+        &DeniedBodies {
+            query: &query_body,
+            submit: &submit_body,
+            next: &next_body,
+            cancel: &cancel_body,
+            snapshot: &snapshot_body,
+        },
     )?;
     assert_eq!(ubu_srv.recorder.discover_calls.load(Ordering::SeqCst), 0);
     assert_eq!(ubu_srv.recorder.submit_calls.load(Ordering::SeqCst), 0);
     assert_eq!(ubu_srv.recorder.next_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(ubu_srv.recorder.snapshot_calls.load(Ordering::SeqCst), 0);
+
+    assert_snapshot_acl_and_mismatch(&shell, &local_url, &ubu_srv, &ubu_scope, &snapshot_body)?;
 
     rt.block_on(assert_authorized_shell_and_cancel(
         &shell,

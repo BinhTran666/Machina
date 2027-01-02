@@ -69,6 +69,11 @@ pub fn verify_request_packet(
                 serde_json::from_slice(&packet.payload).map_err(|_| SessionError::Invalid)?;
             Ok(())
         }
+        RpcOperation::Snapshot => {
+            let env: ScopeHostEnvelope =
+                serde_json::from_slice(&packet.payload).map_err(|_| SessionError::Invalid)?;
+            check_inner_host(env.protocol_version, env.scope.host, &expected)
+        }
     }
 }
 

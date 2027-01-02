@@ -1,11 +1,31 @@
 export { ChatDemo, type ChatDemoProps } from "./ChatDemo";
-export { ChatPane, type ChatPaneProps } from "./ChatPane";
+export {
+  ChatPane,
+  type ChatPaneProps,
+  type LiveChatPaneProps,
+  type SimulatedChatPaneProps,
+} from "./ChatPane";
 export {
   ChatSessionProvider,
   type ChatSessionProviderProps,
   type ChatSessionRuntime,
+  createDeterministicIdentityAllocator,
+  createRestartSafeIdentityAllocator,
+  type DraftSelection,
+  type LiveChatController,
+  type LiveComposerNotice,
+  type LiveConnectionStatus,
+  type LiveSessionState,
+  type MessageComposerLiveControls,
+  type QueuedFollowUp,
+  type SessionSnapshot,
+  type SessionSnapshotRecord,
+  type SessionSnapshotSource,
   SIMULATED_MODELS,
+  type TurnIdentityAllocator,
+  useLiveChatController,
   useOptionalChatSessionRuntime,
+  useOptionalLiveChatController,
 } from "./ChatSessionProvider";
 export type {
   AgentEvent,
@@ -23,16 +43,37 @@ export type {
   ToolCallRecord,
   TranscriptEntry,
 } from "./conversation-types";
-export type { ChatSessionRef } from "./session-identity";
-export type {
-  AgentHostClient,
-  AgentSelection,
-  ChatReply,
-  ChatView,
-  HostResult,
-  LiveTurn,
-} from "./session-contract";
+export {
+  formatQuotedDraft,
+  mapLiveComposerNotice,
+  mapLiveComposerPhase,
+} from "./interaction/live-composer-mapping";
+export {
+  EMPTY_CAPABILITIES,
+  formatHostLabel,
+  formatSessionError,
+  isUncertainDeliveryError,
+} from "./interaction/live-session-errors";
+export type { ConnectSessionOptions } from "./interaction/live-session-types";
 export { decodeCatalogQuery, decodeCatalogReply, decodeSessionScope } from "./session-codec";
-export { decodeCommandFrame, decodeEventFrame, isNextLiveEvent } from "./session-frames";
-export { toConversationKey, toSessionKey } from "./session-identity";
-export { matchesPendingReply } from "./session-contract";
+export {
+  type AgentHostClient,
+  type AgentSelection,
+  type ChatReply,
+  type ChatView,
+  type HostResult,
+  type LiveTurn,
+  matchesPendingReply,
+} from "./session-contract";
+export {
+  decodeCommandFrame,
+  decodeEventFrame,
+  decodeHostSessionSnapshot,
+  isNextLiveEvent,
+} from "./session-frames";
+export {
+  type ChatSessionRef,
+  isSameSession,
+  toConversationKey,
+  toSessionKey,
+} from "./session-identity";

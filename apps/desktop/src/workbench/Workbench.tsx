@@ -55,8 +55,11 @@ export type WorkbenchProps = {
   collapsedRepoIds: ReadonlySet<string>;
   onToggleRepo: (repoId: string) => void;
   onRetryHost?: (hostId: string) => void;
+  onNewSession?: () => void;
+  emptyState?: ReactNode;
+  navigatorFooter?: ReactNode | ((controls: { readonly closeOverlays: () => void }) => ReactNode);
   density?: WorkbenchDensity;
-  demoLabel?: string;
+  demoLabel?: string | null;
   loadingDelayMs?: number;
   initialLayout?: WorkbenchLayoutState;
   headerMode?: "tabs" | "summary";
@@ -76,6 +79,9 @@ export function Workbench({
   collapsedRepoIds,
   onToggleRepo,
   onRetryHost,
+  onNewSession,
+  emptyState,
+  navigatorFooter,
   density = "comfortable",
   demoLabel = "Demo",
   loadingDelayMs = 200,
@@ -179,6 +185,9 @@ export function Workbench({
       showLoadingSpinner={false}
       showWorkspaceSections={isTabsMode}
       showTopUtilityBar={isTabsMode && !onClose}
+      footerSlot={
+        typeof navigatorFooter === "function" ? navigatorFooter({ closeOverlays }) : navigatorFooter
+      }
       {...(isTabsMode && !onClose
         ? {
             onToggleCollapse: handleToggleNavigator,
@@ -259,6 +268,7 @@ export function Workbench({
             <SessionTabStrip
               resolved={resolved}
               onSelectSession={handleSelectSession}
+              onNewSession={onNewSession}
               showNavigatorToggle={!showDockedNavigator}
               navigatorExpanded={navigatorExpanded}
               onToggleNavigator={handleToggleNavigator}
@@ -314,7 +324,7 @@ export function Workbench({
               {resolved.kind === "loading" ? (
                 <CenterLoadingState label={resolved.label} delayMs={loadingDelayMs} />
               ) : null}
-              {resolved.kind === "none" ? <CenterEmptyState /> : null}
+              {resolved.kind === "none" ? (emptyState ?? <CenterEmptyState />) : null}
             </div>
           )}
         </section>

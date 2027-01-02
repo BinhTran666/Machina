@@ -1,4 +1,9 @@
-import type { AccountState, Availability, SessionError } from "../../../bindings/bindings";
+import type {
+  AccountState,
+  Availability,
+  SessionError,
+  SessionScope,
+} from "../../../bindings/bindings";
 import type { AgentSelection } from "../session-contract";
 import { getProviderProfileMeta } from "./catalog-types";
 
@@ -70,11 +75,25 @@ export function formatSessionError(error: SessionError): string {
 export function formatTriggerSummary(
   selection: AgentSelection | null,
   needsResolution: boolean,
+  options?: {
+    readonly compact?: boolean | undefined;
+    readonly activeSession?: Readonly<SessionScope> | null | undefined;
+    readonly activeProfileLabel?: string | undefined;
+  },
 ): string {
   if (!selection) {
-    return needsResolution ? "Resolve selection" : "Select agent…";
+    if (needsResolution) return "Resolve selection";
+    if (options?.activeSession) {
+      const meta = getProviderProfileMeta(options.activeSession.providerId);
+      const profile = options.activeProfileLabel ?? `#${options.activeSession.profileId}`;
+      return `${meta.displayName} · ${profile}`;
+    }
+    return "Select agent…";
   }
   const meta = getProviderProfileMeta(selection.entry.providerId);
+  if (options?.compact) {
+    return `${meta.displayName} · ${selection.entry.profileLabel}`;
+  }
   const modelPart = selection.model
     ? selection.model.effort
       ? ` · ${selection.model.modelId} (${selection.model.effort})`

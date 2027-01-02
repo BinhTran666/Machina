@@ -2,6 +2,7 @@ import type {
   AttachmentId,
   Capabilities,
   EventFrame,
+  HostSessionSnapshot,
   ModelOption,
   ModelSelection,
   SendMode,
@@ -27,6 +28,7 @@ export type LiveChatAction =
       readonly status: LiveConnectionStatus;
       readonly error?: SessionError | null | undefined;
       readonly reason?: string | undefined;
+      readonly established?: boolean | undefined;
     }
   | {
       readonly type: "apply_snapshot";
@@ -35,6 +37,11 @@ export type LiveChatAction =
       readonly modelOptions?: readonly ModelOption[] | undefined;
     }
   | { readonly type: "apply_event_frame"; readonly scope: SessionScope; readonly frame: EventFrame }
+  | {
+      readonly type: "apply_host_snapshot";
+      readonly scope: SessionScope;
+      readonly snapshot: HostSessionSnapshot;
+    }
   | {
       readonly type: "record_rejected_event";
       readonly scope: SessionScope;

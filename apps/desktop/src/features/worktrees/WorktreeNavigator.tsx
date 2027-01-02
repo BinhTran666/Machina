@@ -1,5 +1,12 @@
 import { ArrowLeft, ArrowRight, Compass, PanelLeft, Search, X } from "lucide-react";
-import { type KeyboardEvent, type RefObject, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "../../design-system/cn";
 import { modKeyLabel } from "../../design-system/platform-keys";
 import { Button, DelayedLoadingStatus } from "../../design-system/primitives";
@@ -23,7 +30,7 @@ export type WorktreeNavigatorProps = {
   onToggleRepo: (repoId: string) => void;
   filterInputRef?: RefObject<HTMLInputElement | null>;
   density?: "compact" | "comfortable";
-  demoLabel?: string;
+  demoLabel?: string | null;
   loadingDelayMs?: number;
   showLoadingSpinner?: boolean;
   showWorkspaceSections?: boolean;
@@ -31,6 +38,7 @@ export type WorktreeNavigatorProps = {
   onToggleCollapse?: () => void;
   navigatorExpanded?: boolean;
   searchPlaceholder?: string;
+  footerSlot?: ReactNode;
   onClose?: () => void;
   className?: string;
 };
@@ -66,6 +74,7 @@ export function WorktreeNavigator({
   onToggleCollapse,
   navigatorExpanded = true,
   searchPlaceholder = "Search",
+  footerSlot,
   onClose,
   className,
 }: WorktreeNavigatorProps) {
@@ -350,6 +359,9 @@ export function WorktreeNavigator({
           </div>
         )}
       </div>
+      {footerSlot ? (
+        <div className="shrink-0 border-t border-line-subtle p-2">{footerSlot}</div>
+      ) : null}
     </section>
   );
 }

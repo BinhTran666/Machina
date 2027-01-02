@@ -7,6 +7,7 @@ import {
 import {
   decodeCommandFrame,
   decodeEventFrame,
+  decodeHostSessionSnapshot,
   isNextLiveEvent,
 } from "../../../../src/features/chat/session-frames";
 import type {
@@ -158,4 +159,29 @@ it("accepts and discards descriptive fields in ready.model while rejecting them 
 it("keeps different wire ID roles non-interchangeable", () => {
   expectTypeOf<SessionId>().not.toMatchTypeOf<RequestId>();
   expectTypeOf<TurnId>().not.toMatchTypeOf<SubmissionId>();
+});
+
+it("decodes read-only host session snapshots, strips descriptive fields, and rejects malformed ones", () => {
+  for (const key of ["running", "awaitingAck", "cancelling"] as const) {
+    const raw = fixture.snapshots[key];
+    expect(decodeHostSessionSnapshot(raw)).toEqual(raw);
+  }
+  const idle = decodeHostSessionSnapshot(fixture.snapshots.idle);
+  expect(idle.activeTurn).toBeNull();
+  expect(Object.values(idle.capabilities).every((v) => v === false)).toBe(true);
+  expect(idle).not.toHaveProperty("extra");
+  expect(idle.capabilities).not.toHaveProperty("futureGrant");
+  expect(idle.model).not.toHaveProperty("displayName");
+
+  const valid = fixture.snapshots.running;
+  for (const bad of [
+    { ...valid, protocolVersion: 2 },
+    { ...valid, scope: { ...valid.scope, host: { kind: "wsl" } } },
+    { ...valid, sequence: -1 },
+    { ...valid, capabilities: { steer: "yes" } },
+    { ...valid, activeTurn: { turn: valid.activeTurn.turn, state: "pendingApproval" } },
+    { ...valid, activeTurn: { turn: { turnId: "t1" }, state: "running" } },
+  ]) {
+    expect(() => decodeHostSessionSnapshot(bad)).toThrow(TypeError);
+  }
 });

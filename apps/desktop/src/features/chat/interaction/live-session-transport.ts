@@ -26,8 +26,9 @@ import type {
   LiveChatStoreState,
   SessionSnapshotSource,
 } from "./live-session-types";
+import { connectAndStartLoop, syncHostSnapshot } from "./live-session-connect";
 import {
-  buildConnectCommand,
+  canResyncSource,
   dispatchNextQueuedItem,
   loadValidatedSnapshot,
   runSessionEventLoop,
@@ -44,14 +45,9 @@ export type CreateLiveSessionControllerOptions = {
   readonly onStateChange?: ((store: LiveChatStoreState) => void) | undefined;
 };
 
-function noopReply(): void {
-  // Read-only projection for matchesPendingReply validation.
-}
+function noopReply(): void {}
 
-/**
- * Coordinates injected AgentHostClient calls, optional snapshot loading,
- * restart-safe ID allocation, serialized draft saves, and ordered event loops.
- */
+/** Coordinates host client calls, snapshots, restart-safe IDs, draft saves, and event loops. */
 export function createLiveSessionController(
   options: CreateLiveSessionControllerOptions,
 ): LiveChatController {
@@ -115,31 +111,7 @@ export function createLiveSessionController(
       });
     }
     const ctrl = startLoop(scope);
-    dispatch({
-      type: "ensure_session",
-      scope,
-      connectionStatus: prev ? "reconnecting" : "connecting",
-      capabilities: opts?.capabilities,
-      model: opts?.model,
-      modelOptions: opts?.modelOptions,
-    });
-    if (!(await loadValidatedSnapshot(loopCtx, scope, ctrl.signal, opts?.modelOptions))) return;
-    if (ctrl.signal.aborted || disposed || isSupersededScope(store, scope)) return;
-    const state = selectLiveSessionState(store, scope);
-    const after = Math.max(opts?.resumeAfter ?? 0, state.lastEventSequence);
-    const cmd = buildConnectCommand(
-      after,
-      state.capabilities.resume,
-      state.model,
-      opts?.mcpServers,
-    );
-    const res = await sendValidatedCommand(hostClient, scope, cmd);
-    if (ctrl.signal.aborted || disposed || isSupersededScope(store, scope)) return;
-    if (!res.ok) {
-      dispatch({ type: "set_connection_status", scope, status: "disconnected", error: res.error });
-      return;
-    }
-    void runSessionEventLoop(loopCtx, scope, ctrl.signal);
+    await connectAndStartLoop(loopCtx, scope, prev !== undefined, opts, ctrl.signal);
   };
   const isMutable = (scope: SessionScope) => !disposed && canMutateLiveSession(store, scope).ok;
   const replyToPending: LiveChatController["replyToPending"] = async (scope, reply) => {
@@ -165,12 +137,14 @@ export function createLiveSessionController(
       projectChatView(store, scope, (reply) => void replyToPending(scope, reply)),
     connectSession,
     async resyncSession(scope) {
-      if (disposed || !snapshotSource || isSupersededScope(store, scope)) return;
+      if (disposed || !canResyncSource(snapshotSource) || isSupersededScope(store, scope)) return;
       const ctrl = startLoop(scope);
-      const ok = await loadValidatedSnapshot(loopCtx, scope, ctrl.signal);
-      if (ok && !ctrl.signal.aborted && !disposed && !isSupersededScope(store, scope)) {
-        void runSessionEventLoop(loopCtx, scope, ctrl.signal);
-      }
+      const ok = await loadValidatedSnapshot(loopCtx, scope, ctrl.signal, "resync");
+      if (!ok || ctrl.signal.aborted || disposed || isSupersededScope(store, scope)) return;
+      if (!(await syncHostSnapshot(loopCtx, scope, ctrl.signal))) return;
+      if (ctrl.signal.aborted || disposed || isSupersededScope(store, scope)) return;
+      dispatch({ type: "set_connection_status", scope, status: "ready", error: null });
+      void runSessionEventLoop(loopCtx, scope, ctrl.signal);
     },
     disconnectSession(scope, reason) {
       if (isSupersededScope(store, scope)) return;

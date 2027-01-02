@@ -30,15 +30,19 @@ pub(super) fn dispatch() -> io::Result<()> {
         ("fifth", ["--stdio"]) => super::live::serve(mode)?,
         (_, ["--version"]) => {
             eprintln!("{SECRET}");
-            println!(
-                "{}",
-                match agent {
-                    "codex" => "codex-cli 0.180.0",
-                    "claude" => "2.1.357 (Claude Code)",
-                    "opencode" => "2.4.1-1.19.4",
-                    _ => "1.6.4",
-                }
-            );
+            if mode == "badver" {
+                println!("incompatible {SECRET}");
+            } else {
+                println!(
+                    "{}",
+                    match agent {
+                        "codex" => "codex-cli 0.180.0",
+                        "claude" => "2.1.357 (Claude Code)",
+                        "opencode" => "2.4.1-1.19.4",
+                        _ => "1.6.4",
+                    }
+                );
+            }
         }
         ("agy", ["login", "--help"]) if mode != "legacy" => println!("  --status  Check status"),
         ("agy" | "opencode", ["acp", "--help"]) if mode != "legacy" => {

@@ -2,8 +2,8 @@
 
 use crate::bridge::HostBridgeState;
 use machina_ipc_protocol::{
-    CatalogQuery, CatalogReply, CommandFrame, EventFrame, RequestId, SessionError, SessionScope,
-    ShellInfo,
+    CatalogQuery, CatalogReply, CommandFrame, EventFrame, HostSessionSnapshot, RequestId,
+    SessionError, SessionScope, ShellInfo,
 };
 use tauri::{Runtime, State, Webview};
 
@@ -62,4 +62,14 @@ pub(crate) fn agent_host_cancel_next<R: Runtime>(
 ) -> Result<(), SessionError> {
     ensure_shell_webview(&webview)?;
     state.cancel_next(&request_id)
+}
+
+#[tauri::command]
+pub(crate) async fn agent_host_snapshot<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, HostBridgeState>,
+    scope: SessionScope,
+) -> Result<HostSessionSnapshot, SessionError> {
+    ensure_shell_webview(&webview)?;
+    state.snapshot(scope).await
 }

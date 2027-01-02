@@ -44,6 +44,7 @@ export type SessionSnapshot = {
 };
 
 export type SessionSnapshotSource = {
+  readonly supportsResync?: boolean | undefined;
   load(scope: SessionScope, signal: AbortSignal): Promise<HostResult<SessionSnapshot | null>>;
 };
 
@@ -185,6 +186,9 @@ export type LiveSessionState = {
   readonly model: ModelSelection | null;
   readonly modelOptions: readonly ModelOption[];
   readonly lastEventSequence: number;
+  readonly lastHostSnapshotSequence: number;
+  readonly resumeCursor: number;
+  readonly sessionEstablished: boolean;
   readonly journalOffset: number;
   readonly seenTurnIds: readonly TurnId[];
   readonly seenSubmissionIds: readonly SubmissionId[];
@@ -192,6 +196,7 @@ export type LiveSessionState = {
   readonly canResync: boolean;
   readonly turns: readonly LiveTurnState[];
   readonly activeTurn: TurnRef | null;
+  readonly activeTurnSteerable: boolean;
   readonly pending: LivePendingRequest | null;
   readonly queuedFollowUps: readonly QueuedFollowUp[];
   readonly queuePaused: boolean;
@@ -235,6 +240,7 @@ export type MessageComposerLiveControls = {
   readonly stopPending: boolean;
   readonly notice: LiveComposerNotice;
   readonly canResync?: boolean | undefined;
+  readonly canSteerActiveTurn?: boolean | undefined;
   readonly onResync?: (() => void) | undefined;
   readonly hostLabel?: string | undefined;
   readonly providerLabel?: string | undefined;

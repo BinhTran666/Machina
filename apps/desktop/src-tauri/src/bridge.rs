@@ -1,9 +1,8 @@
 //! Narrow host-transport bridge state managed by Tauri.
-//! Production startup uses `HostBridgeState::disconnected()` until final integration.
 
 use machina_ipc_protocol::{
     CatalogQuery, CatalogReply, CommandFrame, EventFrame, ExecutionHost as WireHost,
-    PROTOCOL_VERSION, RequestId, SessionError, SessionScope,
+    HostSessionSnapshot, PROTOCOL_VERSION, ProtocolVersion, RequestId, SessionError, SessionScope,
 };
 use machina_platform::{
     ExecutionHost as PlatformHost, PacketClient, PacketStatus, ResponsePacket, RpcOperation,
@@ -31,6 +30,7 @@ pub trait AgentHostBridge: Send + Sync + 'static {
         after: u32,
         cancel: oneshot::Receiver<()>,
     ) -> BridgeFuture<'_, EventFrame>;
+    fn snapshot(&self, scope: SessionScope) -> BridgeFuture<'_, HostSessionSnapshot>;
 }
 
 struct DisconnectedBridge;
@@ -50,6 +50,10 @@ impl AgentHostBridge for DisconnectedBridge {
         _after: u32,
         _cancel: oneshot::Receiver<()>,
     ) -> BridgeFuture<'_, EventFrame> {
+        Box::pin(async { Err(SessionError::Unavailable) })
+    }
+
+    fn snapshot(&self, _scope: SessionScope) -> BridgeFuture<'_, HostSessionSnapshot> {
         Box::pin(async { Err(SessionError::Unavailable) })
     }
 }
@@ -101,6 +105,10 @@ impl HostBridgeState {
 
     pub async fn submit(&self, frame: CommandFrame) -> Result<(), SessionError> {
         self.bridge.submit(frame).await
+    }
+
+    pub async fn snapshot(&self, scope: SessionScope) -> Result<HostSessionSnapshot, SessionError> {
+        self.bridge.snapshot(scope).await
     }
 
     pub async fn next(
@@ -200,6 +208,13 @@ impl Drop for CancelCleanupGuard {
 struct NextRequestBody {
     scope: SessionScope,
     after: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotRequestBody {
+    protocol_version: ProtocolVersion,
+    scope: SessionScope,
 }
 
 /// Concrete bridge routing strictly by exact execution host with zero cross-host fallback.
@@ -308,6 +323,29 @@ impl AgentHostBridge for RemoteHostBridge {
             Ok(frame)
         })
     }
+
+    fn snapshot(&self, scope: SessionScope) -> BridgeFuture<'_, HostSessionSnapshot> {
+        Box::pin(async move {
+            let (host, client) = self.client_for(&scope.host)?;
+            let payload = serde_json::to_vec(&SnapshotRequestBody {
+                protocol_version: ProtocolVersion,
+                scope: scope.clone(),
+            })
+            .map_err(|_| SessionError::Invalid)?;
+            if payload.len() > self.max_frame_bytes {
+                return Err(SessionError::Invalid);
+            }
+            let resp = client
+                .request(RpcOperation::Snapshot, payload)
+                .await
+                .map_err(map_transport_error)?;
+            let snapshot: HostSessionSnapshot = decode_response(resp, &host)?;
+            if snapshot.scope != scope {
+                return Err(SessionError::Stale);
+            }
+            Ok(snapshot)
+        })
+    }
 }
 
 fn to_platform_host(wire: &WireHost) -> PlatformHost {
@@ -319,7 +357,7 @@ fn to_platform_host(wire: &WireHost) -> PlatformHost {
     }
 }
 
-fn map_transport_error(err: TransportError) -> SessionError {
+pub(crate) fn map_transport_error(err: TransportError) -> SessionError {
     match err {
         TransportError::InvalidFrame | TransportError::FrameTooLarge => SessionError::Invalid,
         TransportError::IncompatibleProtocol => SessionError::Unsupported,

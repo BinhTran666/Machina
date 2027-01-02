@@ -1090,3 +1090,71 @@ async fn pending_promotion_dispatch_does_not_block_unrelated_conversation_events
     ));
     Ok(())
 }
+
+#[tokio::test]
+async fn host_loss_before_dispatch_records_not_sent_without_driver_write() -> TestResult {
+    let scope = rich_scope("a1")?;
+    let conv = Owner::from(&scope).conversation;
+    let (service, driver, journal, _clock) = make_harness(&scope)?;
+    start_ready(&service, &driver, &scope).await?;
+    let gate = Gate::open();
+    journal.arm_intent_gate(gate.clone(), IntentGateMode::BeforeAppend, Some("a1"), None)?;
+    let mut send = Box::pin(service.submit(submit_cmd(&scope, "t1", "s1", "send", "first")?));
+    assert!(matches!(poll_once(send.as_mut()), Poll::Pending));
+    let report = service.disconnect_host().await?;
+    gate.release()?;
+    assert_eq!(send.await, Err(SessionError::Stale));
+    assert!(report.unconfirmed_turns.is_empty());
+    let state = service
+        .session_snapshot(&conv)
+        .ok_or_else(|| TestError::msg("missing snapshot"))?;
+    let turn = decode(json!({"turnId":"t1","submissionId":"s1"}))?;
+    assert_eq!(
+        state.submission_state(&turn),
+        Some(SubmissionState::NotSent)
+    );
+    assert_eq!(
+        driver.count_kind(|c| matches!(c, SessionCommand::Submit { .. }))?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn running_peer_loss_expires_decision_and_pauses_queued_send() -> TestResult {
+    let scope = rich_scope("a1")?;
+    let conv = Owner::from(&scope).conversation;
+    let (service, driver, _journal, _clock) = make_harness(&scope)?;
+    start_ready(&service, &driver, &scope).await?;
+    service
+        .submit(submit_cmd(&scope, "t1", "s1", "send", "first")?)
+        .await?;
+    driver.push_event(scope.clone(),turn_event("t1","s1",json!({"kind":"permissionRequested","requestId":"r1","toolCallId":"tool","action":"edit","target":"file"}))?)?;
+    let _request = service.next(&scope, 1).await?;
+    service
+        .submit(submit_cmd(&scope, "t2", "s2", "queue", "second")?)
+        .await?;
+    let report = service.disconnect_session(&conv).await?;
+    assert_eq!(report.expired_requests, vec![decode(json!("r1"))?]);
+    assert!(report.interrupted_turn.is_some());
+    let state = service
+        .session_snapshot(&conv)
+        .ok_or_else(|| TestError::msg("missing snapshot"))?;
+    assert_eq!(state.queue_status, QueueStatus::Paused);
+    assert_eq!(state.queue_len, 1);
+    assert!(state.pending_request_id.is_none());
+    let decision = cmd(
+        &scope,
+        json!({"kind":"permission","requestId":"r1","turn":{"turnId":"t1","submissionId":"s1"},"decision":"allowOnce"}),
+    )?;
+    assert_eq!(service.submit(decision).await, Err(SessionError::Stale));
+    assert_eq!(
+        driver.count_kind(|c| matches!(c, SessionCommand::Submit { .. }))?,
+        1
+    );
+    assert_eq!(
+        driver.count_kind(|c| matches!(c, SessionCommand::Permission { .. }))?,
+        0
+    );
+    Ok(())
+}

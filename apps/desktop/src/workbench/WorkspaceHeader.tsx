@@ -12,7 +12,7 @@ export type WorkspaceHeaderProps = {
   inspectorExpanded: boolean;
   onToggleNavigator: () => void;
   onToggleInspector: () => void;
-  demoLabel?: string;
+  demoLabel?: string | null;
   className?: string;
 };
 
@@ -101,7 +101,7 @@ function HostPill({
 function renderHeaderContent(
   resolved: ResolvedSelection,
   _viewportTier: ViewportTier,
-  demoLabel?: string,
+  demoLabel?: string | null,
 ) {
   if (resolved.kind === "loading") {
     return (
