@@ -7,6 +7,7 @@ fn main() {
             "agent_host_submit",
             "agent_host_next",
             "agent_host_cancel_next",
+            "agent_host_snapshot",
         ]),
     ))
     .unwrap_or_else(|err| {

@@ -124,7 +124,7 @@ export function LiveSessionSlot({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
               <h2 className="m-0 text-sm font-semibold text-fg">
-                {worktree.name} / {sessionEntry.id}
+                {worktree.name} / {sessionEntry.title}
               </h2>
               <p className="mt-0.5 mb-0 text-xs text-fg-muted">
                 Choose a host coding agent, profile, and model to start this live session.
@@ -240,6 +240,7 @@ export function LiveSessionSlot({
     stopPending: state.stopPending,
     notice: state.notice,
     canResync: state.canResync,
+    canSteerActiveTurn: state.activeTurnSteerable && !state.stopPending,
     onResync: () => {
       void controller.resyncSession(scope);
     },
@@ -250,16 +251,31 @@ export function LiveSessionSlot({
       state.connectionStatus === "disconnected"
         ? "Reconnect to send"
         : state.connectionStatus === "stale"
-          ? "Resync to send"
-          : state.activeTurn && state.capabilities.steer
+          ? state.canResync
+            ? "Resync to send"
+            : "Reconnect to continue"
+          : state.activeTurn &&
+              state.capabilities.steer &&
+              state.activeTurnSteerable &&
+              !state.stopPending
             ? `${modKeyLabel()}+Enter to steer`
             : "Enter to send",
     focusReturnToken,
   };
 
+  const showReconnectBanner =
+    state.connectionStatus === "disconnected" ||
+    (state.connectionStatus === "stale" && !state.canResync);
+  const reconnectBannerText =
+    state.connectionStatus === "stale"
+      ? "Session history is out of sync and no snapshot source can restore it. Reconnect to start a fresh attempt."
+      : state.sessionError
+        ? formatSessionError(state.sessionError)
+        : "Session disconnected. No messages will be sent until you reconnect.";
+
   const subHeader = (
     <>
-      {state.connectionStatus === "disconnected" ? (
+      {showReconnectBanner ? (
         <div
           role="status"
           data-live-disconnected-banner
@@ -267,11 +283,7 @@ export function LiveSessionSlot({
         >
           <div className="flex min-w-0 items-center gap-2">
             <WifiOff aria-hidden className="size-3.5 shrink-0 text-error" />
-            <span className="min-w-0 break-words text-fg-muted">
-              {state.sessionError
-                ? formatSessionError(state.sessionError)
-                : "Session disconnected. No messages will be sent until you reconnect."}
-            </span>
+            <span className="min-w-0 break-words text-fg-muted">{reconnectBannerText}</span>
           </div>
           <Button
             variant="default"

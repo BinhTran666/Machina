@@ -12,7 +12,17 @@ use std::{collections::HashMap, path::PathBuf, time::Duration};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 type Event = (SessionScope, SessionEvent);
-type Dispatch = (CommandFrame, oneshot::Sender<Result<(), SessionError>>);
+
+enum ActorMessage {
+    Command(Box<CommandFrame>, oneshot::Sender<Result<(), SessionError>>),
+    ExpireRequest(RequestId, oneshot::Sender<()>),
+}
+
+struct ToolCardState {
+    title: String,
+    status: ToolStatus,
+    output: String,
+}
 
 pub(crate) fn capabilities() -> Capabilities {
     Capabilities {
@@ -28,7 +38,7 @@ pub(crate) fn capabilities() -> Capabilities {
 pub(crate) struct Driver {
     catalog: Arc<HostAgentCatalog<RuntimeProbe>>,
     directory: PathBuf,
-    sessions: Mutex<HashMap<Conversation, mpsc::Sender<Dispatch>>>,
+    sessions: Mutex<HashMap<Conversation, mpsc::Sender<ActorMessage>>>,
     events: mpsc::Sender<Event>,
     receiver: Mutex<mpsc::Receiver<Event>>,
 }
@@ -80,6 +90,7 @@ impl Driver {
             origin: scope.clone(),
             active: None,
             pending: None,
+            tools: HashMap::new(),
         };
         tokio::spawn(actor.run(rx));
         self.events
@@ -140,7 +151,7 @@ impl SessionDriver for Driver {
             .cloned()
             .ok_or(SessionError::Interrupted)?;
         let (done, rx) = oneshot::channel();
-        tx.send((frame.clone(), done))
+        tx.send(ActorMessage::Command(Box::new(frame.clone()), done))
             .await
             .map_err(|_| SessionError::Interrupted)?;
         rx.await.map_err(|_| SessionError::Interrupted)?
@@ -153,6 +164,21 @@ impl SessionDriver for Driver {
             .await
             .ok_or(SessionError::Interrupted)
     }
+    async fn cancel_expired_request(&self, scope: &SessionScope, request_id: &RequestId) {
+        let key = Owner::from(scope).conversation;
+        let tx = self.sessions.lock().await.get(&key).cloned();
+        let Some(tx) = tx else {
+            return;
+        };
+        let (done, rx) = oneshot::channel();
+        if tx
+            .send(ActorMessage::ExpireRequest(request_id.clone(), done))
+            .await
+            .is_ok()
+        {
+            let _settled = rx.await;
+        }
+    }
 }
 
 struct Actor {
@@ -162,18 +188,35 @@ struct Actor {
     origin: SessionScope,
     active: Option<TurnRef>,
     pending: Option<acp::Request>,
+    tools: HashMap<machina_domain::session::ToolCallId, ToolCardState>,
 }
 
 impl Actor {
-    async fn run(mut self, mut commands: mpsc::Receiver<Dispatch>) {
+    async fn run(mut self, mut commands: mpsc::Receiver<ActorMessage>) {
         loop {
             tokio::select! {
-                command=commands.recv()=>{
-                    let Some((frame,done))=command else{return};
-                    let result=self.execute(frame).await;
-                    let failed=result.is_err();
-                    let _sent=done.send(result);
-                    if failed{break;}
+                message=commands.recv()=>{
+                    let Some(message)=message else{return};
+                    match message {
+                        ActorMessage::Command(frame, done) => {
+                            let result = self.execute(*frame).await;
+                            let fatal = matches!(
+                                result,
+                                Err(ref err) if !matches!(err, SessionError::Stale | SessionError::Unsupported)
+                            );
+                            let _sent = done.send(result);
+                            if fatal {
+                                break;
+                            }
+                        }
+                        ActorMessage::ExpireRequest(request_id, done) => {
+                            let fatal = self.expire_request(&request_id).await.is_err();
+                            let _sent = done.send(());
+                            if fatal {
+                                break;
+                            }
+                        }
+                    }
                 }
                 update=self.session.next(),if self.active.is_some()=>{
                     let Ok(event)=update else{break};
@@ -193,6 +236,23 @@ impl Actor {
             .await;
     }
 
+    async fn expire_request(&mut self, request_id: &RequestId) -> Result<(), SessionError> {
+        let should_cancel = self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.id == request_id.0);
+        if !should_cancel {
+            return Ok(());
+        }
+        let Some(request) = self.pending.take() else {
+            return Ok(());
+        };
+        match self.session.answer(&request, acp::Answer::Cancel).await {
+            Ok(()) | Err(machina_acp_runtime::Failure::StaleRequest) => Ok(()),
+            Err(error) => Err(map_failure(error)),
+        }
+    }
+
     async fn execute(&mut self, frame: CommandFrame) -> Result<(), SessionError> {
         match frame.command {
             SessionCommand::Submit { turn, text, .. } => {
@@ -201,14 +261,19 @@ impl Actor {
                     .prompt((&turn).into(), acp::Prompt::text(&text))
                     .await
                     .map_err(map_failure)?;
+                self.tools.clear();
                 self.active = Some(turn);
             }
             SessionCommand::Stop { turn } => {
+                if self.active.as_ref() != Some(&turn) {
+                    return Err(SessionError::Stale);
+                }
                 self.session
                     .cancel(&(&turn).into(), Duration::from_secs(5))
                     .await
                     .map_err(map_failure)?;
                 self.pending = None;
+                self.tools.clear();
                 self.emit(TurnUpdate::Completed {
                     reason: StopReason::Cancelled,
                 })
@@ -266,6 +331,7 @@ impl Actor {
         let turn = self.active.clone().ok_or(SessionError::Stale)?;
         if matches!(update, TurnUpdate::Completed { .. }) {
             self.active = None;
+            self.tools.clear();
         }
         self.events
             .send((self.origin.clone(), SessionEvent::Turn { turn, update }))
@@ -280,25 +346,12 @@ impl Actor {
             return Err(SessionError::Stale);
         }
         use acp::Update;
-        let update = match event.update {
-            Update::Text(delta) => TurnUpdate::Text { delta },
+        let (update, extra_updates) = match event.update {
+            Update::Text(delta) => (TurnUpdate::Text { delta }, Vec::new()),
             Update::UserText(_) | Update::ModelsChanged => return Ok(()),
             Update::Plan(_) if !self.capabilities.plans => return Ok(()),
-            Update::Plan(steps) => TurnUpdate::Plan { steps },
-            Update::Tool(tool) => TurnUpdate::Tool {
-                tool_call_id: ToolCallId(tool.id),
-                title: tool.title.unwrap_or_default(),
-                status: match tool.status {
-                    Some(acp::ToolStatus::Pending) => ToolStatus::Pending,
-                    Some(acp::ToolStatus::InProgress) | None => ToolStatus::Running,
-                    Some(acp::ToolStatus::Completed) => ToolStatus::Completed,
-                    Some(acp::ToolStatus::Failed) => ToolStatus::Failed,
-                },
-                output: tool
-                    .content
-                    .map(|items| items.output.join("\n"))
-                    .unwrap_or_default(),
-            },
+            Update::Plan(steps) => (TurnUpdate::Plan { steps }, Vec::new()),
+            Update::Tool(tool) => merge_tool_update(&mut self.tools, tool),
             Update::Permission {
                 request,
                 tool,
@@ -314,12 +367,15 @@ impl Actor {
                     return Ok(());
                 }
                 self.pending = Some(request);
-                TurnUpdate::PermissionRequested {
-                    request_id,
-                    tool_call_id: ToolCallId(tool),
-                    action: title.unwrap_or_default(),
-                    target: String::new(),
-                }
+                (
+                    TurnUpdate::PermissionRequested {
+                        request_id,
+                        tool_call_id: ToolCallId(tool),
+                        action: title.unwrap_or_default(),
+                        target: String::new(),
+                    },
+                    Vec::new(),
+                )
             }
             Update::Question {
                 request,
@@ -335,22 +391,263 @@ impl Actor {
                 }
                 let request_id = RequestId(request.id.clone());
                 self.pending = Some(request);
-                TurnUpdate::InputRequested {
-                    request_id,
-                    prompt: message,
-                    choices,
-                }
+                (
+                    TurnUpdate::InputRequested {
+                        request_id,
+                        prompt: message,
+                        choices,
+                    },
+                    Vec::new(),
+                )
             }
-            Update::Completed(reason) => TurnUpdate::Completed {
-                reason: match reason {
-                    acp::StopReason::EndTurn => StopReason::EndTurn,
-                    acp::StopReason::Refusal => StopReason::Refusal,
-                    acp::StopReason::MaxTokens => StopReason::MaxTokens,
-                    acp::StopReason::MaxTurnRequests => StopReason::MaxTurnRequests,
-                    acp::StopReason::Cancelled => StopReason::Cancelled,
+            Update::Completed(reason) => (
+                TurnUpdate::Completed {
+                    reason: match reason {
+                        acp::StopReason::EndTurn => StopReason::EndTurn,
+                        acp::StopReason::Refusal => StopReason::Refusal,
+                        acp::StopReason::MaxTokens => StopReason::MaxTokens,
+                        acp::StopReason::MaxTurnRequests => StopReason::MaxTurnRequests,
+                        acp::StopReason::Cancelled => StopReason::Cancelled,
+                    },
                 },
-            },
+                Vec::new(),
+            ),
         };
-        self.emit(update).await
+        self.emit(update).await?;
+        for extra in extra_updates {
+            self.emit(extra).await?;
+        }
+        Ok(())
+    }
+}
+
+fn map_tool_status(status: acp::ToolStatus) -> ToolStatus {
+    match status {
+        acp::ToolStatus::Pending => ToolStatus::Pending,
+        acp::ToolStatus::InProgress => ToolStatus::Running,
+        acp::ToolStatus::Completed => ToolStatus::Completed,
+        acp::ToolStatus::Failed => ToolStatus::Failed,
+    }
+}
+
+fn format_diff_patch(before: Option<&str>, after: &str) -> String {
+    let old_lines: Vec<&str> = before
+        .map(|text| text.lines().collect())
+        .unwrap_or_default();
+    let new_lines: Vec<&str> = after.lines().collect();
+    let old_start = usize::from(!old_lines.is_empty());
+    let new_start = usize::from(!new_lines.is_empty());
+    let mut lines = Vec::with_capacity(1 + old_lines.len() + new_lines.len());
+    lines.push(format!(
+        "@@ -{old_start},{} +{new_start},{} @@",
+        old_lines.len(),
+        new_lines.len()
+    ));
+    for line in old_lines {
+        lines.push(format!("-{line}"));
+    }
+    for line in new_lines {
+        lines.push(format!("+{line}"));
+    }
+    lines.join("\n")
+}
+
+fn merge_tool_update(
+    tools: &mut HashMap<machina_domain::session::ToolCallId, ToolCardState>,
+    tool: acp::ToolUpdate,
+) -> (TurnUpdate, Vec<TurnUpdate>) {
+    let key = tool.id;
+    let tool_call_id = ToolCallId(key.clone());
+    let state = tools.entry(key).or_insert_with(|| ToolCardState {
+        title: String::new(),
+        status: ToolStatus::Running,
+        output: String::new(),
+    });
+    if let Some(title) = tool.title {
+        state.title = title;
+    }
+    if let Some(status) = tool.status {
+        state.status = map_tool_status(status);
+    }
+    let mut diffs = Vec::new();
+    if let Some(items) = tool.content {
+        if !items.output.is_empty() || items.diffs.is_empty() {
+            state.output = items.output.join("\n");
+        }
+        for diff in items.diffs {
+            diffs.push(TurnUpdate::Diff {
+                tool_call_id: tool_call_id.clone(),
+                path: diff.path.to_string_lossy().into_owned(),
+                patch: format_diff_patch(diff.before.as_deref(), &diff.after),
+            });
+        }
+    }
+    (
+        TurnUpdate::Tool {
+            tool_call_id,
+            title: state.title.clone(),
+            status: state.status,
+            output: state.output.clone(),
+        },
+        diffs,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tool_id(raw: &str) -> Result<machina_domain::session::ToolCallId, &'static str> {
+        machina_domain::session::ToolCallId::new(raw).map_err(|_| "invalid tool call id")
+    }
+
+    #[test]
+    fn merges_partial_tool_patches_and_distinguishes_omitted_vs_empty_content()
+    -> Result<(), &'static str> {
+        let id = tool_id("call-1")?;
+        let mut tools = HashMap::new();
+        let (first, diffs) = merge_tool_update(
+            &mut tools,
+            acp::ToolUpdate {
+                id: id.clone(),
+                title: Some("Inspect".to_owned()),
+                status: Some(acp::ToolStatus::Completed),
+                content: Some(acp::ToolItems {
+                    output: vec!["line 1".to_owned(), "line 2".to_owned()],
+                    diffs: Vec::new(),
+                }),
+            },
+        );
+        assert!(diffs.is_empty());
+        assert!(
+            first
+                == TurnUpdate::Tool {
+                    tool_call_id: ToolCallId(id.clone()),
+                    title: "Inspect".to_owned(),
+                    status: ToolStatus::Completed,
+                    output: "line 1\nline 2".to_owned(),
+                }
+        );
+
+        let (status_only, _) = merge_tool_update(
+            &mut tools,
+            acp::ToolUpdate {
+                id: id.clone(),
+                title: None,
+                status: Some(acp::ToolStatus::Failed),
+                content: None,
+            },
+        );
+        assert!(
+            status_only
+                == TurnUpdate::Tool {
+                    tool_call_id: ToolCallId(id.clone()),
+                    title: "Inspect".to_owned(),
+                    status: ToolStatus::Failed,
+                    output: "line 1\nline 2".to_owned(),
+                }
+        );
+
+        let (content_only, _) = merge_tool_update(
+            &mut tools,
+            acp::ToolUpdate {
+                id: id.clone(),
+                title: None,
+                status: None,
+                content: Some(acp::ToolItems {
+                    output: vec!["updated".to_owned()],
+                    diffs: Vec::new(),
+                }),
+            },
+        );
+        assert!(
+            content_only
+                == TurnUpdate::Tool {
+                    tool_call_id: ToolCallId(id.clone()),
+                    title: "Inspect".to_owned(),
+                    status: ToolStatus::Failed,
+                    output: "updated".to_owned(),
+                }
+        );
+
+        let (explicit_empty, _) = merge_tool_update(
+            &mut tools,
+            acp::ToolUpdate {
+                id: id.clone(),
+                title: None,
+                status: None,
+                content: Some(acp::ToolItems {
+                    output: Vec::new(),
+                    diffs: Vec::new(),
+                }),
+            },
+        );
+        assert!(
+            explicit_empty
+                == TurnUpdate::Tool {
+                    tool_call_id: ToolCallId(id),
+                    title: "Inspect".to_owned(),
+                    status: ToolStatus::Failed,
+                    output: String::new(),
+                }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn forwards_diff_only_tool_updates_without_erasing_prior_output() -> Result<(), &'static str> {
+        let id = tool_id("edit-1")?;
+        let mut tools = HashMap::new();
+        let _ = merge_tool_update(
+            &mut tools,
+            acp::ToolUpdate {
+                id: id.clone(),
+                title: Some("Edit file".to_owned()),
+                status: Some(acp::ToolStatus::Completed),
+                content: Some(acp::ToolItems {
+                    output: vec!["applied".to_owned()],
+                    diffs: Vec::new(),
+                }),
+            },
+        );
+        let path = if cfg!(windows) {
+            PathBuf::from("C:\\repo\\src\\lib.rs")
+        } else {
+            PathBuf::from("/repo/src/lib.rs")
+        };
+        let (tool, diffs) = merge_tool_update(
+            &mut tools,
+            acp::ToolUpdate {
+                id: id.clone(),
+                title: None,
+                status: None,
+                content: Some(acp::ToolItems {
+                    output: Vec::new(),
+                    diffs: vec![acp::Diff {
+                        path: path.clone(),
+                        before: Some("old".to_owned()),
+                        after: "new".to_owned(),
+                    }],
+                }),
+            },
+        );
+        assert!(
+            tool == TurnUpdate::Tool {
+                tool_call_id: ToolCallId(id.clone()),
+                title: "Edit file".to_owned(),
+                status: ToolStatus::Completed,
+                output: "applied".to_owned(),
+            }
+        );
+        assert!(
+            diffs
+                == vec![TurnUpdate::Diff {
+                    tool_call_id: ToolCallId(id),
+                    path: path.to_string_lossy().into_owned(),
+                    patch: "@@ -1,1 +1,1 @@\n-old\n+new".to_owned(),
+                }]
+        );
+        Ok(())
     }
 }

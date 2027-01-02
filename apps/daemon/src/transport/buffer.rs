@@ -4,7 +4,8 @@
 use crate::transport::HostChannel;
 use machina_domain::session::SessionScope as ScopeKey;
 use machina_ipc_protocol::{
-    CatalogQuery, CatalogReply, CommandFrame, EventFrame, SessionError, SessionScope,
+    CatalogQuery, CatalogReply, CommandFrame, EventFrame, HostSessionSnapshot, SessionError,
+    SessionScope,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -179,6 +180,13 @@ where
 
     pub async fn submit(&self, command: CommandFrame) -> Result<(), SessionError> {
         self.service.submit(command).await
+    }
+
+    pub async fn snapshot(
+        &self,
+        scope: &SessionScope,
+    ) -> Result<HostSessionSnapshot, SessionError> {
+        self.service.snapshot(scope).await
     }
 
     pub(super) fn owns_attachments(&self) -> bool {

@@ -1,5 +1,6 @@
 //! Hidden integration harness. Build machina-daemon, then run this example
 //! with its absolute executable path. Append --stdio for JSONL shell requests.
+//! Optionally set OFFLINE_NODE to override the default `node` executable on PATH.
 use machina_desktop_tauri::{HostBridgeState, build_app};
 use machina_platform::{AuthSecret, LocalEndpoint};
 use serde_json::{Value, json};
@@ -22,11 +23,16 @@ mod interruption;
 #[path = "offline_route/providers.rs"]
 mod providers;
 
+#[cfg(windows)]
 fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
-    #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x08000000);
     command
+}
+
+#[cfg(not(windows))]
+fn hidden(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    Command::new(program)
 }
 
 fn peer() -> Result<()> {
@@ -38,7 +44,8 @@ fn peer() -> Result<()> {
     if let Some(path) = env::var_os("OFFLINE_INTERRUPT") {
         return interruption::peer(Path::new(&path), log);
     }
-    let status = hidden(env::var_os("OFFLINE_NODE").ok_or("node")?)
+    let node = env::var_os("OFFLINE_NODE").unwrap_or_else(|| "node".into());
+    let status = hidden(node)
         .current_dir(root)
         .args(["--import", "tsx", "scripts/agent-session/peer.mts"])
         .stderr(log)
@@ -63,6 +70,7 @@ fn shell() -> Result<()> {
                 | "agent_host_submit"
                 | "agent_host_next"
                 | "agent_host_cancel_next"
+                | "agent_host_snapshot"
         ) {
             return Err("unknown command".into());
         }

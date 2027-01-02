@@ -80,6 +80,7 @@ export function applyDisconnectSession(state: LiveSessionState, reason: string):
       ...state,
       turns,
       activeTurn: null,
+      activeTurnSteerable: false,
       stopPending: false,
       connectionStatus: "disconnected",
       notice,
@@ -122,6 +123,7 @@ export function applyLiveEventFrame(state: LiveSessionState, frame: EventFrame):
         state: {
           ...advanced,
           connectionStatus: "ready",
+          sessionEstablished: true,
           resyncRequired: false,
           canResync: false,
           sessionError: null,
@@ -184,19 +186,23 @@ export function foldSessionSnapshot(
   }
   const sameAttempt = isSameSession(snapshot.scope, scope);
   let state = createEmptyLiveSession(scope, modelOptions);
-  if (snapshot.capabilities) state = { ...state, capabilities: snapshot.capabilities };
+  const initialCaps = snapshot.capabilities ?? existingState?.capabilities;
+  if (initialCaps) state = { ...state, capabilities: initialCaps };
   if (snapshot.model !== undefined) state = { ...state, model: snapshot.model };
   const seenEvents = new Set<string>();
   const openRequests = new Map<string, HistoricalRequest>();
   const inputAnswers = new Map<string, string>();
   const consumedDraftBySubmission = new Map<string, string>();
   let snapshotDraft: string | null = snapshot.draft ?? null;
+  let established = snapshot.resumeAfter > 0 || (existingState?.sessionEstablished ?? false);
 
   for (const record of snapshot.records) {
     if (toConversationKey(record.frame.scope) !== conversationKey) continue;
     if (record.kind === "intent") {
       const cmd = record.frame.command;
-      if (cmd.kind === "saveDraft") {
+      if (cmd.kind === "start" || cmd.kind === "resume") {
+        established = true;
+      } else if (cmd.kind === "saveDraft") {
         snapshotDraft = cmd.text;
       } else if (cmd.kind === "input") {
         state = recordTurnIdentities(state, cmd.turn);
@@ -216,6 +222,7 @@ export function foldSessionSnapshot(
     const eventKey = `${toSessionKey(record.frame.scope)}#${record.frame.sequence}`;
     if (seenEvents.has(eventKey)) continue;
     seenEvents.add(eventKey);
+    established = true;
     const ev = record.frame.event;
     if (ev.kind === "ready") {
       state = { ...state, capabilities: ev.capabilities, model: ev.model };
@@ -271,12 +278,15 @@ export function foldSessionSnapshot(
     ...state,
     connectionStatus: sameAttempt ? "ready" : "connecting",
     lastEventSequence: sameAttempt ? snapshot.resumeAfter : 0,
+    lastHostSnapshotSequence: 0,
     resumeCursor: Math.max(snapshot.resumeAfter, existingState?.resumeCursor ?? 0),
+    sessionEstablished: established,
     journalOffset: snapshot.journalOffset ?? snapshot.records.length,
     resyncRequired: false,
     canResync: false,
     pending: null,
     activeTurn: null,
+    activeTurnSteerable: false,
     stopPending: false,
   };
   return {

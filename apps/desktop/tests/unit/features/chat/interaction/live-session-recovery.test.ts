@@ -618,13 +618,23 @@ describe("cold restore identity allocation, draft-save races, and cursor separat
     ]);
   });
 
+  const submitIntent = (turn: TurnRef, text: string) => ({
+    kind: "intent" as const,
+    frame: decodeCommandFrame({
+      protocolVersion: 1,
+      scope: WSL,
+      command: { kind: "submit", turn, mode: "send", text, attachments: [] },
+    }),
+  });
+
   it("never falls back to Start or replays when Resume is rejected", async () => {
     const client = createScriptedHostClient();
+    const unconfirmed = makeTurn("t-unconf", "s-unconf");
     client.setSnapshot(WSL_A2, {
       scope: WSL,
       resumeAfter: 7,
       capabilities: FULL_CAPS,
-      records: [],
+      records: [submitIntent(unconfirmed, "do not replay")],
     });
     client.setSubmitHandler((frame) =>
       frame.command.kind === "resume"
@@ -645,5 +655,118 @@ describe("cold restore identity allocation, draft-save races, and cursor separat
     ]);
     expect(controller.getSessionState(WSL_A2).connectionStatus).toBe("disconnected");
     expect(controller.getSessionState(WSL_A2).sessionError).toBe("conflict");
+  });
+
+  it("resumes with after 0 after Start succeeds even before Ready arrives", async () => {
+    const client = createScriptedHostClient();
+    client.setSnapshot(WSL_A2, {
+      scope: WSL,
+      resumeAfter: 0,
+      capabilities: FULL_CAPS,
+      records: [
+        {
+          kind: "intent",
+          frame: decodeCommandFrame({
+            protocolVersion: 1,
+            scope: WSL,
+            command: { kind: "start", model: null, mcpServers: [] },
+          }),
+        },
+      ],
+    });
+    const controller = createLiveSessionController({
+      hostClient: client,
+      snapshotSource: client.snapshotSource,
+      draftSaveDebounceMs: 0,
+    });
+    activeControllers.push(controller);
+
+    await controller.connectSession(WSL_A2, { capabilities: FULL_CAPS });
+    await flushMicrotasks();
+    expect(client.getRecordedCommands().map((c) => c.command)).toEqual([
+      { kind: "resume", after: 0 },
+    ]);
+    expect(controller.getSessionState(WSL_A2).connectionStatus).toBe("ready");
+  });
+
+  it("reconciles exact unconfirmed turn after reload via late ack or direct text without resending or reopening sealed turns", async () => {
+    for (const startWithAck of [true, false]) {
+      const client = createScriptedHostClient();
+      const completedTurn = makeTurn("t-done", "s-done");
+      const unconfirmedTurn = makeTurn("t-unconf", "s-unconf");
+      client.setSnapshot(WSL_A2, {
+        scope: WSL,
+        resumeAfter: 3,
+        capabilities: FULL_CAPS,
+        records: [
+          submitIntent(completedTurn, "done"),
+          {
+            kind: "event",
+            frame: makeEvent(WSL, 2, {
+              kind: "turn",
+              turn: completedTurn,
+              update: { kind: "completed", reason: "endTurn" },
+            }),
+          },
+          submitIntent(unconfirmedTurn, "pending"),
+        ],
+      });
+      const controller = createLiveSessionController({
+        hostClient: client,
+        snapshotSource: client.snapshotSource,
+        draftSaveDebounceMs: 0,
+      });
+      activeControllers.push(controller);
+
+      await controller.connectSession(WSL_A2, { capabilities: FULL_CAPS });
+      await flushMicrotasks();
+      expect(controller.getSessionState(WSL_A2).turns[1]?.status).toBe("uncertain_delivery");
+      expect(controller.getSessionState(WSL_A2).turns[1]?.sealed).toBe(true);
+
+      let seq = 1;
+      if (startWithAck) {
+        client.enqueueEvent(
+          makeEvent(WSL_A2, seq++, {
+            kind: "turn",
+            turn: unconfirmedTurn,
+            update: { kind: "delivery", state: "acknowledged" },
+          }),
+        );
+      }
+      client.enqueueEvent(
+        makeEvent(WSL_A2, seq++, {
+          kind: "turn",
+          turn: unconfirmedTurn,
+          update: { kind: "text", delta: "continued" },
+        }),
+      );
+      client.enqueueEvent(
+        makeEvent(WSL_A2, seq++, {
+          kind: "turn",
+          turn: unconfirmedTurn,
+          update: { kind: "completed", reason: "endTurn" },
+        }),
+      );
+      client.enqueueEvent(
+        makeEvent(WSL_A2, seq++, {
+          kind: "turn",
+          turn: completedTurn,
+          update: { kind: "text", delta: "should-reject" },
+        }),
+      );
+      await flushMicrotasks();
+
+      const st = controller.getSessionState(WSL_A2);
+      expect(client.getRecordedCommands().map((c) => c.command)).toEqual([
+        { kind: "resume", after: 3 },
+      ]);
+      expect(st.turns[0]?.text).toBe("");
+      expect(st.turns[0]?.sealed).toBe(true);
+      expect(st.turns[1]?.text).toBe("continued");
+      expect(st.turns[1]?.delivery).toBe("acknowledged");
+      expect(st.turns[1]?.status).toBe("completed");
+      expect(st.turns[1]?.sealed).toBe(true);
+      expect(st.rejectedEventCount).toBe(1);
+    }
   });
 });

@@ -3,6 +3,7 @@ import type {
   CommandFrame,
   SendMode,
   ServerId,
+  SessionError,
   SessionScope,
   TurnRef,
 } from "../../../bindings/bindings";
@@ -48,9 +49,14 @@ export function buildConnectCommand(
   canResume: boolean,
   model: Extract<CommandFrame["command"], { kind: "start" }>["model"],
   mcpServers: readonly ServerId[] | undefined,
+  established = false,
 ): CommandFrame["command"] {
-  if (after > 0 && canResume) return { kind: "resume", after };
+  if ((after > 0 || established) && canResume) return { kind: "resume", after };
   return { kind: "start", model, mcpServers: [...(mcpServers ?? [])] };
+}
+
+export function canResyncSource(source?: SessionSnapshotSource): boolean {
+  return source !== undefined && source.supportsResync !== false;
 }
 
 export async function submitValidatedTurn(
@@ -95,6 +101,14 @@ export async function submitValidatedTurn(
   return true;
 }
 
+export function dispatchDisconnected(
+  ctx: TransportLoopContext,
+  scope: SessionScope,
+  error: SessionError,
+): void {
+  ctx.dispatch({ type: "set_connection_status", scope, status: "disconnected", error });
+}
+
 export async function loadValidatedSnapshot(
   ctx: TransportLoopContext,
   scope: SessionScope,
@@ -106,12 +120,7 @@ export async function loadValidatedSnapshot(
   const loaded = await ctx.snapshotSource.load(scope, signal);
   if (signal.aborted || ctx.isDisposed() || isSupersededScope(ctx.getStore(), scope)) return false;
   if (!loaded.ok) {
-    ctx.dispatch({
-      type: "set_connection_status",
-      scope,
-      status: "disconnected",
-      error: loaded.error,
-    });
+    dispatchDisconnected(ctx, scope, loaded.error);
     return false;
   }
   // A first connection may have no history. A sequence gap needs a snapshot.
@@ -133,12 +142,7 @@ export async function loadValidatedSnapshot(
       scope,
       reason: err instanceof Error ? err.message : "Rejected malformed snapshot.",
     });
-    ctx.dispatch({
-      type: "set_connection_status",
-      scope,
-      status: "disconnected",
-      error: "stale",
-    });
+    dispatchDisconnected(ctx, scope, "stale");
     return false;
   }
 }
@@ -203,7 +207,7 @@ export async function runSessionEventLoop(
             type: "mark_stale",
             scope,
             reason: formatSessionError("stale"),
-            canResync: ctx.snapshotSource !== undefined,
+            canResync: canResyncSource(ctx.snapshotSource),
           });
         } else {
           ctx.dispatch({
@@ -232,7 +236,7 @@ export async function runSessionEventLoop(
           type: "mark_stale",
           scope,
           reason,
-          canResync: ctx.snapshotSource !== undefined,
+          canResync: canResyncSource(ctx.snapshotSource),
         });
         break;
       }

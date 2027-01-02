@@ -5,6 +5,7 @@ import type {
   CatalogEntry,
   CommandFrame,
   EventFrame,
+  HostSessionSnapshot,
   SessionScope,
   SessionCommand,
   SessionError,
@@ -21,6 +22,7 @@ export type AgentHostClient = {
   discover(query: CatalogQuery): Promise<HostResult<CatalogReply>>;
   submit(frame: CommandFrame): Promise<HostResult<void>>;
   next(scope: SessionScope, after: number, signal: AbortSignal): Promise<HostResult<EventFrame>>;
+  snapshot?(scope: SessionScope): Promise<HostResult<HostSessionSnapshot>>;
 };
 
 export type AgentSelection = {

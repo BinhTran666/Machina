@@ -1,8 +1,8 @@
 //! Native launch configuration. Webviews cannot choose endpoints or credentials.
 use crate::{AgentHostBridge, BridgeFuture, HostBridgeState, RemoteHostBridge};
 use machina_ipc_protocol::{
-    CatalogQuery, CatalogReply, CommandFrame, EventFrame, PROTOCOL_VERSION, SessionError,
-    SessionScope,
+    CatalogQuery, CatalogReply, CommandFrame, EventFrame, HostSessionSnapshot, PROTOCOL_VERSION,
+    SessionError, SessionScope,
 };
 use machina_platform::{
     AuthSecret, ClientRole, DEFAULT_MAX_FRAME_BYTES, ExecutionHost, HandshakeConfig, LocalEndpoint,
@@ -113,5 +113,41 @@ impl AgentHostBridge for Connection {
                 .next(scope, after, cancel)
                 .await
         })
+    }
+    fn snapshot(&self, scope: SessionScope) -> BridgeFuture<'_, HostSessionSnapshot> {
+        Box::pin(async move { self.connected(&scope.host).await?.snapshot(scope).await })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use machina_ipc_protocol::{AttemptId, DistroId, WorktreeId};
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn local_windows_connection_rejects_wsl_discovery_before_connecting()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let secret = dir.path().join("secret");
+        AuthSecret::generate()?.write_private_file(&secret)?;
+        let endpoint = LocalEndpoint::ephemeral(dir.path(), "wsl-reject")?;
+        let state = HostBridgeState::local(endpoint, &secret)?;
+        let err = state
+            .discover(CatalogQuery {
+                protocol_version: machina_ipc_protocol::ProtocolVersion,
+                host: machina_ipc_protocol::ExecutionHost::Wsl {
+                    distro: DistroId::try_from("Ubuntu".to_owned())
+                        .map_err(|_| "invalid distro")?,
+                },
+                worktree_id: WorktreeId::try_from("project".to_owned())
+                    .map_err(|_| "invalid worktree")?,
+                attempt_id: AttemptId::try_from("p1".to_owned()).map_err(|_| "invalid attempt")?,
+            })
+            .await
+            .err()
+            .ok_or("expected WSL discovery to fail on native Windows connection")?;
+        assert_eq!(err, SessionError::Unavailable);
+        Ok(())
     }
 }

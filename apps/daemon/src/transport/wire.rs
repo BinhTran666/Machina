@@ -1,6 +1,8 @@
 //! Wire helpers and closed error mappings for daemon transport.
 
-use machina_ipc_protocol::{ExecutionHost as WireHost, SessionError, SessionScope};
+use machina_ipc_protocol::{
+    ExecutionHost as WireHost, ProtocolVersion, SessionError, SessionScope,
+};
 use machina_platform::{ExecutionHost as PlatformHost, TransportError};
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +12,14 @@ use serde::{Deserialize, Serialize};
 pub struct NextRequestPayload {
     pub scope: SessionScope,
     pub after: u32,
+}
+
+/// Typed payload carried by [`machina_platform::RpcOperation::Snapshot`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotRequestPayload {
+    pub protocol_version: ProtocolVersion,
+    pub scope: SessionScope,
 }
 
 #[must_use]

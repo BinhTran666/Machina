@@ -213,6 +213,17 @@ function createFixtureClient(mode: "active" | "disconnected"): AgentHostClient {
     }
     if (command === "agent_host_submit") return null;
     if (command === "agent_host_cancel_next") return null;
+    if (command === "agent_host_snapshot") {
+      if (mode === "disconnected") throw "unavailable";
+      return {
+        protocolVersion: 1,
+        scope: decodeSessionScope(args.scope),
+        sequence: 0,
+        capabilities: FIXTURE_CAPS,
+        model: initialModel,
+        activeTurn: null,
+      };
+    }
     if (command === "agent_host_next") {
       const scope = decodeSessionScope(args.scope);
       const after = typeof args.after === "number" ? args.after : 0;

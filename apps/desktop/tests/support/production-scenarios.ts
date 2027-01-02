@@ -19,7 +19,7 @@ export async function openWorktreeAndStartSession(
   await expect(page.locator('[data-slot="header-demo-badge"]')).toHaveCount(0);
   await expect(page.locator('[data-slot="status-bar-demo-label"]')).toHaveCount(0);
 
-  await page.getByLabel("Worktree path or ID").fill(options.worktreeId);
+  await page.getByLabel("Worktree ID").fill(options.worktreeId);
   if (options.wslDistro) {
     await page.getByLabel("Execution host").selectOption("__custom_wsl__");
     await page.getByLabel("WSL distribution").fill(options.wslDistro);

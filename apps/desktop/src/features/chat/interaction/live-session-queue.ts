@@ -137,6 +137,9 @@ export function validateLiveSubmit(
       return { ok: false, reason: "Steering is not supported by this session." };
     }
     if (!state.activeTurn) return { ok: false, reason: "There is no active turn to steer." };
+    if (!state.activeTurnSteerable || state.stopPending) {
+      return { ok: false, reason: "The active turn cannot be steered right now." };
+    }
   }
   if (mode === "send" && state.activeTurn) {
     return { ok: false, reason: "A turn is already active. Wait, stop, queue, or steer instead." };

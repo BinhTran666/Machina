@@ -1,6 +1,7 @@
 use machina_desktop_tauri::{AgentHostBridge, BridgeFuture, HostBridgeState};
 use machina_ipc_protocol::{
-    CatalogQuery, CatalogReply, CommandFrame, EventFrame, RequestId, SessionError, SessionScope,
+    CatalogQuery, CatalogReply, CommandFrame, EventFrame, HostSessionSnapshot, RequestId,
+    SessionError, SessionScope,
 };
 use serde_json::json;
 use std::{
@@ -126,6 +127,10 @@ impl AgentHostBridge for ControlledBridge {
                 }
             }
         })
+    }
+
+    fn snapshot(&self, _scope: SessionScope) -> BridgeFuture<'_, HostSessionSnapshot> {
+        Box::pin(async { Err(SessionError::Unavailable) })
     }
 }
 

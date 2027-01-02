@@ -64,7 +64,7 @@ The corresponding receipt carries the same scope. The tool subsequently reports 
 }
 ```
 
-The minimal trace uses an unknown provider with no recognized optional capabilities. The rich trace has five commands and fifteen events across two turns. Its second turn asks for input and ends with two text chunks. Additional cases exercise queueing, steering, stopping, resumption and error reporting.
+The minimal trace uses an unknown provider with no recognized optional capabilities. The rich trace has five commands and fifteen events across two turns. Its second turn asks for input and ends with two text chunks. Additional cases exercise queueing, steering, stopping, resumption, error reporting and read-only `HostSessionSnapshot` responses (`agent_host_snapshot`, see [decision 0001](decisions/0001-read-only-host-session-snapshot.md)).
 
 The [Rust protocol](../crates/machina-ipc-protocol/src/lib.rs) owns the wire types. Reject incompatible versions, unknown commands, extra mutation fields and invalid identities. Ignore unrecognized descriptive event fields and capability names. Unknown event kinds require explicit handling before use. Project incoming JSON through the [desktop decoders](../apps/desktop/src/features/chat/session-frames.ts) before it reaches the controller. Report closed error codes without logging raw frames or decoder inputs.
 

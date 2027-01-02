@@ -156,7 +156,8 @@ function ConnectedWorkbench({
     setWorkspace((prev) => advanceSessionAttempt(prev, { worktreeId, sessionId }).state);
   }, []);
 
-  const allowWslOption = localHost.kind === "windows";
+  // Native connection binds to the local host until a WSL relay route is wired.
+  const allowWslOption = false;
 
   const renderSession = useCallback(
     (context: SessionContext) => {
@@ -209,13 +210,16 @@ function ConnectedWorkbench({
     />
   );
 
-  const navigatorFooter = (
+  const navigatorFooter = ({ closeOverlays }: { readonly closeOverlays: () => void }) => (
     <Button
       variant="outline"
       size="sm"
       data-open-worktree-button
       className="w-full justify-start"
-      onClick={() => setAddingWorktree(true)}
+      onClick={() => {
+        closeOverlays();
+        setAddingWorktree(true);
+      }}
     >
       <FolderPlus aria-hidden className="size-3.5" />
       Add worktree

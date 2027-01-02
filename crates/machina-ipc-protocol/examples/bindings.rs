@@ -46,6 +46,9 @@ fn main() {
         SessionError,
         TurnUpdate,
         SessionEvent,
-        EventFrame
+        EventFrame,
+        ActiveTurnState,
+        ActiveTurnSnapshot,
+        HostSessionSnapshot
     );
 }

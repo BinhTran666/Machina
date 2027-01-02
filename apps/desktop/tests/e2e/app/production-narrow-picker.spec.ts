@@ -113,4 +113,49 @@ appTest.describe("real mounted entry narrow active provider regression", () => {
       }
     },
   );
+
+  appTest(
+    "closes narrow overlay drawer on Add worktree and scrolls launch form at 420x450",
+    async ({ openDesktopApp }) => {
+      const bridge = createProgrammableHostBridge();
+      try {
+        const { page, assertNoErrors } = await openDesktopApp({
+          backend: bridge.backend,
+          viewport: { width: 390, height: 760 },
+        });
+        await openWorktreeAndStartSession(page, {
+          worktreeId: "configured-wt-id",
+          providerLabel: "OpenCode Work",
+        });
+
+        await page
+          .getByRole("button", { name: /navigator/i })
+          .first()
+          .click();
+        await appExpect(page.locator('[data-slot="workbench-navigator-overlay"]')).toBeVisible();
+        await page.locator("[data-open-worktree-button]").click();
+        await appExpect(page.locator('[data-slot="workbench-navigator-overlay"]')).toHaveCount(0);
+        const input = page.getByLabel("Worktree ID");
+        await appExpect(input).toBeVisible();
+        await input.fill("second-wt");
+
+        await page.setViewportSize({ width: 420, height: 450 });
+        await input.fill("");
+        const submit = page
+          .locator('[data-slot="worktree-launch-panel"]')
+          .getByRole("button", { name: "Open worktree" });
+        await submit.scrollIntoViewIfNeeded();
+        await submit.click();
+        await appExpect(page.getByText("Enter a non-empty worktree ID.")).toBeVisible();
+        await submit.scrollIntoViewIfNeeded();
+        await appExpect(submit).toBeInViewport();
+        await input.fill("second-wt");
+        await submit.click();
+        await appExpect(page.locator("[data-agent-picker-panel]")).toBeVisible();
+        assertNoErrors();
+      } finally {
+        bridge.close();
+      }
+    },
+  );
 });

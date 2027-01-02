@@ -57,7 +57,7 @@ export type WorkbenchProps = {
   onRetryHost?: (hostId: string) => void;
   onNewSession?: () => void;
   emptyState?: ReactNode;
-  navigatorFooter?: ReactNode;
+  navigatorFooter?: ReactNode | ((controls: { readonly closeOverlays: () => void }) => ReactNode);
   density?: WorkbenchDensity;
   demoLabel?: string | null;
   loadingDelayMs?: number;
@@ -185,7 +185,9 @@ export function Workbench({
       showLoadingSpinner={false}
       showWorkspaceSections={isTabsMode}
       showTopUtilityBar={isTabsMode && !onClose}
-      footerSlot={navigatorFooter}
+      footerSlot={
+        typeof navigatorFooter === "function" ? navigatorFooter({ closeOverlays }) : navigatorFooter
+      }
       {...(isTabsMode && !onClose
         ? {
             onToggleCollapse: handleToggleNavigator,

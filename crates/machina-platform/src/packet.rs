@@ -17,6 +17,7 @@ pub enum RpcOperation {
     Submit,
     Next,
     CancelNext,
+    Snapshot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -20,22 +20,35 @@ type PersistedConversation = {
   readonly records: readonly SessionSnapshotRecord[];
 };
 
-type PersistedJournal = Readonly<Record<string, PersistedConversation>>;
+function parseResumeAfter(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff
+    ? value
+    : 0;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 function readPersistedJournal(storage: Storage | null): Map<string, PersistedConversation> {
   const map = new Map<string, PersistedConversation>();
   if (!storage) return map;
+  let parsed: unknown;
   try {
     const raw = storage.getItem(JOURNAL_STORAGE_KEY);
     if (!raw) return map;
-    const parsed = JSON.parse(raw) as PersistedJournal;
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return map;
-    for (const [key, entry] of Object.entries(parsed)) {
-      if (!entry || !Array.isArray(entry.records)) continue;
+    parsed = JSON.parse(raw);
+  } catch {
+    return new Map();
+  }
+  if (!isPlainRecord(parsed)) return map;
+  for (const [key, entry] of Object.entries(parsed)) {
+    if (!isPlainRecord(entry) || !Array.isArray(entry.records)) continue;
+    try {
       const scope = decodeSessionScope(entry.scope);
       const records: SessionSnapshotRecord[] = [];
       for (const rec of entry.records) {
-        if (!rec || typeof rec !== "object") continue;
+        if (!isPlainRecord(rec)) continue;
         if (rec.kind === "intent") {
           records.push({ kind: "intent", frame: decodeCommandFrame(rec.frame) });
         } else if (rec.kind === "event") {
@@ -44,12 +57,12 @@ function readPersistedJournal(storage: Storage | null): Map<string, PersistedCon
       }
       map.set(key, {
         scope,
-        resumeAfter: typeof entry.resumeAfter === "number" ? entry.resumeAfter : 0,
+        resumeAfter: parseResumeAfter(entry.resumeAfter),
         records,
       });
+    } catch {
+      // reason: skip a corrupted conversation entry without discarding valid cached sessions.
     }
-  } catch {
-    return new Map();
   }
   return map;
 }
@@ -90,6 +103,7 @@ export function createSessionJournalCache(
 ): SessionJournalCache {
   const storage = options?.storage ?? null;
   const externalSnapshotSource = options?.externalSnapshotSource;
+  const innerSnapshot = inner.snapshot?.bind(inner);
   const conversations = readPersistedJournal(storage);
 
   const persist = () => writePersistedJournal(storage, conversations);
@@ -166,9 +180,17 @@ export function createSessionJournalCache(
       }
       return result;
     },
+    ...(innerSnapshot
+      ? {
+          snapshot(scope: SessionScope) {
+            return innerSnapshot(decodeSessionScope(scope));
+          },
+        }
+      : {}),
   };
 
   const snapshotSource: SessionSnapshotSource = {
+    supportsResync: externalSnapshotSource !== undefined,
     async load(scope, signal) {
       if (externalSnapshotSource) {
         const external = await externalSnapshotSource.load(scope, signal);

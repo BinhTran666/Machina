@@ -19,7 +19,8 @@ pub fn build_app<R: tauri::Runtime>(
             commands::agent_host_discover,
             commands::agent_host_submit,
             commands::agent_host_next,
-            commands::agent_host_cancel_next
+            commands::agent_host_cancel_next,
+            commands::agent_host_snapshot
         ])
 }
 

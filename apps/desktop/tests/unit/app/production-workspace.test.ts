@@ -108,15 +108,17 @@ describe("production workspace state and persistence", () => {
       host: { kind: "windows" },
     });
     expect(withWin.worktrees).toHaveLength(1);
-    expect(withWin.selection).toEqual({ worktreeId: "Oak/a", sessionId: "session-1" });
+    const firstSessionId = withWin.selection?.sessionId ?? "";
+    expect(withWin.selection).toEqual({ worktreeId: "Oak/a", sessionId: firstSessionId });
+    expect(firstSessionId.length).toBeGreaterThan(0);
 
     const withSecond = addSessionToWorktree(withWin, "Oak/a");
-    expect(withSecond.sessionId).toBe("session-2");
+    expect(withSecond.sessionId).not.toBe(firstSessionId);
     expect(withSecond.state.worktrees[0]?.sessions).toHaveLength(2);
 
     const bound = bindSessionScope(withSecond.state, {
       worktreeId: "Oak/a",
-      sessionId: "session-1",
+      sessionId: firstSessionId,
       selection: makeSelection({ kind: "windows" }),
     });
     expect(bound.scope?.attemptId).toBe("a1");
@@ -125,7 +127,7 @@ describe("production workspace state and persistence", () => {
 
     const reconnected = advanceSessionAttempt(bound.state, {
       worktreeId: "Oak/a",
-      sessionId: "session-1",
+      sessionId: firstSessionId,
     });
     expect(reconnected.scope?.attemptId).toBe("a2");
 
@@ -137,5 +139,82 @@ describe("production workspace state and persistence", () => {
     expect(restoredSession?.scope ? toSessionKey(restoredSession.scope) : "").not.toBe(
       reconnected.scope ? toSessionKey(reconnected.scope) : "",
     );
+  });
+
+  it("rejects malformed persisted hosts without leaking invalid objects into catalog projection", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(
+      "machina.desktop.workspace.v1",
+      JSON.stringify({
+        hosts: [{ kind: "windows" }],
+        worktrees: [
+          {
+            id: "bad-wt",
+            path: "bad-wt",
+            host: { kind: "invalid" },
+            sessions: [{ id: "s1", title: "Bad" }],
+          },
+        ],
+        selection: { worktreeId: "bad-wt", sessionId: "s1" },
+        nextSessionOrdinal: 2,
+      }),
+    );
+    const restored = restoreWorkspaceState(storage, { kind: "windows" });
+    expect(restored.worktrees).toEqual([]);
+    const catalog = toWorktreeCatalogState(restored, createLiveChatStore(), {
+      protocolVersion: 1,
+      os: "windows",
+      arch: "x86_64",
+    });
+    expect(catalog.kind).toBe("ready");
+    if (catalog.kind === "ready") {
+      expect(catalog.repositories).toEqual([]);
+    }
+  });
+
+  it("reopening a cross-host worktree reuses the existing entry and sessions instead of duplicating", () => {
+    const initial = createEmptyWorkspaceState({ kind: "windows" });
+    const withWin = openWorktreeInState(initial, {
+      worktreeId: "Oak/a",
+      host: { kind: "windows" },
+    });
+    const wslHost = decodeCatalogQuery({
+      protocolVersion: 1,
+      host: { kind: "wsl", distro: "Ubuntu" },
+      worktreeId: "Oak/a",
+      attemptId: "p1",
+    }).host;
+    const withWsl = openWorktreeInState(withWin, {
+      worktreeId: "Oak/a",
+      host: wslHost,
+    });
+    expect(withWsl.worktrees).toHaveLength(2);
+    const wslEntry = withWsl.worktrees[1];
+    const wslSessionId = wslEntry?.sessions[0]?.id;
+
+    const reopenedWsl = openWorktreeInState(withWsl, {
+      worktreeId: "Oak/a",
+      host: wslHost,
+    });
+    expect(reopenedWsl.worktrees).toHaveLength(2);
+    expect(reopenedWsl.selection).toEqual({
+      worktreeId: wslEntry?.id,
+      sessionId: wslSessionId,
+    });
+    expect(reopenedWsl.worktrees[1]?.sessions).toHaveLength(1);
+  });
+
+  it("generates distinct durable session IDs across fresh empty workspace caches", () => {
+    const first = openWorktreeInState(createEmptyWorkspaceState({ kind: "windows" }), {
+      worktreeId: "Oak/a",
+      host: { kind: "windows" },
+    });
+    const second = openWorktreeInState(createEmptyWorkspaceState({ kind: "windows" }), {
+      worktreeId: "Oak/a",
+      host: { kind: "windows" },
+    });
+    expect(first.selection?.sessionId).toBeDefined();
+    expect(second.selection?.sessionId).toBeDefined();
+    expect(first.selection?.sessionId).not.toBe(second.selection?.sessionId);
   });
 });

@@ -8,6 +8,7 @@
     "allow-agent-host-discover",
     "allow-agent-host-submit",
     "allow-agent-host-next",
-    "allow-agent-host-cancel-next"
+    "allow-agent-host-cancel-next",
+    "allow-agent-host-snapshot"
   ]
 }

@@ -1,6 +1,6 @@
 import { isBlankMessage } from "../keyboard-submission";
-import type { ChatReply } from "../session-contract";
 import { isSameSession, toConversationKey, toSessionKey } from "../session-identity";
+import { applyHostSnapshot } from "./live-host-snapshot";
 import type { LiveChatAction } from "./live-session-actions";
 import { formatSessionError } from "./live-session-errors";
 import {
@@ -27,6 +27,7 @@ import { applySubmitFailure } from "./live-turn-delivery";
 import {
   closePendingAsReceipt,
   createEmptyTurn,
+  matchesPending,
   recordTurnIdentities,
   transferUnsentFollowUps,
 } from "./live-turn-state";
@@ -41,14 +42,6 @@ export {
   validateLiveSessionMutable,
   validateLiveSubmit,
 };
-
-function matchesPending(state: LiveSessionState, reply: ChatReply): boolean {
-  return (
-    state.pending !== null &&
-    state.pending.request.requestId === reply.command.requestId &&
-    state.pending.turn.turnId === reply.command.turn.turnId
-  );
-}
 
 export function createLiveChatStore(): LiveChatStoreState {
   return { sessions: {}, activeScopesByConversation: {}, draftsByConversation: {} };
@@ -89,6 +82,8 @@ export function reduceLiveChatStore(
         const withCursor: LiveSessionState = {
           ...baseNext,
           resumeCursor: carriedResumeCursor,
+          sessionEstablished:
+            baseNext.sessionEstablished || (prevState?.sessionEstablished ?? false),
         };
         const { prev, next } = transferUnsentFollowUps(prevState, withCursor);
         const nextStore =
@@ -103,7 +98,10 @@ export function reduceLiveChatStore(
       return withSession(store, action.scope, {
         ...state,
         connectionStatus: action.status,
-        ...(action.status === "ready" ? { resyncRequired: false, canResync: false } : {}),
+        ...(action.status === "ready"
+          ? { resyncRequired: false, canResync: false, sessionEstablished: true }
+          : {}),
+        ...(action.established ? { sessionEstablished: true } : {}),
         ...(action.error !== undefined ? { sessionError: action.error } : {}),
       });
     case "apply_snapshot": {
@@ -136,6 +134,8 @@ export function reduceLiveChatStore(
       }
       return nextStore;
     }
+    case "apply_host_snapshot":
+      return withSession(store, action.scope, applyHostSnapshot(state, action.snapshot));
     case "record_rejected_event":
       return withSession(store, action.scope, {
         ...state,
@@ -207,6 +207,7 @@ export function reduceLiveChatStore(
         ...recorded,
         turns,
         activeTurn: action.turn,
+        activeTurnSteerable: true,
         notice: clearNotice ? { kind: "none" } : recorded.notice,
       });
       if (action.clearDraft) {

@@ -868,6 +868,87 @@ async fn relay_forwards_canonical_next_payload_and_rejects_wrong_host_or_version
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn relay_forwards_snapshot_for_bound_distro_and_rejects_mismatched_host_or_version()
+-> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let up_ep = LocalEndpoint::ephemeral(dir.path(), "snap-up")?;
+    let relay_ep = LocalEndpoint::ephemeral(dir.path(), "snap-rl")?;
+    let secret = AuthSecret::from_bytes([0x61; 32]);
+    let recorder = Arc::new(UpstreamRecorder::new());
+    let up_task = spawn_recording_upstream(
+        up_ep.clone(),
+        wsl_host("Ubuntu")?,
+        secret.clone(),
+        vec![ClientRole::Relay],
+        Arc::clone(&recorder),
+    )?;
+    let relay = WslRelay::bind_local(
+        relay_ep.clone(),
+        relay_cfg("Ubuntu", secret.clone(), secret.clone())?,
+        Arc::new(LocalEndpointUpstream::new(up_ep)),
+    )?;
+
+    let mut stream = connect_shell(&relay_ep, wsl_host("Ubuntu")?, secret).await?;
+    let make_snapshot = |version: u16, distro_name: &str| -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&json!({
+            "protocolVersion": version,
+            "scope": {
+                "host": { "kind": "wsl", "distro": distro_name },
+                "worktreeId": "Oak/a",
+                "providerId": "sample",
+                "profileId": 1,
+                "sessionId": "main",
+                "attemptId": "a1"
+            }
+        }))?)
+    };
+
+    let ubuntu = make_snapshot(1, "Ubuntu")?;
+    for (request_id, payload, expected) in [
+        (1, ubuntu.clone(), None),
+        (2, make_snapshot(1, "Debian")?, Some(SessionError::Stale)),
+        (
+            3,
+            make_snapshot(2, "Ubuntu")?,
+            Some(SessionError::Unsupported),
+        ),
+    ] {
+        write_request_packet(
+            &mut stream,
+            &RequestPacket {
+                protocol_version: 1,
+                request_id,
+                host: wsl_host("Ubuntu")?,
+                operation: RpcOperation::Snapshot,
+                payload,
+            },
+            4096,
+        )
+        .await?;
+        let resp = read_response_packet(&mut stream, 4096).await?;
+        match expected {
+            None => {
+                assert_eq!(resp.status, PacketStatus::Ok);
+                assert_eq!(resp.payload, ubuntu);
+                assert_eq!(
+                    recorder.take_payloads(),
+                    vec![(RpcOperation::Snapshot, ubuntu.clone())]
+                );
+            }
+            Some(err) => {
+                assert_eq!(resp.status, PacketStatus::Error);
+                assert_eq!(serde_json::from_slice::<SessionError>(&resp.payload)?, err);
+            }
+        }
+        assert_eq!(recorder.count(), 1);
+    }
+
+    relay.shutdown().await;
+    up_task.abort();
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stdio_bridge_exits_after_daemon_disconnect_while_stdin_stays_open() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let up_ep = LocalEndpoint::ephemeral(dir.path(), "bexit")?;

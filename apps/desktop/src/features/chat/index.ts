@@ -65,7 +65,12 @@ export {
   type LiveTurn,
   matchesPendingReply,
 } from "./session-contract";
-export { decodeCommandFrame, decodeEventFrame, isNextLiveEvent } from "./session-frames";
+export {
+  decodeCommandFrame,
+  decodeEventFrame,
+  decodeHostSessionSnapshot,
+  isNextLiveEvent,
+} from "./session-frames";
 export {
   type ChatSessionRef,
   isSameSession,

@@ -199,6 +199,7 @@ const ALLOWED_SHELL_PERMISSIONS = new Set([
   "allow-agent-host-submit",
   "allow-agent-host-next",
   "allow-agent-host-cancel-next",
+  "allow-agent-host-snapshot",
 ]);
 
 export function checkCapability(capability) {

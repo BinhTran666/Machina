@@ -69,6 +69,7 @@ test("window-wide and remote capabilities must fail", () => {
       "allow-agent-host-submit",
       "allow-agent-host-next",
       "allow-agent-host-cancel-next",
+      "allow-agent-host-snapshot",
     ],
   };
   checkCapability({ identifier: "shell", webviews: ["shell"], permissions: ["allow-shell-info"] });

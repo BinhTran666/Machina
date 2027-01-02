@@ -74,6 +74,7 @@ export function reconcileLiveTurnActivity(
   const state: LiveSessionState = {
     ...removeQueueMatch(clearUncertainNoticeForTurn(inputState, turnRef.turnId), turnRef.turnId),
     activeTurn: turnRef,
+    activeTurnSteerable: !inputState.stopPending,
   };
   const delivery = turn.delivery === "unconfirmed" ? "acknowledged" : turn.delivery;
   const waitingWithoutPending =
@@ -125,7 +126,11 @@ export function applyDeliveryUpdate(
         : turn.status;
     state = removeQueueMatch(state, turnRef.turnId);
     if (!isHistorical) {
-      state = { ...clearUncertainNoticeForTurn(state, turnRef.turnId), activeTurn: turnRef };
+      state = {
+        ...clearUncertainNoticeForTurn(state, turnRef.turnId),
+        activeTurn: turnRef,
+        activeTurnSteerable: !state.stopPending,
+      };
     }
     return {
       state: {
@@ -155,7 +160,9 @@ export function applyDeliveryUpdate(
     };
   }
 
-  if (matchesActive) state = { ...state, activeTurn: null, stopPending: false };
+  if (matchesActive) {
+    state = { ...state, activeTurn: null, activeTurnSteerable: false, stopPending: false };
+  }
   state = removeQueueMatch(state, turnRef.turnId);
   if (isNotSent) {
     const notice = makeNotSentNotice(turnRef.turnId, turn.prompt, turn.attachments);
@@ -219,6 +226,7 @@ export function applySubmitFailure(
     : matchesActive
       ? null
       : state.activeTurn;
+  const activeTurnSteerable = activeTurn === null ? false : state.activeTurnSteerable;
   const stopPending = !isSteer && matchesActive ? false : state.stopPending;
   const notice: LiveComposerNotice = uncertain
     ? makeUncertainNotice(action.turn.turnId, action.text, reason)
@@ -232,7 +240,10 @@ export function applySubmitFailure(
         retryCount: 0,
       };
   return {
-    state: pauseQueuedItems({ ...state, turns, activeTurn, stopPending, notice }, reason),
+    state: pauseQueuedItems(
+      { ...state, turns, activeTurn, activeTurnSteerable, stopPending, notice },
+      reason,
+    ),
     restoredDraft: !uncertain && action.mode !== "queue" ? action.text : undefined,
   };
 }

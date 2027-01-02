@@ -20,6 +20,7 @@ import {
   toSessionKey,
 } from "../../src/features/chat";
 import type { ControlledTauriBackend } from "./desktop-app-page";
+import { peerRouteCatalogEntry } from "./programmable-host-entries";
 
 const PEER_SCRIPT = fileURLToPath(
   new URL("../../../../scripts/agent-session/peer.mts", import.meta.url),
@@ -159,11 +160,11 @@ export function createPeerRouteBridge(options?: {
   const ensurePeerSession = async () => {
     if (peerSessionId !== null) return peerSessionId;
     await sendRpc("initialize", { protocolVersion: 1 });
-    const created = await sendRpc("session/new", {});
-    const sid = (created.result as { readonly sessionId?: string } | undefined)?.sessionId;
+    const sid = (
+      (await sendRpc("session/new", {})).result as { readonly sessionId?: string } | undefined
+    )?.sessionId;
     if (!sid) throw new Error("Peer did not return sessionId");
-    peerSessionId = sid;
-    return sid;
+    return (peerSessionId = sid);
   };
 
   const backend: ControlledTauriBackend = {
@@ -185,25 +186,7 @@ export function createPeerRouteBridge(options?: {
       if (command === "agent_host_discover") {
         const query = decodeCatalogQuery(args.query);
         discoveredQueries.push(query);
-        return decodeCatalogReply({
-          query,
-          entries: [
-            {
-              providerId: "opencode",
-              profileId: 1,
-              profileLabel: "Offline peer",
-              installation: "ready",
-              cliVersion: "1.2.3",
-              account: "unsupported",
-              source: "builtIn",
-              adapter: "ready",
-              adapterVersion: "1.2.3",
-              adapterAccount: "unknown",
-              capabilities: caps,
-              models: caps.modelSelection ? [{ modelId: "offline-model", efforts: [] }] : [],
-            },
-          ],
-        });
+        return decodeCatalogReply({ query, entries: [peerRouteCatalogEntry(caps)] });
       }
 
       if (command === "agent_host_submit") {
@@ -252,6 +235,20 @@ export function createPeerRouteBridge(options?: {
         return null;
       }
 
+      if (command === "agent_host_snapshot") {
+        const scope = decodeSessionScope(args.scope);
+        const convKey = toConversationKey(scope);
+        if (!startedConversations.has(convKey)) throw "stale";
+        const key = toSessionKey(scope);
+        return {
+          protocolVersion: 1,
+          scope,
+          sequence: (eventsByScope.get(key) ?? []).length,
+          capabilities: caps,
+          model: null,
+          activeTurn: activePrompt ? { turn: activePrompt.turn, state: "running" } : null,
+        };
+      }
       if (command === "agent_host_next") {
         const scope = decodeSessionScope(args.scope);
         commandOrder.push(`next:${scope.attemptId}:${String(args.after)}`);
@@ -276,7 +273,6 @@ export function createPeerRouteBridge(options?: {
       waiter.deferred.reject(reason);
     }
   };
-
   return {
     backend,
     getDeliveredPrompts: () => [...delivered],
@@ -290,8 +286,8 @@ export function createPeerRouteBridge(options?: {
     async close() {
       rejectAllWaiters("interrupted");
       child.stdin.end();
-      await new Promise<void>((resolve) => {
-        child.once("close", () => resolve());
+      await new Promise<void>((r) => {
+        child.once("close", () => r());
         child.kill();
       });
     },

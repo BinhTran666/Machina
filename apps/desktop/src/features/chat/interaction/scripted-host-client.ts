@@ -3,6 +3,7 @@ import type {
   CatalogReply,
   CommandFrame,
   EventFrame,
+  HostSessionSnapshot,
   SessionError,
   SessionScope,
 } from "../../../bindings/bindings";
@@ -25,6 +26,10 @@ export type SnapshotHandler = (
   scope: SessionScope,
 ) => Promise<HostResult<SessionSnapshot | null>> | HostResult<SessionSnapshot | null>;
 
+export type HostSnapshotHandler = (
+  scope: SessionScope,
+) => Promise<HostResult<HostSessionSnapshot>> | HostResult<HostSessionSnapshot>;
+
 export type ScriptedHostClient = AgentHostClient & {
   readonly snapshotSource: SessionSnapshotSource;
   readonly getRecordedCommands: () => readonly CommandFrame[];
@@ -36,6 +41,8 @@ export type ScriptedHostClient = AgentHostClient & {
   readonly setSubmitHandler: (handler: SubmitHandler | null) => void;
   readonly setSnapshot: (scope: SessionScope, snapshot: SessionSnapshot | null) => void;
   readonly setSnapshotHandler: (handler: SnapshotHandler | null) => void;
+  readonly setHostSnapshot: (scope: SessionScope, snapshot: HostSessionSnapshot | null) => void;
+  readonly setHostSnapshotHandler: (handler: HostSnapshotHandler | null) => void;
   readonly getPendingWaiterCount: (scope: SessionScope) => number;
   readonly onCommandRecorded: (listener: () => void) => () => void;
 };
@@ -49,10 +56,12 @@ export function createScriptedHostClient(): ScriptedHostClient {
   const queues = new Map<string, QueueEntry[]>();
   const waiters = new Map<string, Waiter[]>();
   const snapshots = new Map<string, SessionSnapshot>();
+  const hostSnapshots = new Map<string, HostSessionSnapshot>();
   const commandListeners = new Set<() => void>();
   let catalogReply: CatalogReply | null = null;
   let submitHandler: SubmitHandler | null = null;
   let snapshotHandler: SnapshotHandler | null = null;
+  let hostSnapshotHandler: HostSnapshotHandler | null = null;
 
   const notifyCommand = () => {
     for (const listener of commandListeners) listener();
@@ -117,6 +126,14 @@ export function createScriptedHostClient(): ScriptedHostClient {
     setSnapshotHandler: (handler) => {
       snapshotHandler = handler;
     },
+    setHostSnapshot: (scope, snapshot) => {
+      const key = toSessionKey(scope);
+      if (snapshot === null) hostSnapshots.delete(key);
+      else hostSnapshots.set(key, snapshot);
+    },
+    setHostSnapshotHandler: (handler) => {
+      hostSnapshotHandler = handler;
+    },
     getPendingWaiterCount: (scope) => waiters.get(toSessionKey(scope))?.length ?? 0,
     onCommandRecorded: (listener) => {
       commandListeners.add(listener);
@@ -143,6 +160,12 @@ export function createScriptedHostClient(): ScriptedHostClient {
       notifyCommand();
       if (submitHandler) return submitHandler(frame);
       return { ok: true, value: undefined };
+    },
+    async snapshot(scope: SessionScope): Promise<HostResult<HostSessionSnapshot>> {
+      if (hostSnapshotHandler) return hostSnapshotHandler(scope);
+      const snapshot = hostSnapshots.get(toSessionKey(scope));
+      if (!snapshot) return { ok: false, error: "unsupported" };
+      return { ok: true, value: snapshot };
     },
     next(
       scope: SessionScope,

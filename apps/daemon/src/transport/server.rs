@@ -3,7 +3,7 @@
 use crate::transport::{
     HostChannel,
     buffer::EventHub,
-    wire::{NextRequestPayload, execution_host_matches},
+    wire::{NextRequestPayload, SnapshotRequestPayload, execution_host_matches},
 };
 use machina_ipc_protocol::{
     CatalogQuery, CommandFrame, PROTOCOL_VERSION, SessionCommand, SessionError, SessionScope,
@@ -528,6 +528,41 @@ where
         RpcOperation::CancelNext => {
             error_response(packet.request_id, &config.bound_host, SessionError::Invalid)
         }
+        RpcOperation::Snapshot => {
+            dispatch_snapshot(packet.request_id, &packet.payload, config, hub, attached).await
+        }
+    }
+}
+
+async fn dispatch_snapshot<S>(
+    request_id: u64,
+    payload: &[u8],
+    config: &TransportServerConfig,
+    hub: &EventHub<S>,
+    attached: &Mutex<Vec<SessionScope>>,
+) -> ResponsePacket
+where
+    S: HostChannel + Send + Sync + 'static,
+{
+    let Ok(req) = serde_json::from_slice::<SnapshotRequestPayload>(payload) else {
+        return error_response(request_id, &config.bound_host, SessionError::Invalid);
+    };
+    if !execution_host_matches(&req.scope.host, &config.bound_host) {
+        return error_response(request_id, &config.bound_host, SessionError::Stale);
+    }
+    if hub.owns_attachments() && !attached.lock().is_ok_and(|a| a.contains(&req.scope)) {
+        return error_response(request_id, &config.bound_host, SessionError::Stale);
+    }
+    match hub.snapshot(&req.scope).await {
+        Ok(snapshot)
+            if snapshot.scope != req.scope
+                || (hub.owns_attachments()
+                    && !attached.lock().is_ok_and(|a| a.contains(&req.scope))) =>
+        {
+            error_response(request_id, &config.bound_host, SessionError::Stale)
+        }
+        Ok(snapshot) => ok_response(request_id, &config.bound_host, &snapshot),
+        Err(err) => error_response(request_id, &config.bound_host, err),
     }
 }
 

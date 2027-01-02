@@ -24,10 +24,10 @@ use machina_domain::session::{
     Conversation, SessionScope as Owner, WorktreeId as DomainWorktreeId,
 };
 use machina_ipc_protocol::{
-    Capabilities, CatalogEntry, CatalogQuery, CatalogReply, CommandFrame, Delivery, EventFrame,
-    EventOrder, ExecutionHost, ModelSelection, PermissionDecision, ProtocolVersion, RequestId,
-    SendMode, SessionCommand, SessionError, SessionEvent, SessionScope, StopReason, TurnRef,
-    TurnUpdate,
+    ActiveTurnSnapshot, ActiveTurnState, Capabilities, CatalogEntry, CatalogQuery, CatalogReply,
+    CommandFrame, Delivery, EventFrame, EventOrder, ExecutionHost, HostSessionSnapshot,
+    ModelSelection, PermissionDecision, ProtocolVersion, RequestId, SendMode, SessionCommand,
+    SessionError, SessionEvent, SessionScope, StopReason, TurnRef, TurnUpdate,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -331,7 +331,27 @@ where
                     self.disconnect_session(&conv).await?;
                 }
             } else {
+                let conv = Owner::from(&origin).conversation;
                 self.ingest_driver_event(origin, event).await?;
+                loop {
+                    let pending = {
+                        let mut guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+                        guard.conversations.get_mut(&conv).and_then(|session| {
+                            if !session.is_live_writer() {
+                                return None;
+                            }
+                            session
+                                .pending_promotion
+                                .take()
+                                .map(|item| (session.scope.clone(), session.instance_id, item))
+                        })
+                    };
+                    let Some((scope, instance_id, item)) = pending else {
+                        break;
+                    };
+                    self.run_pending_promotion(&conv, &scope, instance_id, item)
+                        .await;
+                }
             }
         }
     }
@@ -481,6 +501,11 @@ where
             return Err(SessionError::Stale);
         };
         self.notify.notify_all();
+        for request_id in &expired_requests {
+            self.driver
+                .cancel_expired_request(&new_scope, request_id)
+                .await;
+        }
         Ok(DesktopReattachReport {
             scope: new_scope,
             draft,
@@ -2819,6 +2844,45 @@ where
             }
             drop(pump_guard);
         }
+    }
+
+    async fn snapshot(&self, scope: &SessionScope) -> Result<HostSessionSnapshot, SessionError> {
+        self.check_host(scope)?;
+        self.check_worktree(&scope.worktree_id.0)?;
+        let conv = Owner::from(scope).conversation;
+        let guard = self.state.lock().map_err(|_| SessionError::Unavailable)?;
+        let session = guard.conversations.get(&conv).ok_or(SessionError::Stale)?;
+        if &session.scope != scope || !session.is_live_writer() {
+            return Err(SessionError::Stale);
+        }
+        if let Some(err) = session.pending_error {
+            return Err(err);
+        }
+        let active_turn = match &session.turn {
+            ActiveTurnSlot::Idle
+            | ActiveTurnSlot::PersistingIntent(_)
+            | ActiveTurnSlot::Dispatching(_) => None,
+            ActiveTurnSlot::AwaitingAck(t) => Some(ActiveTurnSnapshot {
+                turn: t.turn.clone(),
+                state: ActiveTurnState::AwaitingAck,
+            }),
+            ActiveTurnSlot::Running(t) => Some(ActiveTurnSnapshot {
+                turn: t.turn.clone(),
+                state: ActiveTurnState::Running,
+            }),
+            ActiveTurnSlot::Cancelling(c) => Some(ActiveTurnSnapshot {
+                turn: c.tracker.turn.clone(),
+                state: ActiveTurnState::Cancelling,
+            }),
+        };
+        Ok(HostSessionSnapshot {
+            protocol_version: ProtocolVersion,
+            scope: session.scope.clone(),
+            sequence: session.stream.next_sequence,
+            capabilities: session.effective_capabilities,
+            model: session.model.clone(),
+            active_turn,
+        })
     }
 }
 

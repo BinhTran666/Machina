@@ -123,6 +123,8 @@ describe("createTauriHostClient", () => {
         }
         case "agent_host_cancel_next":
           return null;
+        case "agent_host_snapshot":
+          return null;
       }
     };
     let reqCounter = 0;
@@ -614,5 +616,47 @@ describe("createTauriHostClient across independent page reloads", () => {
       }),
     ).rejects.toBe("interrupted");
     expect(bridge.nextIds.length).toBe(beforeCount + 1);
+  });
+
+  it("validates read-only host snapshot calls and rejects mismatched scope or malformed payloads", async () => {
+    const calls: RecordedCall[] = [];
+    let reply: unknown = fixture.snapshots.running;
+    const invoke: HostInvokeFn = async (command, args) => {
+      calls.push({ command, args });
+      return reply;
+    };
+
+    const offline = createTauriHostClient({ invoke, isAvailable: () => false });
+    expect(await offline.snapshot?.(richScope)).toEqual({ ok: false, error: "unavailable" });
+    expect(calls).toHaveLength(0);
+
+    const client = createTauriHostClient({ invoke, isAvailable: () => true });
+    // @ts-expect-error -- verifying runtime outbound validation rejects malformed scopes
+    expect(await client.snapshot?.({ ...richScope, host: { kind: "wsl" } })).toEqual({
+      ok: false,
+      error: "invalid",
+    });
+    expect(calls).toHaveLength(0);
+
+    expect(await client.snapshot?.(richScope)).toEqual({
+      ok: true,
+      value: fixture.snapshots.running,
+    });
+    expect(calls[0]).toEqual({ command: "agent_host_snapshot", args: { scope: richScope } });
+
+    reply = {
+      ...fixture.snapshots.running,
+      scope: { ...richScope, attemptId: "a2" },
+    };
+    expect(await client.snapshot?.(richScope)).toEqual({ ok: false, error: "stale" });
+
+    reply = {
+      ...fixture.snapshots.running,
+      scope: { ...richScope, sessionId: "other" },
+    };
+    expect(await client.snapshot?.(richScope)).toEqual({ ok: false, error: "stale" });
+
+    reply = { ...fixture.snapshots.running, protocolVersion: 2 };
+    expect(await client.snapshot?.(richScope)).toEqual({ ok: false, error: "invalid" });
   });
 });

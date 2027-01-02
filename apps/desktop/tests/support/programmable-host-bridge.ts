@@ -1,9 +1,11 @@
 import type {
+  ActiveTurnSnapshot,
   Capabilities,
   CatalogEntry,
   CatalogReply,
   CommandFrame,
   EventFrame,
+  HostSessionSnapshot,
   SessionError,
   SessionScope,
   ShellInfo,
@@ -19,21 +21,9 @@ import {
   toSessionKey,
 } from "../../src/features/chat";
 import type { ControlledTauriBackend } from "./desktop-app-page";
+import { defaultProgrammableEntries, FULL_CAPABILITIES } from "./programmable-host-entries";
 
-export const FULL_CAPABILITIES: Capabilities = {
-  resume: true,
-  queue: true,
-  steer: true,
-  permissions: true,
-  input: true,
-  attachments: true,
-  mcp: true,
-  modelSelection: true,
-  effort: true,
-  plans: true,
-  context: true,
-  childWork: true,
-};
+export { FULL_CAPABILITIES };
 
 type Deferred<T> = {
   readonly promise: Promise<T>;
@@ -80,56 +70,6 @@ export type ProgrammableHostBridge = {
   readonly close: () => void;
 };
 
-function defaultEntries(): readonly unknown[] {
-  return [
-    {
-      providerId: "opencode",
-      profileId: 1,
-      profileLabel: "OpenCode Work",
-      installation: "ready",
-      cliVersion: "2.4.1",
-      account: "unsupported",
-      source: "builtIn",
-      adapter: "ready",
-      adapterVersion: "2.4.1",
-      adapterAccount: "unknown",
-      capabilities: FULL_CAPABILITIES,
-      models: [
-        { modelId: "oc-fast", efforts: ["low", "high"] },
-        { modelId: "oc-deep", efforts: ["medium", "high"] },
-      ],
-    },
-    {
-      providerId: "claude",
-      profileId: 2,
-      profileLabel: "Claude Team",
-      installation: "ready",
-      cliVersion: "2.1.357",
-      account: "signedIn",
-      source: "external",
-      adapter: "ready",
-      adapterVersion: "1.4.0",
-      adapterAccount: "signedIn",
-      capabilities: FULL_CAPABILITIES,
-      models: [{ modelId: "claude-sonnet", efforts: ["low", "high"] }],
-    },
-    {
-      providerId: "fifth",
-      profileId: 9,
-      profileLabel: "Minimal Synthetic",
-      installation: "ready",
-      cliVersion: "0.1.0",
-      account: "unsupported",
-      source: "external",
-      adapter: "ready",
-      adapterVersion: "0.1.0",
-      adapterAccount: "unknown",
-      capabilities: EMPTY_CAPABILITIES,
-      models: [],
-    },
-  ];
-}
-
 /**
  * Programmable typed Tauri IPC backend for AC2-AC4 E2E tests covering streaming,
  * tool approval denial, structured questions, concurrent cancellation, recovery,
@@ -148,6 +88,9 @@ export function createProgrammableHostBridge(options?: {
   const commands: CommandFrame[] = [];
   const eventsByScope = new Map<string, EventFrame[]>();
   const startedConversations = new Set<string>();
+  const activeTurnsByConv = new Map<string, ActiveTurnSnapshot | null>();
+  const capsByConv = new Map<string, Capabilities>();
+  const modelsByConv = new Map<string, HostSessionSnapshot["model"]>();
   const waiters = new Map<string, PendingWaiter>();
   const cancelledIds = new Set<string>();
   let submitError: SessionError | null = null;
@@ -163,12 +106,29 @@ export function createProgrammableHostBridge(options?: {
     }
   };
 
+  const trackEventState = (convKey: string, frame: EventFrame) => {
+    if (frame.event.kind === "ready") {
+      capsByConv.set(convKey, frame.event.capabilities);
+      modelsByConv.set(convKey, frame.event.model);
+    } else if (frame.event.kind === "turn") {
+      const upd = frame.event.update;
+      if (upd.kind === "completed" || upd.kind === "failed") {
+        activeTurnsByConv.set(convKey, null);
+      } else if (upd.kind === "delivery" && upd.state === "notSent") {
+        activeTurnsByConv.set(convKey, null);
+      } else if (upd.kind === "delivery" && upd.state === "acknowledged") {
+        activeTurnsByConv.set(convKey, { turn: frame.event.turn, state: "running" });
+      }
+    }
+  };
+
   const pushEvent = (scope: SessionScope, event: unknown): EventFrame => {
     const key = toSessionKey(scope);
     const list = eventsByScope.get(key) ?? [];
     const frame = decodeEventFrame({ protocolVersion: 1, scope, sequence: list.length + 1, event });
     list.push(frame);
     eventsByScope.set(key, list);
+    trackEventState(toConversationKey(scope), frame);
     deliverToWaiters(key, frame);
     return frame;
   };
@@ -205,7 +165,7 @@ export function createProgrammableHostBridge(options?: {
         const query = decodeCatalogQuery(args.query);
         const reply: CatalogReply = decodeCatalogReply({
           query,
-          entries: options?.entries ?? defaultEntries(),
+          entries: options?.entries ?? defaultProgrammableEntries(),
         });
         return reply;
       }
@@ -228,6 +188,10 @@ export function createProgrammableHostBridge(options?: {
           });
         } else if (frame.command.kind === "resume") {
           if (!startedConversations.has(convKey)) throw "stale";
+        } else if (frame.command.kind === "submit" && frame.command.mode !== "queue") {
+          activeTurnsByConv.set(convKey, { turn: frame.command.turn, state: "awaitingAck" });
+        } else if (frame.command.kind === "stop") {
+          activeTurnsByConv.set(convKey, { turn: frame.command.turn, state: "cancelling" });
         }
         if (onCommand) {
           await onCommand({
@@ -237,6 +201,22 @@ export function createProgrammableHostBridge(options?: {
           });
         }
         return null;
+      }
+
+      if (command === "agent_host_snapshot") {
+        const scope = decodeSessionScope(args.scope);
+        const convKey = toConversationKey(scope);
+        if (!startedConversations.has(convKey)) throw "stale";
+        const key = toSessionKey(scope);
+        const snap: HostSessionSnapshot = {
+          protocolVersion: 1,
+          scope,
+          sequence: (eventsByScope.get(key) ?? []).length,
+          capabilities: capsByConv.get(convKey) ?? EMPTY_CAPABILITIES,
+          model: modelsByConv.get(convKey) ?? null,
+          activeTurn: activeTurnsByConv.get(convKey) ?? null,
+        };
+        return snap;
       }
 
       if (command === "agent_host_next") {
@@ -277,6 +257,7 @@ export function createProgrammableHostBridge(options?: {
     setDisconnected(nextDisconnected) {
       disconnected = nextDisconnected;
       if (nextDisconnected) {
+        activeTurnsByConv.clear();
         for (const [reqId, waiter] of waiters.entries()) {
           waiters.delete(reqId);
           waiter.deferred.reject("unavailable");

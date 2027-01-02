@@ -8,6 +8,7 @@ import type {
   TurnRef,
   TurnUpdate,
 } from "../../../bindings/bindings";
+import type { ChatReply } from "../session-contract";
 import { EMPTY_CAPABILITIES } from "./live-session-errors";
 import type {
   LiveDecisionReceipt,
@@ -71,7 +72,9 @@ export function createEmptyLiveSession(
     model: null,
     modelOptions,
     lastEventSequence: 0,
+    lastHostSnapshotSequence: 0,
     resumeCursor: 0,
+    sessionEstablished: false,
     journalOffset: 0,
     seenTurnIds: [],
     seenSubmissionIds: [],
@@ -79,6 +82,7 @@ export function createEmptyLiveSession(
     canResync: false,
     turns: [],
     activeTurn: null,
+    activeTurnSteerable: false,
     pending: null,
     queuedFollowUps: [],
     queuePaused: false,
@@ -120,6 +124,14 @@ export function receiptFromRequest(
     ...(extra?.decision !== undefined ? { decision: extra.decision } : {}),
     ...(extra?.answer !== undefined ? { answer: extra.answer } : {}),
   };
+}
+
+export function matchesPending(state: LiveSessionState, reply: ChatReply): boolean {
+  return (
+    state.pending !== null &&
+    state.pending.request.requestId === reply.command.requestId &&
+    state.pending.turn.turnId === reply.command.turn.turnId
+  );
 }
 
 export function recordTurnIdentities(state: LiveSessionState, turn: TurnRef): LiveSessionState {

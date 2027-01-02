@@ -81,37 +81,26 @@ function applyTerminalTurnUpdate(
   );
   state = removeQueueMatch(state, turnRef.turnId);
   if (isCompleted) state = clearUncertainNoticeForTurn(state, turnRef.turnId);
-  if (matchesActive) state = { ...state, activeTurn: null, stopPending: false };
+  if (matchesActive) {
+    state = { ...state, activeTurn: null, activeTurnSteerable: false, stopPending: false };
+  }
   if (isHistorical) return { state };
-  if (isCompleted && update.reason === "cancelled") {
-    return {
-      state: pauseQueuedItems(
-        {
-          ...state,
-          notice: { kind: "cancelled", turnId: turnRef.turnId, reason: "Turn was cancelled." },
-        },
-        "Queue paused after cancellation.",
-      ),
-    };
-  }
-  if (isCompleted && update.reason === "error") {
-    return {
-      state: pauseQueuedItems(
-        {
-          ...state,
-          notice: {
-            kind: "session_failed",
-            error: "unavailable",
-            reason: formatStopReason(update.reason),
-          },
-        },
-        "Queue paused after turn error.",
-      ),
-    };
-  }
-  if (!isCompleted) {
-    const reason = formatSessionError(update.error);
-    const notice = uncertain
+  if (isCompleted && update.reason !== "cancelled" && update.reason !== "error") return { state };
+  const reason = isCompleted
+    ? update.reason === "cancelled"
+      ? "Turn was cancelled."
+      : formatStopReason(update.reason)
+    : formatSessionError(update.error);
+  const pauseReason = isCompleted
+    ? update.reason === "cancelled"
+      ? "Queue paused after cancellation."
+      : "Queue paused after turn error."
+    : reason;
+  const notice = isCompleted
+    ? update.reason === "cancelled"
+      ? { kind: "cancelled" as const, turnId: turnRef.turnId, reason }
+      : { kind: "session_failed" as const, error: "unavailable" as const, reason }
+    : uncertain
       ? {
           kind: "uncertain_delivery" as const,
           uncertainTurnId: turnRef.turnId,
@@ -119,9 +108,7 @@ function applyTerminalTurnUpdate(
           reason,
         }
       : { kind: "session_failed" as const, error: update.error, reason };
-    return { state: pauseQueuedItems({ ...state, notice }, reason) };
-  }
-  return { state };
+  return { state: pauseQueuedItems({ ...state, notice }, pauseReason) };
 }
 
 export function applyTurnUpdate(
@@ -131,7 +118,12 @@ export function applyTurnUpdate(
   options: { readonly isHistorical: boolean; readonly inputAnswer?: string | undefined },
 ): FoldOutcome {
   const existing = inputState.turns.find((item) => item.turn.turnId === turnRef.turnId);
-  if (existing?.sealed) {
+  const reconcileUncertain =
+    !options.isHistorical &&
+    existing?.status === "uncertain_delivery" &&
+    existing.delivery === "unconfirmed" &&
+    existing.turn.submissionId === turnRef.submissionId;
+  if (existing?.sealed && !reconcileUncertain) {
     return rejectLiveEvent(
       recordTurnIdentities(inputState, turnRef),
       "Event rejected for sealed turn.",
@@ -144,6 +136,7 @@ export function applyTurnUpdate(
     : [...base.resolvedSubmissionIds, turnRef.submissionId];
   let turn: LiveTurnState = {
     ...base,
+    ...(reconcileUncertain ? { sealed: false } : {}),
     latestSubmissionId: turnRef.submissionId,
     resolvedSubmissionIds,
     updates: [...base.updates, update],

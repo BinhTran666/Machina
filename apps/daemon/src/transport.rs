@@ -1,7 +1,9 @@
 //! A channel is bound to an authenticated host. Delivery to the channel
 //! does not prove delivery to the coding agent.
 use crate::agent_catalog::AgentCatalog;
-use machina_ipc_protocol::{CommandFrame, EventFrame, SessionError, SessionScope};
+use machina_ipc_protocol::{
+    CommandFrame, EventFrame, HostSessionSnapshot, SessionError, SessionScope,
+};
 
 mod buffer;
 mod client;
@@ -13,7 +15,10 @@ pub use buffer::EventHub;
 pub use client::{ReconnectOutcome, TransportClient, TransportClientConfig};
 pub use router::HostRouter;
 pub use server::{ServerHandle, TransportServer, TransportServerConfig};
-pub use wire::{NextRequestPayload, execution_host_matches, map_transport_error, to_platform_host};
+pub use wire::{
+    NextRequestPayload, SnapshotRequestPayload, execution_host_matches, map_transport_error,
+    to_platform_host,
+};
 
 pub trait HostChannel: AgentCatalog {
     /// Stateful hosts require Start or Resume on this authenticated connection.
@@ -45,4 +50,12 @@ pub trait HostChannel: AgentCatalog {
         scope: &SessionScope,
         after: u32,
     ) -> impl Future<Output = Result<EventFrame, SessionError>> + Send;
+
+    /// Return authoritative read-only state for the currently attached live attempt.
+    fn snapshot(
+        &self,
+        _scope: &SessionScope,
+    ) -> impl Future<Output = Result<HostSessionSnapshot, SessionError>> + Send {
+        std::future::ready(Err(SessionError::Unsupported))
+    }
 }

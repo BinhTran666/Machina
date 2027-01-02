@@ -422,10 +422,12 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
     try {
       const { page, assertNoErrors } = await openDesktopApp({ backend: bridge.backend });
 
-      // Open WSL Ubuntu worktree and verify bounded scroll + Jump to latest.
+      // Open Windows worktree and verify unsupported WSL route is hidden until native relay is wired.
+      await expect(
+        page.getByLabel("Execution host").locator('option[value="__custom_wsl__"]'),
+      ).toHaveCount(0);
       await openWorktreeAndStartSession(page, {
         worktreeId: "Oak/a",
-        wslDistro: "Ubuntu",
         providerLabel: "OpenCode Work",
       });
       await submitPrompt(page, "Long transcript");
@@ -477,7 +479,7 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
             decodeEventFrame({
               protocolVersion: 1,
               scope: oldScope,
-              sequence: 2,
+              sequence: 1,
               event: {
                 kind: "turn",
                 turn: { turnId: "stale-t", submissionId: "stale-s" },
@@ -639,6 +641,67 @@ test.describe("production desktop entry (main.tsx -> Workbench -> ChatPane -> Ta
       assertNoErrors();
     } finally {
       await bridge.close();
+    }
+  });
+
+  test("quiet reload restores active turn Stop and Steer via daemon snapshot and stops exact turn with no replay", async ({
+    openDesktopApp,
+  }) => {
+    const bridge = createProgrammableHostBridge({
+      onCommand: ({ frame, push }) => {
+        if (frame.command.kind === "submit" && frame.command.mode === "send") {
+          push(frame.scope, {
+            kind: "turn",
+            turn: frame.command.turn,
+            update: { kind: "delivery", state: "acknowledged" },
+          });
+          push(frame.scope, {
+            kind: "turn",
+            turn: frame.command.turn,
+            update: { kind: "text", delta: "Working quietly" },
+          });
+        }
+      },
+    });
+    try {
+      const { page, assertNoErrors } = await openDesktopApp({ backend: bridge.backend });
+      await openWorktreeAndStartSession(page, {
+        worktreeId: "Oak/quiet",
+        providerName: "OpenCode",
+      });
+      await submitPrompt(page, "Hold turn across reload");
+      await expect(page.locator("[data-transcript-viewport]")).toContainText("Working quietly");
+      await expect(page.locator("[data-chat-stop]")).toBeVisible();
+
+      // Reload with zero new provider frames emitted after Resume.
+      await page.reload();
+      await expect(
+        page.locator('[data-chat-pane][data-chat-connection-status="ready"]'),
+      ).toBeVisible();
+      await expect(page.locator("[data-chat-stop]")).toBeVisible();
+      await expect(page.locator("[data-chat-steer]")).toBeVisible();
+      await expect(page.locator("[data-chat-send]")).toHaveCount(0);
+
+      const originalSubmit = bridge.getCommandsByKind("submit")[0];
+      if (!originalSubmit) throw new Error("Expected original submit");
+
+      await page.locator("[data-chat-stop]").click();
+      await expect.poll(() => bridge.getCommandsByKind("stop").length).toBe(1);
+      const stopCmd = bridge.getCommandsByKind("stop")[0];
+      if (!stopCmd) throw new Error("Expected stop command");
+      expect(stopCmd.scope.attemptId).toBe("a2");
+      expect(stopCmd.command.turn).toEqual(originalSubmit.command.turn);
+
+      bridge.pushEvent(stopCmd.scope, {
+        kind: "turn",
+        turn: stopCmd.command.turn,
+        update: { kind: "completed", reason: "cancelled" },
+      });
+      await expect(page.locator("[data-chat-send]")).toBeVisible();
+      expect(bridge.getCommandsByKind("submit")).toHaveLength(1);
+      assertNoErrors();
+    } finally {
+      bridge.close();
     }
   });
 });

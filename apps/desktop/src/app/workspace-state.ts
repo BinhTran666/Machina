@@ -92,6 +92,16 @@ function ensureHostPresent(
   return hosts.some((existing) => isSameHost(existing, host)) ? hosts : [...hosts, host];
 }
 
+let fallbackSessionSeq = 0;
+
+function createUniqueSessionId(ordinal: number): string {
+  const uuid =
+    typeof globalThis.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${(fallbackSessionSeq += 1).toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `session-${ordinal}-${uuid}`;
+}
+
 export function openWorktreeInState(
   state: ProductionWorkspaceState,
   input: {
@@ -104,7 +114,7 @@ export function openWorktreeInState(
   const worktreeId = input.worktreeId.trim();
   if (worktreeId.length === 0) return state;
   const existing = state.worktrees.find(
-    (wt) => wt.id === worktreeId && isSameHost(wt.host, input.host),
+    (wt) => (wt.path === worktreeId || wt.id === worktreeId) && isSameHost(wt.host, input.host),
   );
   if (existing) {
     const firstSession = existing.sessions[0];
@@ -115,7 +125,7 @@ export function openWorktreeInState(
     };
   }
   const { repoName, worktreeName } = deriveWorktreeLabels(worktreeId, input.repositoryName);
-  const sessionId = `session-${state.nextSessionOrdinal}`;
+  const sessionId = createUniqueSessionId(state.nextSessionOrdinal);
   const hostId = toHostId(input.host);
   const uniqueId = state.worktrees.some((wt) => wt.id === worktreeId)
     ? `${worktreeId}@${hostId}`
@@ -156,7 +166,7 @@ export function addSessionToWorktree(
 ): { readonly state: ProductionWorkspaceState; readonly sessionId: string | null } {
   const target = state.worktrees.find((wt) => wt.id === worktreeId);
   if (!target) return { state, sessionId: null };
-  const sessionId = `session-${state.nextSessionOrdinal}`;
+  const sessionId = createUniqueSessionId(state.nextSessionOrdinal);
   const nextSession: ProductionSessionEntry = {
     id: sessionId,
     title: `Session ${state.nextSessionOrdinal}`,

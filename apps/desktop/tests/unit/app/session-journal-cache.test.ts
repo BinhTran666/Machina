@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { createSessionJournalCache } from "../../../src/app/session-journal-cache";
+import {
+  createSessionJournalCache,
+  JOURNAL_STORAGE_KEY,
+} from "../../../src/app/session-journal-cache";
 import type {
   CommandFrame,
   EventFrame,
@@ -12,7 +15,9 @@ import {
   decodeEventFrame,
   decodeSessionScope,
   EMPTY_CAPABILITIES,
+  toConversationKey,
 } from "../../../src/features/chat";
+import { createLiveSessionController } from "../../../src/features/chat/interaction/live-session-transport";
 import { foldSessionSnapshot } from "../../../src/features/chat/interaction/live-snapshot-folding";
 
 function createMemoryStorage(): Storage {
@@ -248,5 +253,107 @@ describe("createSessionJournalCache", () => {
     if (!snapA3.ok || snapA3.value === null) throw new Error("Expected snapshot on second reload");
     expect(snapA3.value.resumeAfter).toBe(2);
     expect(snapA3.value.scope.attemptId).toBe("a1");
+  });
+
+  it("sanitizes invalid persisted resumeAfter cursors without throwing on connect", async () => {
+    const invalidCursors: readonly unknown[] = [1.5, -1, null, "2", 0x1_0000_0000];
+    for (const badCursor of invalidCursors) {
+      const storage = createMemoryStorage();
+      const recorded: CommandFrame[] = [];
+      storage.setItem(
+        JOURNAL_STORAGE_KEY,
+        JSON.stringify({
+          [toConversationKey(SCOPE_A1)]: {
+            scope: SCOPE_A1,
+            resumeAfter: badCursor,
+            records: [
+              {
+                kind: "intent",
+                frame: decodeCommandFrame({
+                  protocolVersion: 1,
+                  scope: SCOPE_A1,
+                  command: { kind: "start", model: null, mcpServers: [] },
+                }),
+              },
+            ],
+          },
+        }),
+      );
+      const inner: AgentHostClient = {
+        async discover() {
+          return { ok: false, error: "unsupported" };
+        },
+        async submit(frame) {
+          recorded.push(frame);
+          return { ok: true, value: undefined };
+        },
+        next() {
+          return new Promise(() => undefined);
+        },
+      };
+      const cache = createSessionJournalCache(inner, { storage });
+      const controller = createLiveSessionController({
+        hostClient: cache.client,
+        snapshotSource: cache.snapshotSource,
+        draftSaveDebounceMs: 0,
+      });
+      await controller.connectSession(SCOPE_A2, {
+        capabilities: { ...EMPTY_CAPABILITIES, resume: true },
+      });
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0]?.command).toEqual({ kind: "resume", after: 0 });
+      controller.dispose();
+    }
+  });
+
+  it("keeps evicted session stale without re-polling when only the local journal cache exists", async () => {
+    const storage = createMemoryStorage();
+    const polledAfter: number[] = [];
+    const firstEvent = decodeEventFrame({
+      protocolVersion: 1,
+      scope: SCOPE_A1,
+      sequence: 1,
+      event: {
+        kind: "ready",
+        capabilities: { ...EMPTY_CAPABILITIES, resume: true },
+        model: null,
+      },
+    });
+    const inner: AgentHostClient = {
+      async discover() {
+        return { ok: false, error: "unsupported" };
+      },
+      async submit() {
+        return { ok: true, value: undefined };
+      },
+      async next(_scope, after) {
+        polledAfter.push(after);
+        if (after === 0) return { ok: true, value: firstEvent };
+        return { ok: false, error: "stale" };
+      },
+    };
+    const cache = createSessionJournalCache(inner, { storage });
+    expect(cache.snapshotSource.supportsResync).toBe(false);
+    const controller = createLiveSessionController({
+      hostClient: cache.client,
+      snapshotSource: cache.snapshotSource,
+      draftSaveDebounceMs: 0,
+    });
+    await controller.connectSession(SCOPE_A1, {
+      capabilities: { ...EMPTY_CAPABILITIES, resume: true },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    const staleState = controller.getSessionState(SCOPE_A1);
+    expect(staleState.connectionStatus).toBe("stale");
+    expect(staleState.canResync).toBe(false);
+
+    const pollsBeforeResync = polledAfter.length;
+    await controller.resyncSession(SCOPE_A1);
+    expect(controller.getSessionState(SCOPE_A1).connectionStatus).toBe("stale");
+    expect(polledAfter.length).toBe(pollsBeforeResync);
+    expect(polledAfter).toEqual([0, 1]);
+    controller.dispose();
   });
 });

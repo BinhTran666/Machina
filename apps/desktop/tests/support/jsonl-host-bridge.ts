@@ -32,6 +32,8 @@ export type JsonlStdioBackendOptions = {
   readonly cwd?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly shellInfo?: ShellInfo | undefined;
+  readonly closeGraceMs?: number | undefined;
+  readonly forceKillGraceMs?: number | undefined;
 };
 
 export type JsonlStdioBackendHandle = {
@@ -103,6 +105,11 @@ export function createJsonlStdioBackend(
       deferred.reject(typeof err === "string" ? err : "unavailable");
       return;
     }
+    if (!Object.hasOwn(parsed, "ok")) {
+      trace.push({ id: rawId, cmd: "", body: {}, phase: "error" });
+      deferred.reject("unavailable");
+      return;
+    }
     trace.push({ id: rawId, cmd: "", body: {}, phase: "ok" });
     deferred.resolve(Reflect.get(parsed, "ok"));
   });
@@ -115,6 +122,11 @@ export function createJsonlStdioBackend(
     failAllPending("unavailable");
   });
 
+  child.stdin.on("error", () => {
+    closed = true;
+    failAllPending("unavailable");
+  });
+
   child.on("error", () => {
     closed = true;
     failAllPending("unavailable");
@@ -123,7 +135,7 @@ export function createJsonlStdioBackend(
   const backend: ControlledTauriBackend = {
     shellInfo,
     invoke(cmd, body) {
-      if (closed || !child.stdin.writable) {
+      if (closed || !child.stdin.writable || child.stdin.destroyed) {
         return Promise.reject("unavailable");
       }
       nextId += 1;
@@ -131,10 +143,23 @@ export function createJsonlStdioBackend(
       const deferred = createDeferred<unknown>();
       pending.set(id, deferred);
       trace.push({ id, cmd, body, phase: "sent" });
-      child.stdin.write(`${JSON.stringify({ id, cmd, body })}\n`);
+      try {
+        child.stdin.write(`${JSON.stringify({ id, cmd, body })}\n`, (err) => {
+          if (err) {
+            closed = true;
+            failAllPending("unavailable");
+          }
+        });
+      } catch {
+        closed = true;
+        failAllPending("unavailable");
+      }
       return deferred.promise;
     },
   };
+
+  const closeGraceMs = options.closeGraceMs ?? 10_000;
+  const forceKillGraceMs = options.forceKillGraceMs ?? 1_000;
 
   return {
     backend,
@@ -143,15 +168,28 @@ export function createJsonlStdioBackend(
     async close() {
       closed = true;
       failAllPending("interrupted");
-      child.stdin.end();
+      if (!child.stdin.destroyed) {
+        child.stdin.end();
+      }
+      const terminateSignal = AbortSignal.timeout(closeGraceMs);
+      let forceSignal: AbortSignal | undefined;
+      const forceKill = () => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        child.kill("SIGKILL");
+      };
       // The native adapter writes its final delivery report after stdin closes.
-      const deadline = AbortSignal.timeout(10_000);
-      const terminate = () => child.kill();
-      deadline.addEventListener("abort", terminate, { once: true });
+      const terminate = () => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        child.kill("SIGTERM");
+        forceSignal = AbortSignal.timeout(forceKillGraceMs);
+        forceSignal.addEventListener("abort", forceKill, { once: true });
+      };
+      terminateSignal.addEventListener("abort", terminate, { once: true });
       try {
         await exited;
       } finally {
-        deadline.removeEventListener("abort", terminate);
+        terminateSignal.removeEventListener("abort", terminate);
+        forceSignal?.removeEventListener("abort", forceKill);
       }
     },
   };

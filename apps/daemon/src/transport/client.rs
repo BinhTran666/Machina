@@ -4,12 +4,14 @@ use crate::{
     agent_catalog::AgentCatalog,
     transport::{
         HostChannel,
-        wire::{NextRequestPayload, execution_host_matches, map_transport_error},
+        wire::{
+            NextRequestPayload, SnapshotRequestPayload, execution_host_matches, map_transport_error,
+        },
     },
 };
 use machina_ipc_protocol::{
-    CatalogQuery, CatalogReply, CommandFrame, EventFrame, PROTOCOL_VERSION, SessionError,
-    SessionScope,
+    CatalogQuery, CatalogReply, CommandFrame, EventFrame, HostSessionSnapshot, PROTOCOL_VERSION,
+    ProtocolVersion, SessionError, SessionScope,
 };
 use machina_platform::{
     AuthSecret, ClientRole, ExecutionHost, HandshakeConfig, LocalEndpoint, LocalStream, MuxConfig,
@@ -243,6 +245,27 @@ impl HostChannel for TransportClient {
     async fn next(&self, scope: &SessionScope, after: u32) -> Result<EventFrame, SessionError> {
         let (_tx, rx) = oneshot::channel();
         self.next_cancellable(scope, after, rx).await
+    }
+
+    async fn snapshot(&self, scope: &SessionScope) -> Result<HostSessionSnapshot, SessionError> {
+        if !execution_host_matches(&scope.host, &self.config.expected_host) {
+            return Err(SessionError::Stale);
+        }
+        let payload = serde_json::to_vec(&SnapshotRequestPayload {
+            protocol_version: ProtocolVersion,
+            scope: scope.clone(),
+        })
+        .map_err(|_| SessionError::Invalid)?;
+        let conn = self.current_connection()?;
+        let response = conn
+            .request(RpcOperation::Snapshot, payload)
+            .await
+            .map_err(map_transport_error)?;
+        let snapshot: HostSessionSnapshot = decode_response(response, &self.config.expected_host)?;
+        if snapshot.scope != *scope {
+            return Err(SessionError::Stale);
+        }
+        Ok(snapshot)
     }
 }
 

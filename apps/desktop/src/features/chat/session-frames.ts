@@ -1,12 +1,14 @@
 import type {
+  ActiveTurnSnapshot,
   AttachmentId,
-  ServerId,
   CommandFrame,
   EventFrame,
+  HostSessionSnapshot,
+  ServerId,
   SessionCommand,
   SessionEvent,
-  TurnUpdate,
   SessionScope,
+  TurnUpdate,
 } from "../../bindings/bindings";
 import {
   capabilities,
@@ -211,4 +213,24 @@ export function decodeEventFrame(value: unknown): EventFrame {
 
 export function isNextLiveEvent(frame: EventFrame, current: SessionScope, after: number): boolean {
   return isSameSession(frame.scope, current) && frame.sequence === after + 1;
+}
+
+function decodeActiveTurnSnapshot(value: unknown): ActiveTurnSnapshot {
+  const v = fields(value);
+  return {
+    turn: turnRef(v.turn),
+    state: oneOf(v.state, "awaitingAck", "running", "cancelling"),
+  };
+}
+
+export function decodeHostSessionSnapshot(value: unknown): HostSessionSnapshot {
+  const v = fields(value);
+  return {
+    protocolVersion: version(v.protocolVersion),
+    scope: decodeSessionScope(v.scope),
+    sequence: uint(v.sequence),
+    capabilities: capabilities(v.capabilities),
+    model: v.model == null ? null : readySelection(v.model),
+    activeTurn: v.activeTurn == null ? null : decodeActiveTurnSnapshot(v.activeTurn),
+  };
 }

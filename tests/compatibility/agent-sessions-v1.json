@@ -341,5 +341,116 @@
     { "kind": "context", "used": 10, "limit": 100 },
     { "kind": "childWork", "taskId": "child-1", "title": "Inspect", "status": "running" },
     { "kind": "failed", "error": "interrupted" }
-  ]
+  ],
+  "snapshots": {
+    "running": {
+      "protocolVersion": 1,
+      "scope": {
+        "host": { "kind": "wsl", "distro": "Ubuntu" },
+        "worktreeId": "Oak/a",
+        "providerId": "sample",
+        "profileId": 7,
+        "sessionId": "main",
+        "attemptId": "a1"
+      },
+      "sequence": 0,
+      "capabilities": {
+        "resume": true,
+        "queue": true,
+        "steer": true,
+        "permissions": true,
+        "input": true,
+        "attachments": true,
+        "mcp": true,
+        "modelSelection": true,
+        "effort": true,
+        "plans": true,
+        "context": true,
+        "childWork": true
+      },
+      "model": { "modelId": "local", "effort": "low" },
+      "activeTurn": {
+        "turn": { "turnId": "t1", "submissionId": "s1" },
+        "state": "running"
+      }
+    },
+    "awaitingAck": {
+      "protocolVersion": 1,
+      "scope": {
+        "host": { "kind": "wsl", "distro": "Ubuntu" },
+        "worktreeId": "Oak/a",
+        "providerId": "sample",
+        "profileId": 7,
+        "sessionId": "main",
+        "attemptId": "a1"
+      },
+      "sequence": 0,
+      "capabilities": {
+        "resume": true,
+        "queue": true,
+        "steer": true,
+        "permissions": true,
+        "input": true,
+        "attachments": true,
+        "mcp": true,
+        "modelSelection": true,
+        "effort": true,
+        "plans": true,
+        "context": true,
+        "childWork": true
+      },
+      "model": null,
+      "activeTurn": {
+        "turn": { "turnId": "t1", "submissionId": "s1" },
+        "state": "awaitingAck"
+      }
+    },
+    "cancelling": {
+      "protocolVersion": 1,
+      "scope": {
+        "host": { "kind": "wsl", "distro": "Ubuntu" },
+        "worktreeId": "Oak/a",
+        "providerId": "sample",
+        "profileId": 7,
+        "sessionId": "main",
+        "attemptId": "a1"
+      },
+      "sequence": 2,
+      "capabilities": {
+        "resume": true,
+        "queue": true,
+        "steer": true,
+        "permissions": true,
+        "input": true,
+        "attachments": true,
+        "mcp": true,
+        "modelSelection": true,
+        "effort": true,
+        "plans": true,
+        "context": true,
+        "childWork": true
+      },
+      "model": null,
+      "activeTurn": {
+        "turn": { "turnId": "t1", "submissionId": "s1" },
+        "state": "cancelling"
+      }
+    },
+    "idle": {
+      "protocolVersion": 1,
+      "scope": {
+        "host": { "kind": "windows" },
+        "worktreeId": "Oak/a",
+        "providerId": "fifth",
+        "profileId": 1,
+        "sessionId": "main",
+        "attemptId": "a1"
+      },
+      "sequence": 0,
+      "capabilities": { "futureGrant": true },
+      "model": { "modelId": "local", "effort": null, "displayName": "Local" },
+      "activeTurn": null,
+      "extra": "ignored"
+    }
+  }
 }

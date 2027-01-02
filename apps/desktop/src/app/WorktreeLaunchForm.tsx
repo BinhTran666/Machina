@@ -74,7 +74,7 @@ export function WorktreeLaunchForm({
     event.preventDefault();
     const trimmedId = worktreeId.trim();
     if (!validateIdentifier(trimmedId)) {
-      setWorktreeError("Enter a non-empty worktree path or identifier.");
+      setWorktreeError("Enter a non-empty worktree ID.");
       return;
     }
 
@@ -107,12 +107,12 @@ export function WorktreeLaunchForm({
   return (
     <div
       data-slot="worktree-launch-panel"
-      className="flex min-h-full flex-col items-center justify-center p-6 text-fg"
+      className="flex h-full min-h-0 w-full flex-1 overflow-y-auto p-6 text-fg"
     >
       <form
         noValidate
         onSubmit={handleSubmit}
-        className="flex w-full max-w-md flex-col gap-4 rounded-lg border border-line-subtle bg-surface p-5 shadow-xs"
+        className="m-auto flex w-full max-w-md flex-col gap-4 rounded-lg border border-line-subtle bg-surface p-5 shadow-xs"
       >
         <div className="flex items-start gap-2.5">
           <div className="rounded-md border border-line-subtle bg-elevated p-2 text-fg-muted">
@@ -128,13 +128,13 @@ export function WorktreeLaunchForm({
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor={worktreeInputId} className="text-xs font-medium text-fg">
-            Worktree path or ID
+            Worktree ID
           </label>
           <input
             id={worktreeInputId}
             type="text"
             value={worktreeId}
-            placeholder="e.g. Oak/a or C:/src/repo"
+            placeholder="e.g. test or Oak/a (matches MACHINA_WORKTREE_ID)"
             aria-invalid={worktreeError ? true : undefined}
             aria-describedby={worktreeError ? worktreeErrorId : undefined}
             onChange={(event) => {
@@ -202,7 +202,7 @@ export function WorktreeLaunchForm({
             id={repoInputId}
             type="text"
             value={repositoryName}
-            placeholder="Derived from worktree path when blank"
+            placeholder="Derived from worktree ID when blank"
             onChange={(event) => setRepositoryName(event.target.value)}
             className="w-full min-w-0 rounded-md border border-line-input bg-canvas px-3 py-1.5 text-xs text-fg placeholder:text-fg-muted outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"
           />
