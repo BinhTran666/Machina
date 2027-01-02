@@ -63,7 +63,7 @@ jobs:
               reason="missing-base-classifier"
             fi
             printf 'mode=full\nreason=%s\nchanged_count=0\n' "$reason" >> "$GITHUB_OUTPUT"
-            printf '## CI Scope Decision\n\n- Mode: **full**\n- Event: `%s`\n- Reason: `%s`\n' "${GITHUB_EVENT_NAME:-unknown}" "$reason" >> "$GITHUB_STEP_SUMMARY"
+            printf '## CI Scope Decision\n\n- Mode: **full**\n- Event: %s\n- Reason: %s\n' "${GITHUB_EVENT_NAME:-unknown}" "$reason" >> "$GITHUB_STEP_SUMMARY"
           fi
 
   fast-checks:

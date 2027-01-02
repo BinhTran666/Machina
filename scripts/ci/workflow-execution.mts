@@ -111,8 +111,12 @@ function checkCiScopeContract(job: WorkflowJob | undefined, missing: string[]) {
     return;
   }
   const outputs = job?.outputs ?? {};
-  if (!outputs.mode || !outputs.reason) {
-    missing.push("ci-scope must export mode and reason outputs");
+  for (const name of ["mode", "reason", "changed_count"]) {
+    const output = outputs[name];
+    const expression = typeof output === "string" && /^\$\{\{\s*([^{}]+?)\s*\}\}$/.exec(output);
+    if (!expression || expression[1] !== `steps.classify.outputs.${name}`) {
+      missing.push(`ci-scope must export ${name} directly from the classifier`);
+    }
   }
   const steps = job?.steps ?? [];
   const baseCheckout = steps.some(
@@ -127,6 +131,7 @@ function checkCiScopeContract(job: WorkflowJob | undefined, missing: string[]) {
   const classify = steps.find(
     (step) =>
       mandatory(step) &&
+      step.id === "classify" &&
       step.env?.CI_BASE_DIR === "base" &&
       typeof step.run === "string" &&
       step.run.includes('node "${CI_BASE_DIR}/scripts/ci/ci-scope.mts"') &&

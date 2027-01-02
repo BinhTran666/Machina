@@ -152,3 +152,21 @@ test("removing scanners, fast checks or the final decision breaks the contract",
     assert.ok(missingChecks(jobs).some((check) => check.includes(name)));
   }
 });
+
+test("CI scope exports come directly from the trusted classifier", () => {
+  for (const [name, replacement] of [
+    ["changed_count", "0"],
+    ["mode", "docs-skills"],
+    ["mode", "steps.classify.outputs.mode"],
+    ["reason", "${{ steps.other.outputs.reason }}"],
+  ] as const) {
+    const jobs = structuredClone(workflow.jobs);
+    const outputs = jobs["ci-scope"]?.outputs;
+    assert.ok(outputs);
+    outputs[name] = replacement;
+    assert.ok(
+      missingChecks(jobs).some((issue) => issue.includes("ci-scope")),
+      replacement,
+    );
+  }
+});
