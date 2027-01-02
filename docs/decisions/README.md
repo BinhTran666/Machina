@@ -4,6 +4,14 @@ Store consequential Machina architectural and protocol decisions here as numbere
 
 Use the next available number. Choose Proposed, Accepted or Superseded as the status. Keep the rationale understandable without reading issue history. Link the implementation brief for transient tasks.
 
+## Pre-decision HTML brief (for human review)
+
+Before committing to an architecture choice that is expensive to reverse, the Manager prepares a compact, self-contained, local HTML comparison from [decision-brief.template.html](decision-brief.template.html) (see worked ACP example [acp-provider-registration.html](examples/acp-provider-registration.html)).
+
+- **Proposal only:** an HTML decision brief presents one decision question, a recommendation, trade-offs, cost of reversal, change amplification/risk, initial scope, expected next change, stable boundaries, non-goals and a falsifiable verification plan. It never presumes approval.
+- **Local and non-intrusive:** private drafts live under `.local/manger/`, make zero network requests and never auto-launch browsers or steal focus (external auto-opening skills such as `charlie947/show-me` are intentionally omitted).
+- **Durable record after approval:** once the human chooses a direction, record the accepted decision and rationale in a numbered ADR below and reuse it from `.local/manger/<run-id>.md` on resume. Skip the HTML brief for routine, easily reversible work.
+
 ## Template
 
 ```md

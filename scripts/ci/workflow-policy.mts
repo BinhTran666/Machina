@@ -9,7 +9,7 @@ const PINNED_ACTION_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_./-]+
 
 const FORBIDDEN_ARTIFACT_PATH_RE = /(?:^|\/)(?:\.env|test-results|trace\.zip|check-diff-cache)/i;
 const REQUIRED_VERIFY_HOSTS = ["ubuntu-24.04", "windows-2025", "macos-26"];
-const REQUIRED_CI_JOBS = ["fast-checks", "verify", "dependencies", "security"];
+const REQUIRED_CI_JOBS = ["ci-scope", "fast-checks", "verify", "dependencies", "security"];
 
 function hasDisallowedSecretReference(line) {
   if (!/\$\{\{/.test(line)) return false;
@@ -139,7 +139,43 @@ function checkStep(step: unknown, pr: boolean, cold: boolean, report: Report) {
   }
 }
 
-function checkGate(jobs: unknown, report: Report) {
+function checkCiTriggers(on: unknown, report: Report) {
+  if (!isMap(on)) return;
+  for (const { value } of on.items) {
+    if (!isMap(value)) continue;
+    const paths = field(value, "paths") ?? field(value, "paths-ignore");
+    if (paths !== undefined) {
+      report(
+        paths,
+        "no-ci-path-filters",
+        "Required CI workflows must not use paths or paths-ignore trigger filters",
+      );
+    }
+  }
+}
+
+function checkCiScopeJob(jobs: unknown, report: Report) {
+  const scope = field(jobs, "ci-scope");
+  const steps = field(scope, "steps");
+  const hasTrustedBase =
+    isSeq(steps) &&
+    steps.items.some((step) => {
+      const action = scalar(field(step, "uses")).split("@")[0];
+      const ref = scalar(field(field(step, "with"), "ref")).trim();
+      return action === "actions/checkout" && ref === "${{ github.event.pull_request.base.sha }}";
+    });
+  if (!hasTrustedBase) {
+    report(
+      scope ?? jobs,
+      "ci-scope-trusted-base",
+      "ci-scope must check out github.event.pull_request.base.sha for trusted PR classification",
+    );
+  }
+}
+
+function checkGate(on: unknown, jobs: unknown, report: Report) {
+  checkCiTriggers(on, report);
+  checkCiScopeJob(jobs, report);
   const verify = field(jobs, "verify");
   const strategy = field(verify, "strategy");
   const hosts = field(field(strategy, "matrix"), "os");
@@ -264,7 +300,7 @@ export function validateWorkflowText(file: string, content: string) {
       }
     }
   }
-  if (path.basename(file) === "ci.yml") checkGate(jobs, report);
+  if (path.basename(file) === "ci.yml") checkGate(on, jobs, report);
   return findings;
 }
 

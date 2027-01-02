@@ -66,6 +66,7 @@ AC3 — Existing behavior preserved | regression check
 ## Verification
 - Existing command, test name and expected signal:
 - Proposed regression and the defect it must catch before the fix:
+- Parent architectural criteria (if applicable, else N/A): named owner, negative case and independent system check
 - Host-specific evidence and any unavailable runs:
 - Parent integration scenario, owner and release condition:
 
@@ -78,6 +79,8 @@ The worker receives a small trusted dispatch record containing repository, issue
 Check drafts with `just spec-check <file> --strict-sha` after filling in the base SHA. A pass checks structure, AC IDs, the local commit and paths in the current checkout. Inspect the named paths at the base commit independently. A local draft has no GitHub state or dependency data.
 
 New [issue forms](../.github/ISSUE_TEMPLATE/brief.yml) start in `state:backlog`. A maintainer must vet the author and contents and move the brief to the appropriate state before agents can read it by number. Before proposing `state:ready`, independently challenge the criteria, verify the revision and base, clear outstanding decisions and check native blockers. Use `just issue <N>` for that evidence on vetted issues. Only `state:ready` triggers the validator's blocker and unresolved-decision errors. A passing check alone never authorizes dispatch.
+
+When a child slice implements part of a parent architectural requirement, preserve that criterion in the brief, delegation handoff, review and [PR template](../.github/PULL_REQUEST_TEMPLATE.md) with a **named owner**, **negative case** and **independent system check**. For example, `#18 AC2` and `#27 AC4` require a fifth ACP provider on the production path: a four-name switch or a mock-only fifth provider test cannot satisfy that requirement, nor can testing a built-in provider with fewer capabilities. Keep routine standalone issues lightweight by recording `N/A`.
 
 ## 4. Triage and progress
 

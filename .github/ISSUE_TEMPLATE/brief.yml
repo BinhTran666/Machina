@@ -62,6 +62,7 @@ body:
       value: |
         - Existing command:
         - Proposed new tests:
+        - Parent architectural criteria (if applicable, else N/A): named owner, negative case and independent system check
         - Required host runs: WIN, MAC, LNX (and WSL parent integration if applicable)
         - Worker checks: focused tests and `just agent check-diff` before committing
         - Cross-cutting integration or PR submission: `just agent verify`

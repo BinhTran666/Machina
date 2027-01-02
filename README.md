@@ -55,7 +55,7 @@ just test-desktop-browsers
 | `just agent verify` | Runs `just check`, the Clippy unwrap-rejection fixture, and debug builds for the Tauri shell, daemon, and WSL relay. Prints a concise summary and saves the full log under `.local/`. |
 | `just audit` | Runs `cargo deny check` for Rust advisories, sources, bans, and licenses (requires `cargo-deny`). |
 
-[CI](.github/workflows/ci.yml) runs fast Linux policy/lint/unit checks, three-OS `just verify` with Node 24 and Playwright Chromium (`ubuntu-24.04`, `windows-2025`, `macos-26`), `cargo-deny` + `pnpm audit`, and credential-free security scanning (`actionlint`, `zizmor`, `gitleaks`, local Semgrep OSS), aggregated under `CI required` (plus daily cold-cache and advisory checks in [ci-nightly.yml](.github/workflows/ci-nightly.yml)). See the [CI guide](docs/ci.md), [testing guidelines](docs/testing.md), and [development guide](docs/development.md) for job maps, browser overrides, caching, and security policies.
+[CI](.github/workflows/ci.yml) runs trusted base PR scoping (`docs-skills` for approved docs and inert skill metadata only, `full` for everything else and all non-PR events), fast Linux policy/lint/unit checks, three-OS `just verify` with Node 24 and Playwright Chromium (`ubuntu-24.04`, `windows-2025`, `macos-26`), `cargo-deny` + `pnpm audit`, and credential-free security scanning (`actionlint`, `zizmor`, `gitleaks`, local Semgrep OSS), aggregated under `CI required` (plus daily cold-cache and advisory checks in [ci-nightly.yml](.github/workflows/ci-nightly.yml)). See the [CI guide](docs/ci.md), [testing guidelines](docs/testing.md), and [development guide](docs/development.md) for job maps, browser overrides, caching, and security policies.
 
 ## Where to work
 
@@ -73,7 +73,7 @@ just test-desktop-browsers
 | Daemon & WSL relay | [daemon](apps/daemon/src/lib.rs) and [relay](apps/wsl-relay/src/main.rs) | `cargo test -p machina-daemon -p machina-wsl-relay` |
 | Rust libraries | [crate ownership](docs/architecture.md) | `cargo test -p <package>` once the package has tests |
 | Guardrails, CI & task runner | [ci.yml](.github/workflows/ci.yml), [CI guide](docs/ci.md), [boundaries.mts](scripts/boundaries.mts), [tasks.mts](scripts/tasks.mts), and [scripts/ci/](scripts/ci/) | `just check-diff` and `node --import tsx --test scripts/boundaries.test.mts scripts/check-cache.test.mts scripts/ci/workflow-policy.test.mts` |
-| Workflows, skills & decisions | [development guide](docs/development.md), [GitHub Issues workflow](docs/github-issues-pilot.md), [untrusted input policy](docs/github-untrusted-input.md), [skill catalog](docs/skills.md), and [ADRs](docs/decisions/README.md) | `just skills-check` and `just agent check-diff` |
+| Workflows, skills & decisions | [development guide](docs/development.md), [GitHub Issues workflow](docs/github-issues-pilot.md), [untrusted input policy](docs/github-untrusted-input.md), [skill catalog](docs/skills.md), [ADRs](docs/decisions/README.md), and [decision brief template](docs/decisions/decision-brief.template.html) | `just skills-check` and `just agent check-diff` |
 
 ## Release targets
 
